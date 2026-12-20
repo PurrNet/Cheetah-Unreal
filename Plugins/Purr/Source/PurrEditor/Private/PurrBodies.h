@@ -31,7 +31,7 @@ private:
 		FString Fields;
 		int64 Category = 1, Mask = -1;
 	};
-	void Shapes(const UPrimitiveComponent* From, const FTransform& At, const FTransform& In, TArray<FShape>& Out) const;
+	void Shapes(const UPrimitiveComponent* From, const FTransform& At, const FTransform& In, TArray<FShape>& Out, bool bStatic) const;
 	void Put(const TArray<FShape>& Shapes, TArray<FString>& Out);
 
 	TArray<FString> More;

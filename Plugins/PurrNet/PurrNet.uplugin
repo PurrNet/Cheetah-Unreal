@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "0.16.0",
+	"VersionName": "0.17.0",
 	"FriendlyName": "PurrNet",
 	"Description": "Installs and updates PurrNet's packages for Unreal: Tools > PurrNet > PurrNet Packages.",
 	"Category": "Networking",

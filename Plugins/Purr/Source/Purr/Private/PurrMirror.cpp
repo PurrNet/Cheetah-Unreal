@@ -168,6 +168,7 @@ void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* I
 	Classes.Reset();
 	Structs.Reset();
 	Handlers.Reset();
+	ViewCalls.Reset();
 	TArray<FString> Lines;
 	FFileHelper::LoadFileToStringArray(Lines, *(Folder / TEXT("game.fields")));
 	TMap<FString, FString> Paths;
@@ -223,6 +224,37 @@ void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* I
 			else if (!bReplaced) // Else the match built of it is on its way
 			{
 				UE_LOG(LogPurr, Error, TEXT("%s::%s can't hear %s: Unreal's build and the match's differ. Build the project in your IDE, and press Play again."), *Name, *Words[2], *Words[3]);
+			}
+		}
+		for (const FString& Line : Lines) // view <class> <method> <event> Verified|Predicted Static|Actor
+		{
+			TArray<FString> Words;
+			if (!Line.StartsWith(TEXT("view\t")) || Line.ParseIntoArray(Words, TEXT("\t")) != 6 || Words[1] != Name)
+			{
+				continue;
+			}
+			FShown Shown = { Class.Class, Class.Class->FindFunctionByName(*Words[2], EIncludeSuperFlag::ExcludeSuper), InApi.type(InMatch, TCHAR_TO_UTF8(*Words[3])),
+				Words[4] == TEXT("Verified"), Words[5] == TEXT("Static"), {}, {} };
+			bool bSame = Shown.Function && Shown.Event != PURR_UNREAL_NONE && InApi.field(InMatch, Shown.Event, "self", &Shown.Self)
+				&& Shown.Function->HasAnyFunctionFlags(FUNC_Static) == Shown.bStatic;
+			if (bSame) // Each parameter is a value the event has, and it has no other
+			{
+				for (TFieldIterator<FProperty> It(Shown.Function); bSame && It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+				{
+					FStep Step = { *It, {} };
+					bSame = !It->HasAnyPropertyFlags(CPF_ReturnParm) && InApi.field(InMatch, Shown.Event, TCHAR_TO_UTF8(*FString::Printf(TEXT("a%d"), Shown.Takes.Num())), &Step.Field);
+					Shown.Takes.Add(Step);
+				}
+				purr_unreal_field Past;
+				bSame = bSame && !InApi.field(InMatch, Shown.Event, TCHAR_TO_UTF8(*FString::Printf(TEXT("a%d"), Shown.Takes.Num())), &Past);
+			}
+			if (bSame)
+			{
+				ViewCalls.Add(MoveTemp(Shown));
+			}
+			else if (!bReplaced)
+			{
+				UE_LOG(LogPurr, Error, TEXT("%s::%s can't be played: Unreal's build and the match's differ. Build the project in your IDE, and press Play again."), *Name, *Words[2]);
 			}
 		}
 	}
@@ -758,6 +790,37 @@ void FPurrMirror::Hear(purr_unreal_match* From, TArray<FCall>& Calls)
 				Call(Each.Value.Get());
 			}
 		}
+		for (const FShown& Shown : ViewCalls) // A VIEW_CALL simulated code called: the method, handed what the call was
+		{
+			if (Shown.Event != Event.type || Shown.bVerified != bool(Event.verified) || Shown.Self.offset + Shown.Self.size > Event.size)
+			{
+				continue;
+			}
+			TSharedPtr<FStructOnScope> Given;
+			bool bWhole = true;
+			if (Shown.Takes.Num())
+			{
+				Given = MakeShared<FStructOnScope>(Shown.Function);
+				for (const FStep& Step : Shown.Takes)
+				{
+					bWhole = bWhole && Step.Field.offset + Step.Field.size <= Event.size;
+					if (bWhole)
+					{
+						Copy(Step.Property, Step.Property->ContainerPtrToValuePtr<void>(Given->GetStructMemory()), Event.value + Step.Field.offset, Step.Field.size, Step.Field.element_size, Step.Field.key_size);
+					}
+				}
+			}
+			uint64 Key[2];
+			if (!bWhole || !Take(Event.value + Shown.Self.offset, Shown.Self.size, Key))
+			{
+				continue;
+			}
+			ASimulatedActor* On = Shown.bStatic ? nullptr : Find({ Key[0], Key[1] });
+			if (Shown.bStatic || (On && (IsPart(Shown.Class) || On->IsA(Shown.Class))))
+			{
+				Calls.Add({ On, Shown.Class, Shown.Function, Given, Shown.bStatic }); // An Actor with none of the class here plays nothing
+			}
+		}
 	}
 }
 
@@ -969,7 +1032,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	}
 	for (const FCall& Call : Calls)
 	{
-		if (UObject* By = AsOne(Call.Actor.Get(), Call.Class))
+		if (UObject* By = Call.bStatic ? Call.Class->GetDefaultObject() : AsOne(Call.Actor.Get(), Call.Class))
 		{
 			By->ProcessEvent(Call.Function, Call.Given ? Call.Given->GetStructMemory() : nullptr);
 		}

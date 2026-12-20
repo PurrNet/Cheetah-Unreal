@@ -28,6 +28,11 @@ namespace Purr
 #define ON(...)
 /** What a player asks of the match, and who may: COMMAND(WithOwnership), the Actor's owner; COMMAND(WithSender), whoever its first parameter says. */
 #define COMMAND(...)
+/**
+ * A method of this machine's that simulated code calls: VIEW_CALL() UFUNCTION() void PlayHit(int32 Amount). The call is sent with the tick, and each
+ * machine runs the method after it, once, with what it was handed: a sound, an effect, an animation. VIEW_CALL(Verified) waits for the server.
+ */
+#define VIEW_CALL(...)
 
 /** A player of the match. Its default is nobody. */
 USTRUCT(BlueprintType)
@@ -126,6 +131,28 @@ struct FParted : public FMatchEvent
 
 	UPROPERTY(BlueprintReadOnly, Category = "Parted")
 	bool bSensor = false;
+};
+
+/** ON(Hit): this Actor's body met another's faster than 1 m a second, each tick they go on meeting that fast. */
+USTRUCT(BlueprintType)
+struct FHit : public FMatchEvent
+{
+	GENERATED_BODY()
+
+	/** Nothing where it's scenery, or is gone. */
+	UPROPERTY(BlueprintReadOnly, Category = "Hit")
+	TObjectPtr<ASimulatedActor> Other;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Hit")
+	FVector ImpactPoint = FVector::ZeroVector;
+
+	/** The way this Actor was pushed, from the other towards it. */
+	UPROPERTY(BlueprintReadOnly, Category = "Hit")
+	FVector ImpactNormal = FVector::ZeroVector;
+
+	/** How fast they closed on each other there, in centimeters a second. */
+	UPROPERTY(BlueprintReadOnly, Category = "Hit")
+	float Speed = 0;
 };
 
 /** What Match::MoveCapsule met. */

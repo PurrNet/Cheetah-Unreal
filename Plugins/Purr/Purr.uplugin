@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "0.16.0",
+	"VersionName": "0.17.0",
 	"FriendlyName": "PurrNet Cheetah",
 	"Description": "Multiplayer games with prediction and rollback, written as ordinary Unreal classes.",
 	"Category": "Networking",

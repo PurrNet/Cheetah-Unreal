@@ -49,12 +49,22 @@ private:
 		uint32 Event;
 		bool bVerified, bOwned;
 	};
+	struct FShown // A UFUNCTION simulated code calls, which this machine plays: VIEW_CALL()
+	{
+		UClass* Class;
+		UFunction* Function;
+		uint32 Event;
+		bool bVerified, bStatic;
+		purr_unreal_field Self; // Where the event has the entity it was called on
+		TArray<FStep> Takes;    // Each parameter, and where the event has its value
+	};
 	struct FCall
 	{
 		TWeakObjectPtr<ASimulatedActor> Actor;
 		UClass* Class; // That hears it: the Actor's, or a component's of it
 		UFunction* Function;
 		TSharedPtr<FStructOnScope> Given;
+		bool bStatic = false; // A static VIEW_CALL, which no Actor plays: the class does
 	};
 
 	void Learn(const purr_unreal_api& Api, const purr_unreal_match* Match);
@@ -75,6 +85,7 @@ private:
 	TArray<FClass> Classes;                    // A base before what derives from it
 	TArray<TStrongObjectPtr<UClass>> Prefabs;  // The class each of the match's is, null for one that is none's
 	TArray<FHeard> Handlers;                   // As the build lists them, a base's first
+	TArray<FShown> ViewCalls;
 	TMap<const UScriptStruct*, TArray<FStep>> Structs;
 	TMap<uint64, TWeakObjectPtr<ASimulatedActor>> Level; // Those no entity has claimed yet
 	TMap<FPurrEntity, TWeakObjectPtr<ASimulatedActor>> Actors;
