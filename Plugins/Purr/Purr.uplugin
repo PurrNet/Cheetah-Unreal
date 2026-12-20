@@ -1,0 +1,19 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.16.0",
+	"FriendlyName": "PurrNet Cheetah",
+	"Description": "Multiplayer games with prediction and rollback, written as ordinary Unreal classes.",
+	"Category": "Networking",
+	"CreatedBy": "PurrNet",
+	"CreatedByURL": "https://purrnet.dev",
+	"CanContainContent": false,
+	"Modules": [
+		{ "Name": "Purr", "Type": "Runtime", "LoadingPhase": "Default", "PlatformAllowList": [ "Win64", "Linux", "Mac" ] },
+		{ "Name": "PurrGraph", "Type": "UncookedOnly", "LoadingPhase": "Default", "PlatformAllowList": [ "Win64", "Linux", "Mac" ] },
+		{ "Name": "PurrEditor", "Type": "Editor", "LoadingPhase": "Default", "PlatformAllowList": [ "Win64", "Linux", "Mac" ] }
+	],
+	"Plugins": [
+		{ "Name": "EnhancedInput", "Enabled": true }
+	]
+}

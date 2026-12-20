@@ -1,0 +1,112 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Simulated.h"
+#include "PurrBody.generated.h"
+
+UENUM(BlueprintType)
+enum class EPurrBodyType : uint8
+{
+	/** Pushed by gravity, by what it meets, and by impulses. */
+	Dynamic,
+	/** Goes where code puts its Actor, and pushes what's in its way. */
+	Kinematic,
+};
+
+/**
+ * Makes a simulated Actor a body of the match's physics, the same on every machine. Its shapes are the Actor's own
+ * collision: a Box, Sphere or Capsule Component, or a Static Mesh's simple collision. Unreal's Simulate Physics isn't
+ * the same on two machines, so the match doesn't use it.
+ */
+UCLASS(ClassGroup = (Purr), meta = (BlueprintSpawnableComponent), HideCategories = (Activation, AssetUserData, Collision, Cooking, Tags, Sockets, ComponentTick, Variable, Navigation, Replication, ComponentReplication))
+class PURR_API UPurrBodyComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body")
+	EPurrBodyType Type = EPurrBodyType::Dynamic;
+
+	/** In kilograms. 0 is what its shapes' size and their physical materials' density make it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body", meta = (ClampMin = 0, Units = "kg", EditCondition = "Type == EPurrBodyType::Dynamic"))
+	float Mass = 0;
+
+	/** How much of the project's gravity pulls it: 0 is none. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body", meta = (EditCondition = "Type == EPurrBodyType::Dynamic"))
+	float GravityScale = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body", meta = (ClampMin = 0))
+	float LinearDamping = 0.01f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body", meta = (ClampMin = 0))
+	float AngularDamping = 0;
+
+	/** For what is small and fast: it doesn't pass through another moving body between two ticks. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body")
+	bool bUseCCD = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
+	bool bLockXTranslation = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
+	bool bLockYTranslation = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
+	bool bLockZTranslation = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
+	bool bLockXRotation = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
+	bool bLockYRotation = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
+	bool bLockZRotation = false;
+
+	// What simulated code says of a body: Body->AddImpulse(...), by Unreal's own names of a primitive's physics
+
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
+	FVector GetPhysicsLinearVelocity() const { return Purr::Outside<FVector>(TEXT("GetPhysicsLinearVelocity")); }
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
+	FVector GetPhysicsAngularVelocityInRadians() const { return Purr::Outside<FVector>(TEXT("GetPhysicsAngularVelocityInRadians")); }
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
+	FVector GetPhysicsAngularVelocityInDegrees() const { return Purr::Outside<FVector>(TEXT("GetPhysicsAngularVelocityInDegrees")); }
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
+	float GetMass() const { return Purr::Outside<float>(TEXT("GetMass")); }
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
+	float GetLinearDamping() const { return Purr::Outside<float>(TEXT("GetLinearDamping")); }
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
+	float GetAngularDamping() const { return Purr::Outside<float>(TEXT("GetAngularDamping")); }
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
+	bool IsGravityEnabled() const { return Purr::Outside<bool>(TEXT("IsGravityEnabled")); }
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
+	bool IsSimulatingPhysics() const { return Purr::Outside<bool>(TEXT("IsSimulatingPhysics")); }
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
+	bool IsAnyRigidBodyAwake() const { return Purr::Outside<bool>(TEXT("IsAnyRigidBodyAwake")); }
+
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void SetPhysicsLinearVelocity(FVector NewVelocity, bool bAddToCurrent = false) { Purr::OnlySimulated(TEXT("SetPhysicsLinearVelocity")); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void SetPhysicsAngularVelocityInRadians(FVector NewVelocity, bool bAddToCurrent = false) { Purr::OnlySimulated(TEXT("SetPhysicsAngularVelocityInRadians")); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void SetPhysicsAngularVelocityInDegrees(FVector NewVelocity, bool bAddToCurrent = false) { Purr::OnlySimulated(TEXT("SetPhysicsAngularVelocityInDegrees")); }
+	/** In kilogram centimeters a second, or a change of its speed whatever it weighs. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void AddImpulse(FVector Impulse, bool bVelChange = false) { Purr::OnlySimulated(TEXT("AddImpulse")); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void AddAngularImpulseInRadians(FVector Impulse, bool bVelChange = false) { Purr::OnlySimulated(TEXT("AddAngularImpulseInRadians")); }
+	/** For this tick: call it each tick it pushes. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void AddForce(FVector Force) { Purr::OnlySimulated(TEXT("AddForce")); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void AddTorqueInRadians(FVector Torque) { Purr::OnlySimulated(TEXT("AddTorqueInRadians")); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void SetEnableGravity(bool bGravityEnabled) { Purr::OnlySimulated(TEXT("SetEnableGravity")); }
+	/** Dynamic, or else Kinematic. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void SetSimulatePhysics(bool bSimulate) { Purr::OnlySimulated(TEXT("SetSimulatePhysics")); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void SetLinearDamping(float InDamping) { Purr::OnlySimulated(TEXT("SetLinearDamping")); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void SetAngularDamping(float InDamping) { Purr::OnlySimulated(TEXT("SetAngularDamping")); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void WakeAllRigidBodies() { Purr::OnlySimulated(TEXT("WakeAllRigidBodies")); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void PutAllRigidBodiesToSleep() { Purr::OnlySimulated(TEXT("PutAllRigidBodiesToSleep")); }
+};

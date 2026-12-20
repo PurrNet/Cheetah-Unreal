@@ -1,0 +1,81 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "PurrMatch.h"
+#include "UObject/StrongObjectPtr.h"
+#include "UObject/StructOnScope.h"
+#include "purr_unreal.h"
+
+class ASimulatedActor;
+
+/**
+ * The match's simulated Actors as Unreal's: one spawned for each entity of a simulated class (or the level's own, for
+ * what the level put there), its UPROPERTYs and place the match's each frame, destroyed as the entity goes.
+ */
+class FPurrMirror
+{
+public:
+	/** The level's own simulated Actors, which show the entities made from them. */
+	FPurrMirror(UWorld* InWorld, const FString& InFolder);
+	~FPurrMirror();
+
+	/** Whether this frame's entities show anything. Place: an entity's, by its row. */
+	void Update(const purr_unreal_api& Api, purr_unreal_match* Match, const TMap<FPurrEntity, uint32>& Rows,
+		TFunctionRef<bool(uint32, FTransform&)> Place);
+
+	/** The bytes of a UPROPERTY, as purr/embed.h's purr_embed_match_field takes them, and where they go. False: Why, or nothing where it isn't the match's. */
+	bool Give(const purr_unreal_api& InApi, const purr_unreal_match* InMatch, const UObject& Of, const FProperty& Property, TFunctionRef<bool(uint32, uint32, const FPurrEntity&, TConstArrayView<uint8>)> To, FString& Why);
+
+	ASimulatedActor* Find(const FPurrEntity& Entity) const { return Actors.FindRef(Entity).Get(); }
+
+private:
+	FString Folder; // The build's
+	struct FStep // A UPROPERTY, and where the match's value has it
+	{
+		const FProperty* Property;
+		purr_unreal_field Field;
+	};
+	struct FClass // A class's own UPROPERTYs, or a Blueprint's own variables. Its bases' are theirs
+	{
+		UClass* Class;
+		uint32 Type;
+		TArray<FStep> Steps;
+	};
+
+	struct FHeard // A UFUNCTION that hears an event on this machine: ON(Damage, Local)
+	{
+		UClass* Class;
+		UFunction* Function;
+		uint32 Event;
+		bool bVerified, bOwned;
+	};
+	struct FCall
+	{
+		TWeakObjectPtr<ASimulatedActor> Actor;
+		UClass* Class; // That hears it: the Actor's, or a component's of it
+		UFunction* Function;
+		TSharedPtr<FStructOnScope> Given;
+	};
+
+	void Learn(const purr_unreal_api& Api, const purr_unreal_match* Match);
+	void Replaced(const TMap<UObject*, UObject*>& By);
+	void LearnCommands(TConstArrayView<FString> Lines) const;
+	TArray<FStep> StepsOf(const UStruct* Type, uint32 Id) const;
+	bool Write(const FProperty* Property, const void* From, uint8* To, uint32 Size, uint32 ElementSize, TArray<TArray<uint8>>& Entries, uint32 KeySize = 0);
+	void Copy(const FProperty* Property, void* To, const uint8* From, uint32 Size, uint32 ElementSize, uint32 KeySize = 0);
+	void Hear(purr_unreal_match* From, TArray<FCall>& Calls);
+	const TArray<FStep>& StepsOfStruct(const UScriptStruct* Struct);
+
+	const purr_unreal_api* Api = nullptr;      // While Update runs
+	const purr_unreal_match* Match = nullptr;
+	TWeakObjectPtr<UWorld> World;
+	uint64 Build = 0;                          // What Classes and Structs were learnt of
+	bool bReplaced = false;                    // A Blueprint was compiled or C++ patched since, so its UPROPERTYs are others
+	FDelegateHandle Replacing;
+	TArray<FClass> Classes;                    // A base before what derives from it
+	TArray<TStrongObjectPtr<UClass>> Prefabs;  // The class each of the match's is, null for one that is none's
+	TArray<FHeard> Handlers;                   // As the build lists them, a base's first
+	TMap<const UScriptStruct*, TArray<FStep>> Structs;
+	TMap<uint64, TWeakObjectPtr<ASimulatedActor>> Level; // Those no entity has claimed yet
+	TMap<FPurrEntity, TWeakObjectPtr<ASimulatedActor>> Actors;
+};

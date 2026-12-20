@@ -1,0 +1,246 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "Tickable.h"
+#include "PurrMatch.generated.h"
+
+class APlayerController;
+class ASimulatedActor;
+class UMatchAuthenticator;
+class FPurrInput;
+class FPurrMirror;
+namespace Purr { struct FArgument; }
+struct purr_unreal_match;
+struct purr_unreal_status;
+
+/** Where this machine is with its match. */
+UENUM(BlueprintType)
+enum class EPurrSessionState : uint8
+{
+	Offline,    // In no match
+	Connecting, // Waiting for the server, then for its world
+	Connected,  // Playing
+};
+
+/** Why a machine left a match, with the values of purr's DisconnectReason. */
+UENUM(BlueprintType)
+enum class EPurrDisconnectReason : uint8
+{
+	Left, // This machine left
+	TimedOut, // The server stopped answering, or never did
+	WrongBuild, // The server runs another build of the game: the message says what differs
+	ServerLeft, // The server's machine left, which ended the match
+	Failed, // It couldn't start: no network, a port in use, an address that isn't one, a room nobody has
+	Ended, // The match ended: its last scene unloaded
+	Kicked, // The server sent it away, with a message
+	Banned, // ...and keeps it out for the rest of the match, with a message
+	Full, // The match, or the server, has no room left
+	Closed, // The match takes no new players
+	Denied, // Who this player is wasn't accepted
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPurrDisconnected, EPurrDisconnectReason, Reason, const FString&, Message);
+
+/** An entity of the match, the same for its whole life. */
+USTRUCT(BlueprintType)
+struct PURR_API FPurrEntity
+{
+	GENERATED_BODY()
+
+	uint64 Birth = 0;
+	uint64 Lineage = 0;
+
+	bool operator==(const FPurrEntity& Other) const { return Birth == Other.Birth && Lineage == Other.Lineage; }
+	friend uint32 GetTypeHash(const FPurrEntity& Entity) { return HashCombine(::GetTypeHash(Entity.Birth), ::GetTypeHash(Entity.Lineage)); }
+};
+
+/** Where time travel has the match: the ticks it keeps, and the one that shows. */
+struct FPurrTravel
+{
+	enum class EState : uint8
+	{
+		Off,    // Keeps nothing
+		None,   // There's no match it can pause: Why says why
+		Live,   // The match runs, recorded
+		Paused, // Showing a tick. With bBackground the match goes on behind it, as others play it
+		Replay, // Showing a recording
+	};
+	EState State = EState::Off;
+	int32 First = 0, Kept = 0, Last = 0, Shown = 0; // Ticks before Kept are made again as they're shown
+	int32 TickRate = 60;
+	int32 Differs = 0, Unreadable = 0;              // A recording's first tick that this build has otherwise, or can't replay
+	bool bPlaying = false, bBackground = false;
+	uint8 OtherBuild = 0; // 1: its rules were others. 2: its data too, so nothing is checked
+	uint8 Followed = 0;   // 1 and 2: kept to show, not to go on from or save. 3: another machine's, which can be saved
+	uint64 Got = 0, Expected = 0;
+	FString Why, Refused;
+
+	bool CanPause() const { return State > EState::None; }
+	bool IsPaused() const { return State == EState::Paused || (State == EState::Replay && !bPlaying); }
+};
+
+/**
+ * The match this game instance runs: started from the build purr made of the project's simulated code, stepped every
+ * frame, its entities' places put on the Actors that show them.
+ */
+UCLASS()
+class PURR_API UPurrMatch : public UGameInstanceSubsystem, public FTickableGameObject
+{
+	GENERATED_BODY()
+
+public:
+	/** Starts the match from the build in Folder (empty: the project's own). False where it can't, which the Output Log explains. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah")
+	bool Start(const FString& Folder);
+
+	/** Ends the match. The Actors that showed it stay, and follow it no more. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah")
+	void Stop();
+
+	UFUNCTION(BlueprintPure, Category = "Cheetah")
+	bool IsRunning() const { return Match != nullptr; }
+
+	/** Ticks the match has run, predicted ones included. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah")
+	int32 GetTick() const;
+
+	/**
+	 * Lets other machines join this match: in a room, whose code GetRoom says once PurrLay answered, and on a port (0: the
+	 * default). False where this machine runs no match.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	bool Open(int32 Port = 0);
+
+	/** No more machines can join. Those in it stay. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	bool Close();
+
+	/** Leaves this match for the one in the room with this code. OnDisconnected says if that fails. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	bool Join(const FString& Code);
+
+	/**
+	 * Leaves this match for the one at an address. With "/0" after the address, a dedicated server there makes a match, and
+	 * with "/" and a match's number this machine joins that one. OnDisconnected says if that fails.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	bool ConnectTo(const FString& Address, int32 Port = 7777);
+
+	/** Leaves the match this machine is in. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	bool Leave();
+
+	/** What others join this match by, empty until there is a room. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
+	FString GetRoom() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
+	EPurrSessionState GetState() const;
+
+	/** Whether this machine runs the match's server. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
+	bool IsServer() const;
+
+	/** Turns the desync check on or off for this match: Project Settings > Plugins > PurrNet Cheetah > Desync Check says what it does, and starts every match with it. Does nothing in a Shipping game. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Debug")
+	void SetDesyncCheck(bool bOn);
+
+	/** This machine left a match, was sent out of it, or failed to join one. */
+	UPROPERTY(BlueprintAssignable, Category = "Cheetah|Session")
+	FPurrDisconnected OnDisconnected;
+
+	/** Whether the entity is this machine's player's. */
+	bool IsMine(const FPurrEntity& Entity) const;
+
+	/** This frame's entities that have the component. */
+	TArray<FPurrEntity> FindAll(const ANSICHAR* Component) const;
+
+	/** The Actor shows the entity: it has its place every frame, until the entity or the Actor goes. */
+	void Show(const FPurrEntity& Entity, AActor* Actor);
+
+	/** Where the entity is in the world, in Unreal's units. False where it's gone or has no place. */
+	bool GetPlace(const FPurrEntity& Entity, FTransform& OutPlace) const;
+
+	/** A component's field of an entity, as plain bytes of T's size. False where it isn't there or isn't T's size. */
+	template <typename T>
+	bool Read(const FPurrEntity& Entity, const ANSICHAR* Component, const ANSICHAR* Field, T& Out) const
+	{
+		static_assert(std::is_trivially_copyable_v<T>, "A field is read as plain bytes: a number, a bool or a struct of them");
+		return ReadBytes(Entity, Component, Field, &Out, sizeof(T));
+	}
+
+	/** Whose devices the match reads: null for the game instance's first local player. */
+	void UseInputOf(APlayerController* Player) { InputOf = Player; }
+
+	/** Steps the match by hand, for a test or a program with no world to tick it. */
+	void Advance(float DeltaSeconds);
+
+	/** The Actor that shows an entity of a simulated class. Null where none does. */
+	ASimulatedActor* GetActor(const FPurrEntity& Entity) const;
+
+	/** Sends a command, as ASimulatedActor::SendCommand does, by the name it has in Purr. False, and Why says what's wrong. */
+	bool Command(const FPurrEntity& Entity, const FString& Name, TConstArrayView<Purr::FArgument> Arguments, FString& Why);
+
+	// Time travel, for a debugger: the editor's Time Travel window calls these (notes/unreal/time-travel.md)
+
+	/** Keeps the last Seconds of ticks to show again, and records the match. 0 for none. */
+	void KeepTicks(float Seconds);
+	FPurrTravel GetTravel() const;
+	/** Stops at the latest tick, or goes on from it. Others in the match play on. */
+	bool SetPaused(bool bPaused);
+	bool StepTick();
+	bool ShowTick(int32 Tick);
+	/** The match goes on from the tick shown, for every player. */
+	bool ContinueFromHere();
+	/** Writes the match from its start to a .purrrec. */
+	bool SaveRecording(const FString& File);
+	bool Replay(const FString& File, FString& Why);
+	void EndReplay();
+	/** Gives the match what a UPROPERTY of a simulated Actor or its component holds now, or where its root is. False, and Why says what's wrong: empty for what isn't the match's. */
+	bool Change(const UObject& Of, const FProperty& Property, FString& Why);
+	/** How long every match keeps its ticks from its start. The editor sets it. */
+	static float KeepSeconds;
+
+	/** The level the editor's build was made of, written beside it. */
+	static FString LevelFile();
+
+	/** The folder of a packaged game that has a folder for each level's build, by StagedName. */
+	static FString StagedFolder();
+
+	/** A level's folder there. Level: its package, as /Game/Maps/Arena. */
+	static FString StagedName(const FString& Level);
+
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+	virtual void Tick(float DeltaSeconds) override { Advance(DeltaSeconds); }
+	virtual TStatId GetStatId() const override;
+	virtual ETickableTickType GetTickableTickType() const override;
+	virtual bool IsTickable() const override { return Match != nullptr; }
+	virtual UWorld* GetTickableGameObjectWorld() const override;
+
+	// UMatchAuthenticator's answers
+	bool IsCheckedBy(const UMatchAuthenticator* One) const { return Match && Authenticator == One; }
+	void Prove(const FString* Payload, const FString& Message);
+	void Answer(uint64 Player, const FString& Account, const FString& Message);
+
+private:
+	void Authenticate();
+	void Begin(UWorld* World);
+	purr_unreal_status StatusNow() const;
+	bool Ask(int32 What, const FString& Text, int32 Port);
+	bool ReadBytes(const FPurrEntity& Entity, const ANSICHAR* Component, const ANSICHAR* Field, void* Out, uint32 Size) const;
+	bool PlaceOfRow(uint32 Row, FTransform& OutPlace) const;
+
+	purr_unreal_match* Match = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UMatchAuthenticator> Authenticator; // This match's, where the project names one
+	bool bChecksJoins = false; // It names one, which may have failed to load: then nobody joins
+	TSharedPtr<FPurrInput> Input;
+	TSharedPtr<FPurrMirror> Mirror;
+	TWeakObjectPtr<APlayerController> InputOf;
+	TMap<FPurrEntity, uint32> Rows; // This frame's
+	TMap<FPurrEntity, TWeakObjectPtr<AActor>> Shown;
+	uint32 Disconnects = 0; // Said so far
+	FString Said; // The last problem, said once while it lasts
+};

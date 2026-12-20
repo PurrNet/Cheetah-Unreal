@@ -1,0 +1,119 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Simulated.h"
+#include "PurrCharacterMovement.generated.h"
+
+/** ON(Landed): this Actor's Purr Character Movement came to stand after a fall. */
+USTRUCT(BlueprintType)
+struct FLanded : public FMatchEvent
+{
+	GENERATED_BODY()
+
+	/** How fast it fell, in cm/s. */
+	UPROPERTY(BlueprintReadOnly, Category = "Landed")
+	float Speed = 0;
+};
+
+/**
+ * Walks, jumps and falls a simulated Actor whose root is a Capsule Collision, as Unreal's Character Movement does and by
+ * its names, the same on every machine. Simulated code says where to with AddMovementInput and Jump, and this moves the
+ * Actor once each tick, after them.
+ */
+UCLASS(Blueprintable, ClassGroup = (Purr), meta = (BlueprintSpawnableComponent))
+class PURR_API UPurrCharacterMovement : public USimulatedComponent
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walking", meta = (ClampMin = 0, Units = "cm/s"))
+	float MaxWalkSpeed = 600;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walking", meta = (ClampMin = 0))
+	float MaxAcceleration = 2048;
+	/** How fast it turns the way it's told, and slows with nothing told. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walking", meta = (ClampMin = 0))
+	float GroundFriction = 8;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walking", meta = (ClampMin = 0))
+	float BrakingDecelerationWalking = 2048;
+	/** It walks up a step this high, and down one without falling. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walking", meta = (ClampMin = 0, Units = "cm"))
+	float MaxStepHeight = 45;
+	/** Ground steeper than this is a wall. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walking", meta = (ClampMin = 0, ClampMax = 90, Units = "deg"))
+	float WalkableFloorAngle = 44.765f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crouching", meta = (ClampMin = 0, Units = "cm/s"))
+	float MaxWalkSpeedCrouched = 300;
+	/** Half of how tall its capsule is while it crouches. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crouching", meta = (ClampMin = 0, Units = "cm"))
+	float CrouchedHalfHeight = 40;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jumping and Falling", meta = (ClampMin = 0, Units = "cm/s"))
+	float JumpZVelocity = 420;
+	/** Of the World Settings' gravity. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jumping and Falling")
+	float GravityScale = 1;
+	/** How much of MaxAcceleration it has in the air: 0 is none, 1 all of it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jumping and Falling", meta = (ClampMin = 0, ClampMax = 1))
+	float AirControl = 0.05f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jumping and Falling", meta = (ClampMin = 0))
+	float FallingLateralFriction = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jumping and Falling", meta = (ClampMin = 0))
+	float BrakingDecelerationFalling = 0;
+
+	/** Turns the Actor the way it's told to walk. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rotation")
+	bool bOrientRotationToMovement = false;
+	/** In degrees a second. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rotation", meta = (ClampMin = 0))
+	float RotationRate = 360;
+
+	/** In cm/s. Over the ground, where it stands on something that moves. */
+	UPROPERTY(BlueprintReadOnly, Category = "Cheetah|Character Movement")
+	FVector Velocity = FVector(0, 0, 0);
+	UPROPERTY(BlueprintReadOnly, Category = "Cheetah|Character Movement")
+	bool bOnGround = false;
+
+	/** Walks that way this tick. A Direction shorter than 1 is slower, as a stick held halfway is. Its Z is passed by. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
+	void AddMovementInput(FVector Direction, float Scale = 1);
+	/** Jumps this tick, if it's on the ground and stands. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
+	void Jump();
+	/** Crouches from this tick, or from when it lands, until UnCrouch. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
+	void Crouch() { bWantsToCrouch = true; }
+	/** Stands up, as soon as there's room over it. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
+	void UnCrouch() { bWantsToCrouch = false; }
+	/** Throws it: Speed is added to its own, or takes its place where an override is on. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
+	void Launch(FVector Speed, bool bXYOverride = false, bool bZOverride = false);
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
+	void StopMovement();
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Character Movement")
+	bool IsMovingOnGround() const { return bOnGround; }
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Character Movement")
+	bool IsFalling() const { return !bOnGround; }
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Character Movement")
+	bool IsCrouching() const { return StandingHalfHeight > 0; }
+
+	SIMULATE() virtual void Move();
+
+protected:
+	/** The speed it goes along the ground at, or through the air, after this tick. Acceleration: the way it's told to go. */
+	virtual FVector NextVelocity(FVector Now, FVector Acceleration, float MaxSpeed, float Friction, float Braking) const;
+
+	UPROPERTY()
+	FVector Told = FVector(0, 0, 0);
+	UPROPERTY()
+	bool bJumps = false;
+	/** Of what it stands on, in cm/s: Velocity is measured against it. */
+	UPROPERTY()
+	FVector FloorVelocity = FVector(0, 0, 0);
+	UPROPERTY()
+	bool bWantsToCrouch = false;
+	/** What its capsule was before it crouched: 0 while it stands. */
+	UPROPERTY()
+	float StandingHalfHeight = 0;
+};

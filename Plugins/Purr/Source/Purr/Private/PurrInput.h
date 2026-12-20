@@ -1,0 +1,46 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "purr_unreal.h"
+#include "UObject/StrongObjectPtr.h"
+
+class APlayerController;
+class ASimulatedActor;
+class UInputAction;
+
+/** What a player's devices said this frame, for the match, read from the state Unreal keeps of them (UPlayerInput). */
+class FPurrInput
+{
+public:
+	explicit FPurrInput(const FString& InFolder) : Folder(InFolder) {}
+	void Read(const purr_unreal_api& Api, const APlayerController* Player, purr_unreal_input& Out);
+
+	/** The player's Enhanced Input actions that simulated code reads, given to the match. Before each frame of it. */
+	void ReadActions(const purr_unreal_api& Api, purr_unreal_match* Match, const APlayerController* Player, UWorld* World);
+	/** After a frame, with the tick it came to. */
+	void Sent(uint32 Tick);
+
+private:
+	FString Folder; // The build's
+	struct FAction // One of the fields of the Purr's UnrealActions
+	{
+		TWeakObjectPtr<UClass> Class;             // Whose property holds it...
+		const FObjectProperty* Property = nullptr;
+		TWeakObjectPtr<ASimulatedActor> Actor;    // ...and the player's own Actor of it
+		TStrongObjectPtr<const UInputAction> Asset; // Or an asset itself
+		FString Name;
+		uint32 Value = PURR_UNREAL_NONE, Held = PURR_UNREAL_NONE; // Where each goes
+		bool bHeld = false;  // At any time since the last tick, so none is lost
+		bool bWarned = false;
+	};
+	void Learn(const purr_unreal_api& Api, const purr_unreal_match* Match);
+	const UInputAction* AssetOf(FAction& Action, UWorld* World);
+
+	TArray<FAction> Actions;
+	uint64 Build = 0;
+	uint32 Type = PURR_UNREAL_NONE, LastTick = 0;
+	int32 Search = 0; // Frames until the player's Actors are looked for again
+	bool bSaid = false;
+	bool bTouching[PURR_UNREAL_TOUCHES] = {}; // As of the last frame, by finger
+	FVector2f TouchedAt[PURR_UNREAL_TOUCHES];
+};

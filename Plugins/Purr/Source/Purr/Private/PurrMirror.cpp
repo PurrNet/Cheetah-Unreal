@@ -1,0 +1,984 @@
+#include "PurrMirror.h"
+
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
+#include "PurrModule.h"
+#include "PurrNames.h"
+#include "Simulated.h"
+#include "UObject/UObjectIterator.h"
+
+namespace
+{
+	uint32 RowAt(const purr_unreal_rows& Rows, uint32 Index)
+	{
+		uint32 Row;
+		FMemory::Memcpy(&Row, Rows.rows + SIZE_T(Index) * sizeof Row, sizeof Row);
+		return Row;
+	}
+
+	int32 DepthOf(const UStruct* Type)
+	{
+		int32 Depth = 0;
+		for (; Type; Type = Type->GetSuperStruct())
+		{
+			Depth++;
+		}
+		return Depth;
+	}
+
+	bool IsPart(const UClass* Class)
+	{
+		return Class->IsChildOf(USimulatedComponent::StaticClass());
+	}
+
+	// An entity as one of a class: its Actor, or that Actor's component
+	UObject* AsOne(ASimulatedActor* Actor, UClass* Class)
+	{
+		if (!Actor)
+		{
+			return nullptr;
+		}
+		return IsPart(Class) ? static_cast<UObject*>(Actor->FindComponentByClass(Class)) : Actor->IsA(Class) ? Actor : nullptr;
+	}
+
+	template <typename T>
+	bool Take(const uint8* From, uint32 Size, T& Out)
+	{
+		if (Size != sizeof(T))
+		{
+			return false;
+		}
+		FMemory::Memcpy(&Out, From, sizeof(T));
+		return true;
+	}
+}
+
+FPurrMirror::FPurrMirror(UWorld* InWorld, const FString& InFolder)
+	: Folder(InFolder), World(InWorld)
+{
+#if WITH_EDITOR
+	Replacing = FCoreUObjectDelegates::OnObjectsReplaced.AddRaw(this, &FPurrMirror::Replaced);
+#endif
+	if (InWorld)
+	{
+		for (TActorIterator<ASimulatedActor> Actor(InWorld); Actor; ++Actor)
+		{
+			Level.Add(Purr::LevelActorKey(**Actor), *Actor);
+		}
+	}
+}
+
+// The commands whose first parameter the match fills in, as Purr has their names
+static TSet<FString> WithSender;
+
+// A C++ command a Blueprint calls: sent, where the method itself would run here and change nothing
+static void SendCalled(UObject* Context, FFrame& Stack, void* const Result)
+{
+	const UFunction* Function = Stack.CurrentNativeFunction;
+	const FString Name = Purr::CodeName(*Function->GetOwnerClass()) + TEXT("_") + Function->GetName();
+	bool bSender = WithSender.Contains(Name);
+	FStructOnScope Given(Function);
+	TArray<Purr::FArgument> Arguments;
+	bool bTakes = true;
+	for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+	{
+		void* At = It->ContainerPtrToValuePtr<void>(Given.GetStructMemory());
+		Stack.StepCompiledIn<FProperty>(At);
+		if (!bSender)
+		{
+			bTakes &= Purr::PackValue(Arguments.AddDefaulted_GetRef(), **It, At);
+		}
+		bSender = false;
+	}
+	P_FINISH;
+	const ASimulatedActor* Actor = Purr::ActorOf(Context);
+	if (!Actor)
+	{
+		return; // Said as it began to play
+	}
+	if (bTakes)
+	{
+		Purr::SendNamed(*Actor, Name, Arguments);
+	}
+	else
+	{
+		UE_LOG(LogPurr, Error, TEXT("Can't send %s to %s: a command can't take a TArray<FString> or a struct from a Blueprint yet. Give it one FString, or the struct's fields one by one."), *Name, *Actor->GetActorNameOrLabel());
+	}
+}
+
+void FPurrMirror::LearnCommands(TConstArrayView<FString> Lines) const
+{
+	WithSender.Reset();
+	for (const FClass& Class : Classes)
+	{
+		const FString Name = Purr::CodeName(*Class.Class);
+		for (const FString& Line : Lines)
+		{
+			TArray<FString> Words;
+			if (!Class.Class->HasAnyClassFlags(CLASS_Native) || !Line.StartsWith(TEXT("command\t")) || Line.ParseIntoArray(Words, TEXT("\t")) != 4 || Words[1] != Name)
+			{
+				continue;
+			}
+			if (Words[3] == TEXT("Sender"))
+			{
+				WithSender.Add(Name + TEXT("_") + Words[2]);
+			}
+			UFunction* Function = Class.Class->FindFunctionByName(*Words[2], EIncludeSuperFlag::ExcludeSuper);
+			if (Function && Function->HasAllFunctionFlags(FUNC_Native | FUNC_BlueprintCallable))
+			{
+				Function->SetNativeFunc(&SendCalled);
+			}
+		}
+	}
+}
+
+FPurrMirror::~FPurrMirror()
+{
+#if WITH_EDITOR
+	FCoreUObjectDelegates::OnObjectsReplaced.Remove(Replacing);
+#endif
+}
+
+// Unreal makes each Actor of a class it compiled again, and destroys the old one
+void FPurrMirror::Replaced(const TMap<UObject*, UObject*>& By)
+{
+	bReplaced = true;
+	const auto Change = [&By](TWeakObjectPtr<ASimulatedActor>& Actor)
+	{
+		if (UObject* const* Now = By.Find(Actor.Get(true)))
+		{
+			Actor = Cast<ASimulatedActor>(*Now);
+		}
+	};
+	for (auto& Pair : Level)
+	{
+		Change(Pair.Value);
+	}
+	for (auto& Pair : Actors)
+	{
+		Change(Pair.Value);
+	}
+}
+
+void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* InMatch)
+{
+	Classes.Reset();
+	Structs.Reset();
+	Handlers.Reset();
+	TArray<FString> Lines;
+	FFileHelper::LoadFileToStringArray(Lines, *(Folder / TEXT("game.fields")));
+	TMap<FString, FString> Paths;
+	for (const FString& Line : Lines)
+	{
+		TArray<FString> Words;
+		if (Line.StartsWith(TEXT("prefab\t")) && Line.ParseIntoArray(Words, TEXT("\t")) == 3)
+		{
+			Paths.Add(Words[1], Words[2]);
+		}
+	}
+	Prefabs.Reset();
+	while (const char* Prefab = InApi.prefab(InMatch, uint32(Prefabs.Num())))
+	{
+		const FString* Path = Paths.Find(UTF8_TO_TCHAR(Prefab));
+		UClass* Class = Path ? LoadObject<UClass>(nullptr, **Path) : nullptr;
+		if (Class && !Class->IsChildOf(ASimulatedActor::StaticClass()))
+		{
+			Class = nullptr;
+		}
+		Prefabs.Emplace(Class);
+	}
+	// A Blueprint the level has is loaded with it, and one the match spawns is a prefab's
+	for (TObjectIterator<UClass> It; It; ++It)
+	{
+		if (Purr::IsSimulated(*It) && !It->HasAnyClassFlags(CLASS_NewerVersionExists))
+		{
+			const uint32 Type = InApi.type(InMatch, TCHAR_TO_UTF8(*Purr::CodeName(**It)));
+			if (Type != PURR_UNREAL_NONE)
+			{
+				Classes.Add({ *It, Type, StepsOf(*It, Type) });
+			}
+		}
+	}
+	LearnCommands(Lines);
+	Classes.StableSort([](const FClass& A, const FClass& B) { return DepthOf(A.Class) < DepthOf(B.Class); });
+	for (const FClass& Class : Classes)
+	{
+		const FString Name = Purr::CodeName(*Class.Class);
+		for (const FString& Line : Lines)
+		{
+			TArray<FString> Words;
+			if (!Line.StartsWith(TEXT("on\t")) || Line.ParseIntoArray(Words, TEXT("\t")) != 6 || Words[1] != Name)
+			{
+				continue;
+			}
+			UFunction* Function = Class.Class->FindFunctionByName(*Words[2], EIncludeSuperFlag::ExcludeSuper);
+			const uint32 Event = InApi.type(InMatch, TCHAR_TO_UTF8(*Words[3]));
+			if (Function && Event != PURR_UNREAL_NONE)
+			{
+				Handlers.Add({ Class.Class, Function, Event, Words[4] == TEXT("Verified"), Words[5] == TEXT("Owned") });
+			}
+			else if (!bReplaced) // Else the match built of it is on its way
+			{
+				UE_LOG(LogPurr, Error, TEXT("%s::%s can't hear %s: Unreal's build and the match's differ. Build the project in your IDE, and press Play again."), *Name, *Words[2], *Words[3]);
+			}
+		}
+	}
+}
+
+TArray<FPurrMirror::FStep> FPurrMirror::StepsOf(const UStruct* Type, uint32 Id) const
+{
+	TArray<FStep> Steps;
+	for (TFieldIterator<FProperty> It(Type, EFieldIteratorFlags::ExcludeSuper); It; ++It)
+	{
+		FStep Step = { *It, {} };
+		const FString Name = Purr::CodeName(**It);
+		// A name that is a word of Purr's has an underscore there (compiler/unreal/lower.c, `safe`)
+		if (Api->field(Match, Id, TCHAR_TO_UTF8(*Name), &Step.Field) || Api->field(Match, Id, TCHAR_TO_UTF8(*(Name + TEXT("_"))), &Step.Field))
+		{
+			Steps.Add(Step);
+		}
+	}
+	return Steps;
+}
+
+const TArray<FPurrMirror::FStep>& FPurrMirror::StepsOfStruct(const UScriptStruct* Struct)
+{
+	if (const TArray<FStep>* Known = Structs.Find(Struct))
+	{
+		return *Known;
+	}
+	const uint32 Type = Api->type(Match, TCHAR_TO_UTF8(*Struct->GetStructCPPName()));
+	return Structs.Add(Struct, Type == PURR_UNREAL_NONE ? TArray<FStep>() : StepsOf(Struct, Type));
+}
+
+namespace
+{
+	// A map's bytes and a set's (purr_unreal_field): how many, a zero, the keys side by side to 8 bytes, then the values
+	constexpr uint32 MapHead = 2 * sizeof(uint32);
+
+	uint64 ValuesAt(uint32 Count, uint32 KeySize)
+	{
+		return MapHead + Align(uint64(Count) * KeySize, 8);
+	}
+
+	// A TMap and a TSet, as their keys with or without values
+	struct FMapPairs
+	{
+		FScriptMapHelper Has;
+		const FProperty* Key;
+		const FProperty* Value;
+		FMapPairs(const FMapProperty* Map, const void* At) : Has(Map, At), Key(Map->KeyProp), Value(Map->ValueProp) {}
+		uint8* KeyAt(int32 Index) { return Has.GetKeyPtr(Index); }
+		uint8* ValueAt(int32 Index) { return Has.GetValuePtr(Index); }
+		void Empty(int32 Slack) { Has.EmptyValues(Slack); }
+	};
+	struct FSetItems
+	{
+		FScriptSetHelper Has;
+		const FProperty* Key;
+		const FProperty* Value = nullptr;
+		FSetItems(const FSetProperty* Set, const void* At) : Has(Set, At), Key(Set->ElementProp) {}
+		uint8* KeyAt(int32 Index) { return Has.GetElementPtr(Index); }
+		uint8* ValueAt(int32) { return nullptr; }
+		void Empty(int32 Slack) { Has.EmptyElements(Slack); }
+	};
+
+	// `Read(Property, To, From, Size)`. Where the keys are those it has, its values are written where they are
+	template <typename FPairs, typename FRead>
+	void CopyPairs(FPairs Pairs, const uint8* Bytes, uint32 Length, uint32 KeySize, uint32 ValueSize, const FRead& Read)
+	{
+		uint32 Count = 0;
+		if (Bytes && Length >= MapHead)
+		{
+			FMemory::Memcpy(&Count, Bytes, sizeof Count);
+		}
+		if (!KeySize || (Pairs.Value && !ValueSize) || (Count && ValuesAt(Count, KeySize) + uint64(Count) * ValueSize > Length))
+		{
+			return;
+		}
+		const uint8* Keys = Bytes + MapHead;
+		const uint8* Values = Bytes + ValuesAt(Count, KeySize);
+		FDefaultConstructedPropertyElement Key(Pairs.Key);
+		const FStrProperty* Text = CastField<FStrProperty>(Pairs.Key);
+		bool bSame = Pairs.Has.Num() == int32(Count) && Pairs.Has.GetMaxIndex() == int32(Count);
+		for (uint32 i = 0; bSame && i < Count; i++)
+		{
+			Read(Pairs.Key, Key.GetObjAddress(), Keys + SIZE_T(i) * KeySize, KeySize);
+			bSame = Text ? Text->GetPropertyValue(Key.GetObjAddress()).Equals(Text->GetPropertyValue(Pairs.KeyAt(int32(i))), ESearchCase::CaseSensitive)
+				: Pairs.Key->Identical(Key.GetObjAddress(), Pairs.KeyAt(int32(i)));
+		}
+		if (!bSame)
+		{
+			Pairs.Empty(int32(Count));
+		}
+		const FObjectPropertyBase* Actor = CastField<FObjectPropertyBase>(Pairs.Key);
+		for (uint32 i = 0; i < Count && (!bSame || Pairs.Value); i++)
+		{
+			int32 At = int32(i);
+			if (!bSame)
+			{
+				Read(Pairs.Key, Key.GetObjAddress(), Keys + SIZE_T(i) * KeySize, KeySize);
+				if (Actor && !Actor->GetObjectPropertyValue(Key.GetObjAddress()))
+				{
+					continue; // An Actor the match no longer has
+				}
+				At = Pairs.Has.AddDefaultValue_Invalid_NeedsRehash();
+				Pairs.Key->CopyCompleteValue(Pairs.KeyAt(At), Key.GetObjAddress());
+			}
+			if (Pairs.Value)
+			{
+				Read(Pairs.Value, Pairs.ValueAt(At), Values + SIZE_T(i) * ValueSize, ValueSize);
+			}
+		}
+		if (!bSame)
+		{
+			Pairs.Has.Rehash();
+		}
+	}
+
+	// `Put(Property, From, To, Size)`. Empty where there are none
+	template <typename FPairs, typename FPut>
+	bool WritePairs(FPairs Pairs, uint32 KeySize, uint32 ValueSize, TArray<uint8>& All, const FPut& Put)
+	{
+		const uint32 Count = uint32(Pairs.Has.Num());
+		if (!KeySize || (Pairs.Value && !ValueSize))
+		{
+			return false;
+		}
+		if (!Count)
+		{
+			return true;
+		}
+		const uint64 Values = ValuesAt(Count, KeySize);
+		All.SetNumZeroed(int32(Values + uint64(Count) * ValueSize));
+		FMemory::Memcpy(All.GetData(), &Count, sizeof Count);
+		uint32 At = 0;
+		for (int32 i = 0; i < Pairs.Has.GetMaxIndex(); i++)
+		{
+			if (!Pairs.Has.IsValidIndex(i))
+			{
+				continue; // Where one was removed
+			}
+			if (!Put(Pairs.Key, Pairs.KeyAt(i), All.GetData() + MapHead + SIZE_T(At) * KeySize, KeySize)
+				|| (Pairs.Value && !Put(Pairs.Value, Pairs.ValueAt(i), All.GetData() + Values + SIZE_T(At) * ValueSize, ValueSize)))
+			{
+				return false;
+			}
+			At++;
+		}
+		return true;
+	}
+}
+
+void FPurrMirror::Copy(const FProperty* Property, void* To, const uint8* From, uint32 Size, uint32 ElementSize, uint32 KeySize)
+{
+	if (const FBoolProperty* Bool = CastField<FBoolProperty>(Property))
+	{
+		Bool->SetPropertyValue(To, *From != 0);
+	}
+	else if (const FStrProperty* Text = CastField<FStrProperty>(Property))
+	{
+		const uint8* Bytes = nullptr;
+		uint32 Length = 0;
+		if (Size >= sizeof(uint32) && Api->bytes(Match, From, &Bytes, &Length))
+		{
+			const FUTF8ToTCHAR Read(reinterpret_cast<const ANSICHAR*>(Bytes), int32(Length));
+			FString& Has = *static_cast<FString*>(To);
+			if (!FStringView(Has).Equals(FStringView(Read.Get(), Read.Length()), ESearchCase::CaseSensitive))
+			{
+				Has = FString::ConstructFromPtrSize(Read.Get(), Read.Length());
+			}
+		}
+		else
+		{
+			static_cast<FString*>(To)->Reset(); // An empty text has no bytes
+		}
+	}
+	else if (const FArrayProperty* Array = CastField<FArrayProperty>(Property))
+	{
+		const uint8* Bytes = nullptr;
+		uint32 Length = 0;
+		if (Size < sizeof(uint32) || !ElementSize)
+		{
+			return;
+		}
+		Api->bytes(Match, From, &Bytes, &Length);
+		FScriptArrayHelper Items(Array, To);
+		const int32 Count = Bytes ? int32(Length / ElementSize) : 0;
+		Items.Resize(Count);
+		for (int32 i = 0; i < Count; i++)
+		{
+			Copy(Array->Inner, Items.GetRawPtr(i), Bytes + SIZE_T(i) * ElementSize, ElementSize, 0);
+		}
+	}
+	else if (Property->IsA<FMapProperty>() || Property->IsA<FSetProperty>())
+	{
+		const uint8* Bytes = nullptr;
+		uint32 Length = 0;
+		if (Size < sizeof(uint32))
+		{
+			return;
+		}
+		Api->bytes(Match, From, &Bytes, &Length);
+		const auto Read = [this](const FProperty* Part, void* Into, const uint8* At, uint32 Takes) { Copy(Part, Into, At, Takes, 0); };
+		if (const FMapProperty* Map = CastField<FMapProperty>(Property))
+		{
+			CopyPairs(FMapPairs(Map, To), Bytes, Length, KeySize, ElementSize, Read);
+		}
+		else
+		{
+			CopyPairs(FSetItems(CastFieldChecked<FSetProperty>(Property), To), Bytes, Length, KeySize, 0, Read);
+		}
+	}
+	else if (const FClassProperty* Class = CastField<FClassProperty>(Property))
+	{
+		int32 Number;
+		if (Take(From, Size, Number))
+		{
+			Class->SetObjectPropertyValue(To, Prefabs.IsValidIndex(Number - 1) ? Prefabs[Number - 1].Get() : nullptr);
+		}
+	}
+	else if (const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(Property))
+	{
+		FPurrEntity Entity;
+		uint64 Key[2];
+		if (Take(From, Size, Key))
+		{
+			Entity.Birth = Key[0];
+			Entity.Lineage = Key[1];
+			Object->SetObjectPropertyValue(To, AsOne(Find(Entity), Object->PropertyClass));
+		}
+	}
+	else if (const FStructProperty* Struct = CastField<FStructProperty>(Property))
+	{
+		const FName Name = Struct->Struct->GetFName();
+		FVector3f Vector;
+		FVector2f Pair;
+		FQuat4f Turn;
+		int32 Number;
+		if (Name == NAME_Vector)
+		{
+			if (Take(From, Size, Vector)) *static_cast<FVector*>(To) = FVector(Vector);
+		}
+		else if (Name == NAME_Vector2D)
+		{
+			if (Take(From, Size, Pair)) *static_cast<FVector2D*>(To) = FVector2D(Pair);
+		}
+		else if (Name == NAME_Quat)
+		{
+			if (Take(From, Size, Turn)) *static_cast<FQuat*>(To) = FQuat(Turn);
+		}
+		else if (Name == NAME_Rotator)
+		{
+			if (Take(From, Size, Vector)) *static_cast<FRotator*>(To) = FRotator(Vector.X, Vector.Y, Vector.Z);
+		}
+		else if (Struct->Struct == FPlayerID::StaticStruct())
+		{
+			if (Take(From, Size, Number)) static_cast<FPlayerID*>(To)->Number = Number;
+		}
+		else
+		{
+			for (const FStep& Step : StepsOfStruct(Struct->Struct))
+			{
+				if (Step.Field.offset + Step.Field.size <= Size)
+				{
+					Copy(Step.Property, Step.Property->ContainerPtrToValuePtr<void>(To), From + Step.Field.offset, Step.Field.size, Step.Field.element_size, Step.Field.key_size);
+				}
+			}
+		}
+	}
+	else
+	{
+		const FEnumProperty* Enum = CastField<FEnumProperty>(Property);
+		const FNumericProperty* Numeric = Enum ? Enum->GetUnderlyingProperty() : CastField<FNumericProperty>(Property);
+		if (!Numeric)
+		{
+			return;
+		}
+		if (Numeric->IsFloatingPoint())
+		{
+			float Single;
+			double Double;
+			if (Take(From, Size, Single)) Numeric->SetFloatingPointPropertyValue(To, double(Single));
+			else if (Take(From, Size, Double)) Numeric->SetFloatingPointPropertyValue(To, Double);
+			return;
+		}
+		uint8 Byte;
+		int32 Int;
+		int64 Long;
+		if (Take(From, Size, Byte)) Numeric->SetIntPropertyValue(To, int64(Byte));
+		else if (Take(From, Size, Int)) Numeric->SetIntPropertyValue(To, int64(Int));
+		else if (Take(From, Size, Long)) Numeric->SetIntPropertyValue(To, Long);
+	}
+}
+
+template <typename T>
+static bool Fill(uint8* To, uint32 Size, const T& Value)
+{
+	if (Size == sizeof(T))
+	{
+		FMemory::Memcpy(To, &Value, sizeof(T));
+	}
+	return Size == sizeof(T);
+}
+
+// A text or a list begins with its entry's place and one, 0 for an empty one
+static bool FillEntry(uint8* To, uint32 Size, int32 Place)
+{
+	return Size >= sizeof(uint32) && Fill(To, sizeof(uint32), uint32(Place));
+}
+
+// What Copy reads, written
+bool FPurrMirror::Write(const FProperty* Property, const void* From, uint8* To, uint32 Size, uint32 ElementSize, TArray<TArray<uint8>>& Entries, uint32 KeySize)
+{
+	if (const FBoolProperty* Bool = CastField<FBoolProperty>(Property))
+	{
+		return Fill(To, Size, uint8(Bool->GetPropertyValue(From)));
+	}
+	if (const FStrProperty* Text = CastField<FStrProperty>(Property))
+	{
+		const FTCHARToUTF8 Bytes(*Text->GetPropertyValue(From));
+		if (Bytes.Length())
+		{
+			Entries.Emplace(reinterpret_cast<const uint8*>(Bytes.Get()), Bytes.Length());
+		}
+		return FillEntry(To, Size, Bytes.Length() ? Entries.Num() : 0);
+	}
+	if (const FArrayProperty* Array = CastField<FArrayProperty>(Property))
+	{
+		FScriptArrayHelper Items(Array, From);
+		TArray<uint8> All;
+		All.SetNumZeroed(Items.Num() * int32(ElementSize));
+		for (int32 i = 0; i < Items.Num(); i++)
+		{
+			if (!ElementSize || !Write(Array->Inner, Items.GetRawPtr(i), All.GetData() + SIZE_T(i) * ElementSize, ElementSize, 0, Entries))
+			{
+				return false;
+			}
+		}
+		const bool bAny = All.Num() > 0;
+		if (bAny)
+		{
+			Entries.Add(MoveTemp(All));
+		}
+		return FillEntry(To, Size, bAny ? Entries.Num() : 0);
+	}
+	if (Property->IsA<FMapProperty>() || Property->IsA<FSetProperty>())
+	{
+		TArray<uint8> All;
+		const auto Put = [this, &Entries](const FProperty* Part, const void* Is, uint8* Into, uint32 Takes) { return Write(Part, Is, Into, Takes, 0, Entries); };
+		const FMapProperty* Map = CastField<FMapProperty>(Property);
+		if (!(Map ? WritePairs(FMapPairs(Map, From), KeySize, ElementSize, All, Put) : WritePairs(FSetItems(CastFieldChecked<FSetProperty>(Property), From), KeySize, 0, All, Put)))
+		{
+			return false;
+		}
+		const bool bAny = All.Num() > 0;
+		if (bAny)
+		{
+			Entries.Add(MoveTemp(All));
+		}
+		return FillEntry(To, Size, bAny ? Entries.Num() : 0);
+	}
+	if (const FClassProperty* Class = CastField<FClassProperty>(Property))
+	{
+		const UObject* Is = Class->GetObjectPropertyValue(From);
+		const int32 Index = Prefabs.IndexOfByPredicate([Is](const TStrongObjectPtr<UClass>& One) { return One.Get() == Is; });
+		return (!Is || Index != INDEX_NONE) && Fill(To, Size, Is ? Index + 1 : 0);
+	}
+	if (const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(Property))
+	{
+		const ASimulatedActor* Actor = Purr::ActorOf(Object->GetObjectPropertyValue(From));
+		const uint64 Key[2] = { Actor ? Actor->Birth : 0, Actor ? Actor->Lineage : 0 };
+		return Size == sizeof Key && FMemory::Memcpy(To, Key, sizeof Key);
+	}
+	if (const FStructProperty* Struct = CastField<FStructProperty>(Property))
+	{
+		const FName Name = Struct->Struct->GetFName();
+		if (Name == NAME_Vector) return Fill(To, Size, FVector3f(*static_cast<const FVector*>(From)));
+		if (Name == NAME_Vector2D) return Fill(To, Size, FVector2f(*static_cast<const FVector2D*>(From)));
+		if (Name == NAME_Quat) return Fill(To, Size, FQuat4f(*static_cast<const FQuat*>(From)));
+		if (Name == NAME_Rotator)
+		{
+			const FRotator& Turn = *static_cast<const FRotator*>(From);
+			return Fill(To, Size, FVector3f(Turn.Pitch, Turn.Yaw, Turn.Roll));
+		}
+		if (Struct->Struct == FPlayerID::StaticStruct()) return Fill(To, Size, static_cast<const FPlayerID*>(From)->Number);
+		for (const FStep& Step : TArray<FStep>(StepsOfStruct(Struct->Struct))) // A struct in it may move the map's
+		{
+			if (Step.Field.offset + Step.Field.size > Size
+				|| !Write(Step.Property, Step.Property->ContainerPtrToValuePtr<void>(From), To + Step.Field.offset, Step.Field.size, Step.Field.element_size, Entries, Step.Field.key_size))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	const FEnumProperty* Enum = CastField<FEnumProperty>(Property);
+	const FNumericProperty* Numeric = Enum ? Enum->GetUnderlyingProperty() : CastField<FNumericProperty>(Property);
+	if (!Numeric)
+	{
+		return false;
+	}
+	if (Numeric->IsFloatingPoint())
+	{
+		const double Value = Numeric->GetFloatingPointPropertyValue(From);
+		return Fill(To, Size, float(Value)) || Fill(To, Size, Value);
+	}
+	const int64 Value = Numeric->GetSignedIntPropertyValue(From);
+	return Fill(To, Size, uint8(Value)) || Fill(To, Size, int32(Value)) || Fill(To, Size, Value);
+}
+
+bool FPurrMirror::Give(const purr_unreal_api& InApi, const purr_unreal_match* InMatch, const UObject& Of, const FProperty& Property, TFunctionRef<bool(uint32, uint32, const FPurrEntity&, TConstArrayView<uint8>)> To, FString& Why)
+{
+	const USceneComponent* Root = Cast<USceneComponent>(&Of);
+	const ASimulatedActor* Actor = Root ? Cast<ASimulatedActor>(Root->GetOwner()) : Purr::ActorOf(&Of);
+	if (!Actor || (Root && Actor->GetRootComponent() != Root) || Find({ Actor->Birth, Actor->Lineage }) != Actor)
+	{
+		return false;
+	}
+	const FPurrEntity Entity = { Actor->Birth, Actor->Lineage };
+	Api = &InApi;
+	Match = InMatch;
+	ON_SCOPE_EXIT
+	{
+		Api = nullptr;
+		Match = nullptr;
+	};
+	const FString Name = Property.GetName();
+	purr_unreal_field Field;
+	uint32 Type = PURR_UNREAL_NONE;
+	TArray<uint8> Value;
+	TArray<TArray<uint8>> Entries;
+	bool bWritten = true;
+	if (Root)
+	{
+		const char* Which = Name == TEXT("RelativeLocation") ? "localPosition" : Name == TEXT("RelativeRotation") ? "localRotation" : Name == TEXT("RelativeScale3D") ? "localScale" : nullptr;
+		Type = Api->type(Match, "Transform");
+		if (!Which || !Api->field(Match, Type, Which, &Field))
+		{
+			return false;
+		}
+		Value.SetNumZeroed(Field.size);
+		bWritten = Write(&Property, Property.ContainerPtrToValuePtr<void>(&Of), Value.GetData(), Field.size, 0, Entries);
+	}
+	else
+	{
+		const FClass* Class = Classes.FindByPredicate([&Property](const FClass& One) { return One.Class == Property.GetOwnerClass(); });
+		const FStep* Step = Class ? Class->Steps.FindByPredicate([&Property](const FStep& One) { return One.Property == &Property; }) : nullptr;
+		if (!Step)
+		{
+			return false; // This machine's own
+		}
+		Type = Class->Type;
+		Field = Step->Field;
+		Value.SetNumZeroed(Field.size);
+		bWritten = Write(&Property, Property.ContainerPtrToValuePtr<void>(&Of), Value.GetData(), Field.size, Field.element_size, Entries, Field.key_size);
+	}
+	if (!bWritten)
+	{
+		Why = FString::Printf(TEXT("%s holds something the match doesn't have"), *Name);
+		return false;
+	}
+	if (Entries.Num())
+	{
+		uint32 At = 0;
+		const auto Add = [&Value](uint32 Number) { Value.Append(reinterpret_cast<const uint8*>(&Number), sizeof Number); };
+		Add(uint32(Entries.Num()));
+		for (const TArray<uint8>& One : Entries)
+		{
+			Add(At);
+			Add(uint32(One.Num()));
+			At += uint32(One.Num());
+		}
+		for (const TArray<uint8>& One : Entries)
+		{
+			Value.Append(One);
+		}
+	}
+	if (!To(Type, Field.offset, Entity, Value))
+	{
+		Why = TEXT("only the machine that runs the match's server can change it, and not while a recording shows");
+		return false;
+	}
+	return true;
+}
+
+// The events of this frame, as calls of who hears them
+void FPurrMirror::Hear(purr_unreal_match* From, TArray<FCall>& Calls)
+{
+	purr_unreal_event Event;
+	while (Api->event(From, &Event))
+	{
+		FPurrEntity To;
+		To.Birth = Event.birth;
+		To.Lineage = Event.lineage;
+		const bool bAll = !To.Birth && !To.Lineage;
+		for (const FHeard& Heard : Handlers)
+		{
+			if (Heard.Event != Event.type || Heard.bVerified != bool(Event.verified))
+			{
+				continue;
+			}
+			TSharedPtr<FStructOnScope> Given;
+			if (const FProperty* Takes = Heard.Function->PropertyLink; Takes && Takes->HasAnyPropertyFlags(CPF_Parm))
+			{
+				Given = MakeShared<FStructOnScope>(Heard.Function);
+				void* At = Takes->ContainerPtrToValuePtr<void>(Given->GetStructMemory());
+				const FStructProperty* Struct = CastField<FStructProperty>(Takes);
+				purr_unreal_field Player;
+				if (Struct && Struct->Struct == FPlayerID::StaticStruct())
+				{
+					if (Api->field(Match, Event.type, "player", &Player) && Player.offset + Player.size <= Event.size)
+					{
+						Copy(Takes, At, Event.value + Player.offset, Player.size, 0);
+					}
+				}
+				else
+				{
+					Copy(Takes, At, Event.value, Event.size, 0);
+				}
+			}
+			auto Call = [&](ASimulatedActor* Actor)
+			{
+				if (Actor && (IsPart(Heard.Class) || Actor->IsA(Heard.Class)) && (!Heard.bOwned || Actor->OwnerId != FPlayerID()))
+				{
+					Calls.Add({ Actor, Heard.Class, Heard.Function, Given }); // A new one's components may not be there yet
+				}
+			};
+			if (!bAll)
+			{
+				Call(Find(To));
+				continue;
+			}
+			for (const TPair<FPurrEntity, TWeakObjectPtr<ASimulatedActor>>& Each : Actors)
+			{
+				Call(Each.Value.Get());
+			}
+		}
+	}
+}
+
+// The match moves it, so Unreal's own physics doesn't
+static void Still(const AActor* Actor)
+{
+	TInlineComponentArray<UPrimitiveComponent*> Components(Actor);
+	for (UPrimitiveComponent* One : Components)
+	{
+		if (One->BodyInstance.bSimulatePhysics)
+		{
+			One->SetSimulatePhysics(false);
+		}
+	}
+}
+
+void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatch, const TMap<FPurrEntity, uint32>& Rows,
+	TFunctionRef<bool(uint32, FTransform&)> Place)
+{
+	UWorld* In = World.Get();
+	purr_unreal_status Status;
+	InApi.status(InMatch, &Status);
+	if (!In || !Status.in_match)
+	{
+		return;
+	}
+	Api = &InApi;
+	Match = InMatch;
+	if (const uint64 Now = Api->build(Match); Now != Build || bReplaced)
+	{
+		bReplaced = bReplaced && Now == Build;
+		Build = Now;
+		Learn(InApi, InMatch);
+		bReplaced = false;
+	}
+
+	// Each row's class: the last to name it derives from the others
+	TArray<int32> ClassOf;
+	ClassOf.Init(INDEX_NONE, int32(Api->entity_count(Match)));
+	for (int32 i = 0; i < Classes.Num(); i++)
+	{
+		if (IsPart(Classes[i].Class))
+		{
+			continue;
+		}
+		purr_unreal_rows Section;
+		Api->rows(Match, Classes[i].Type, &Section);
+		for (uint32 k = 0; k < Section.count; k++)
+		{
+			ClassOf[RowAt(Section, k)] = i;
+		}
+	}
+
+	purr_unreal_rows Section;
+	TMap<uint32, uint64> Placed; // What the level put there, by its row
+	if (Level.Num() && Api->rows(Match, Api->type(Match, "PurrLevelActor"), &Section) && Section.stride == sizeof(uint64))
+	{
+		for (uint32 k = 0; k < Section.count; k++)
+		{
+			uint64 Which;
+			FMemory::Memcpy(&Which, Section.values + SIZE_T(k) * sizeof Which, sizeof Which);
+			Placed.Add(RowAt(Section, k), Which);
+		}
+	}
+
+	TArray<ASimulatedActor*> ActorOf;
+	ActorOf.SetNumZeroed(ClassOf.Num());
+	TSet<uint32> New;
+	for (const TPair<FPurrEntity, uint32>& Row : Rows)
+	{
+		if (ClassOf[Row.Value] == INDEX_NONE)
+		{
+			continue;
+		}
+		if (const TWeakObjectPtr<ASimulatedActor>* Known = Actors.Find(Row.Key))
+		{
+			ActorOf[Row.Value] = Known->Get();
+			continue;
+		}
+		ASimulatedActor* Actor = nullptr;
+		TWeakObjectPtr<ASimulatedActor> Own;
+		if (const uint64* Which = Placed.Find(Row.Value); Which && Level.RemoveAndCopyValue(*Which, Own))
+		{
+			Actor = Own.Get();
+			if (Actor)
+			{
+				Still(Actor);
+			}
+		}
+		if (!Actor)
+		{
+			FTransform At;
+			Place(Row.Value, At);
+			// Its place is whole: the scale of the class's own root is in it
+			Actor = In->SpawnActorDeferred<ASimulatedActor>(Classes[ClassOf[Row.Value]].Class, At, nullptr, nullptr,
+				ESpawnActorCollisionHandlingMethod::AlwaysSpawn, ESpawnActorScaleMethod::OverrideRootScale);
+			New.Add(Row.Value);
+		}
+		ActorOf[Row.Value] = Actor;
+		Actor->Birth = Row.Key.Birth;
+		Actor->Lineage = Row.Key.Lineage;
+		Actors.Add(Row.Key, Actor);
+	}
+	// The match no longer has what's left of the level's
+	TArray<TWeakObjectPtr<ASimulatedActor>> Gone;
+	Level.GenerateValueArray(Gone);
+	Level.Reset();
+
+	struct FEarly
+	{
+		UClass* Class;
+		TArray<const FProperty*> Which;
+		TSharedPtr<FStructOnScope> Values;
+	};
+	TMap<ASimulatedActor*, TArray<FEarly>> Early;
+	for (const FClass& Class : Classes)
+	{
+		if (Class.Steps.IsEmpty() || !Api->rows(Match, Class.Type, &Section) || !Section.values)
+		{
+			continue;
+		}
+		for (uint32 k = 0; k < Section.count; k++)
+		{
+			ASimulatedActor* Actor = ActorOf[RowAt(Section, k)];
+			const uint8* Value = Section.values + SIZE_T(k) * Section.stride;
+			void* Of = AsOne(Actor, Class.Class);
+			if (!Of && Actor && New.Contains(RowAt(Section, k)))
+			{
+				// Its Blueprint gives it that component as it finishes spawning
+				TSharedPtr<FStructOnScope> Values = MakeShared<FStructOnScope>(Class.Class);
+				TArray<const FProperty*> Which;
+				for (const FStep& Step : Class.Steps)
+				{
+					Which.Add(Step.Property);
+				}
+				Of = Values->GetStructMemory();
+				Early.FindOrAdd(Actor).Add({ Class.Class, MoveTemp(Which), Values });
+			}
+			for (const FStep& Step : Class.Steps)
+			{
+				if (Of && Step.Field.offset + Step.Field.size <= Section.stride)
+				{
+					Copy(Step.Property, Step.Property->ContainerPtrToValuePtr<void>(Of), Value + Step.Field.offset, Step.Field.size, Step.Field.element_size, Step.Field.key_size);
+				}
+			}
+		}
+	}
+	for (int32 Row = 0; Row < ActorOf.Num(); Row++)
+	{
+		if (ASimulatedActor* Actor = ActorOf[Row])
+		{
+			purr_unreal_entity Entity;
+			Actor->bMine = Api->entity(Match, uint32(Row), &Entity) && Entity.mine;
+			Actor->OwnerId = FPlayerID();
+			FTransform At;
+			if (!New.Contains(uint32(Row)) && Place(uint32(Row), At))
+			{
+				Actor->SetActorTransform(At, false, nullptr, ETeleportType::TeleportPhysics);
+			}
+		}
+	}
+	purr_unreal_field Player;
+	const uint32 Owner = Api->type(Match, "Owner");
+	if (Owner != PURR_UNREAL_NONE && Api->field(Match, Owner, "player", &Player) && Api->rows(Match, Owner, &Section))
+	{
+		for (uint32 k = 0; k < Section.count; k++)
+		{
+			if (ASimulatedActor* Actor = ActorOf[RowAt(Section, k)])
+			{
+				Take(Section.values + SIZE_T(k) * Section.stride + Player.offset, Player.size, Actor->OwnerId.Number);
+			}
+		}
+	}
+	TArray<FCall> Calls;
+	Hear(InMatch, Calls); // By those that go too: what destroyed them may be what they hear
+	for (auto It = Actors.CreateIterator(); It; ++It)
+	{
+		if (!Rows.Contains(It->Key))
+		{
+			Gone.Add(It->Value);
+			It.RemoveCurrent();
+		}
+	}
+	Api = nullptr;
+	Match = nullptr;
+
+	// From here the game's own code runs, which reads every Actor as the match has it and may stop the match
+	for (const uint32 Row : New)
+	{
+		if (ASimulatedActor* Actor = ActorOf[Row])
+		{
+			if (TArray<FEarly>* Values = Early.Find(Actor))
+			{
+				Actor->Arrive = [Actor, Values = MoveTemp(*Values)]
+				{
+					for (const FEarly& One : Values)
+					{
+						UObject* Part = AsOne(Actor, One.Class);
+						for (const FProperty* Each : Part ? One.Which : TArray<const FProperty*>())
+						{
+							Each->CopyCompleteValue_InContainer(Part, One.Values->GetStructMemory());
+						}
+					}
+				};
+			}
+			Actor->FinishSpawning(Actor->GetActorTransform(), true, nullptr, ESpawnActorScaleMethod::OverrideRootScale);
+			Still(Actor);
+		}
+	}
+	for (const FCall& Call : Calls)
+	{
+		if (UObject* By = AsOne(Call.Actor.Get(), Call.Class))
+		{
+			By->ProcessEvent(Call.Function, Call.Given ? Call.Given->GetStructMemory() : nullptr);
+		}
+	}
+	for (const TWeakObjectPtr<ASimulatedActor>& Left : Gone)
+	{
+		if (ASimulatedActor* Actor = Left.Get())
+		{
+			Actor->Destroy();
+		}
+	}
+}
