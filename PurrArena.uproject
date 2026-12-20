@@ -1,7 +1,0 @@
-{
-	"FileVersion": 3,
-	"EngineAssociation": "5.8",
-	"Description": "PurrNet Cheetah's arena: run, shoot crates and hit targets, with others.",
-	"Modules": [ { "Name": "PurrArena", "Type": "Runtime", "LoadingPhase": "Default" } ],
-	"Plugins": [ { "Name": "Purr", "Enabled": true } ]
-}

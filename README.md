@@ -1,36 +1,115 @@
-# PurrNet Cheetah Arena for Unreal
+# PurrNet Cheetah for Unreal
 
-Run, shoot crates and hit targets, alone or with others. On Windows you need Unreal Engine 5.8 and Visual Studio
-with **Game development with C++**. Unreal compiles the plugins when you open the project.
+Your game's C++ or Blueprints run as a multiplayer match inside Unreal, with prediction and rollback done for you. You
+write ordinary Actors, and mark what the match runs.
 
-## Play it
+You need Unreal Engine 5.8 and its C++ build tools. On Windows, install **Game development with C++** in Visual Studio.
 
-1. Clone [Cheetah-Unreal](https://github.com/PurrNet/Cheetah-Unreal) or download and extract its source ZIP.
-   The project includes both plugins.
-2. Open `PurrArena.uproject` and agree to rebuild the modules when prompted.
-3. Press **Play**. Move with WASD or the arrow keys and shoot with Space or the left mouse button.
+## Install
 
-Press **Open to others** and send the room code to a friend. They paste it in their own copy and press **Join**.
+1. Close the editor. Next to your `.uproject`, create a `Plugins` folder if needed.
+2. Extract the [Cheetah plugin ZIP](https://github.com/PurrNet/Cheetah/releases/latest/download/purr-unreal-plugin.zip)
+   into `Plugins`. Check that you have `Plugins/Purr/Purr.uplugin`.
+3. Open the project and accept the prompt to rebuild the modules. Under **Edit > Plugins**, check that
+   **PurrNet Cheetah** is enabled. Restart the editor if prompted.
 
-## Use Cheetah in your own project
+For C++ code that uses Cheetah, add `PublicDependencyModuleNames.Add("Purr");` inside your game module's
+`Build.cs` constructor and rebuild. The first Play downloads the compiler and builds your match.
 
-Copy `Plugins/Purr` into your project's `Plugins` folder. Add `"Purr"` to `PublicDependencyModuleNames` in your
-module's `Build.cs` and rebuild. See the [plugin guide](Plugins/Purr/README.md) for a first example.
-The optional `Plugins/PurrNet` adds **Tools > PurrNet > PurrNet Packages** for installing and updating plugins.
+If you prefer Git, use this command from the project directory in place of the ZIP.
 
-## Read it
+```sh
+git clone --depth 1 https://github.com/PurrNet/Cheetah-Unreal.git Plugins/Purr
+```
 
-| File | What it shows |
-|---|---|
-| `Hero` | A player: input, a body, firing, taking damage |
-| `Bullet` | Something spawned that flies and hits |
-| `Target` | Moving by code, and waiting three seconds with `co_await` |
-| `Crate` | A body that is pushed |
-| `Arena` | A hero for each player who joins, and a command from a button |
-| `ArenaHud` | Opening, joining and leaving a match |
+## Optional sample
+
+[Download Arena for Unreal](https://github.com/PurrNet/Cheetah/releases/latest/download/purr-unreal-arena.zip).
+Extract it to a new folder, open `PurrArena.uproject` and press **Play**. The project includes Cheetah.
+
+## Your first game
+
+`Runner.h`, a player who moves with WASD:
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Simulated.h"
+#include "Runner.generated.h"
+
+UCLASS()
+class ARunner : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere) float Speed = 600;
+
+	SIMULATE(WithOwner) void Move();
+};
+
+UCLASS()
+class AGameStart : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere) TSubclassOf<ARunner> Runner;
+
+	ON(PlayerJoined) void Join(FPlayerID Player);
+};
+```
+
+`Runner.cpp`:
+
+```cpp
+#include "Runner.h"
+
+void ARunner::Move()
+{
+	FVector Way = FVector(0, 0, 0);
+	if (Input::IsKeyDown(EKeys::W)) Way.X += 1;
+	if (Input::IsKeyDown(EKeys::S)) Way.X -= 1;
+	if (Input::IsKeyDown(EKeys::D)) Way.Y += 1;
+	if (Input::IsKeyDown(EKeys::A)) Way.Y -= 1;
+	AddActorWorldOffset(Way.GetSafeNormal() * Speed * Match::DeltaTime());
+}
+
+void AGameStart::Join(FPlayerID Player)
+{
+	ARunner* One = Match::Spawn(Runner, GetActorLocation());
+	One->GiveOwnership(Player); // Part of the spawn: it needs no null check
+}
+```
+
+1. Build, and open the editor.
+2. Make a Blueprint of `Runner` and give it a mesh, so you can see it.
+3. Put a `GameStart` in the level and pick that Blueprint as its **Runner**.
+4. Press **Play**.
+
+## Play with others
+
+From a button, in C++ or Blueprint, get the game instance's `PurrMatch` subsystem:
+
+```cpp
+UPurrMatch* Match = GetGameInstance()->GetSubsystem<UPurrMatch>();
+Match->Open();               // lets others in: show them Match->GetRoom()
+Match->Join(TEXT("CODE"));   // on a friend's machine
+```
 
 ## Good to know
 
-- The first Play downloads `purr`, which builds your game, and waits for it.
 - A field with `UPROPERTY` is the match's, the same for everyone. One without is only this machine's.
-- `Tick` only shows things. What changes the match goes in a `SIMULATE`, `ON` or `COMMAND` method.
+- Change the match in `SIMULATE`, `ON` and `COMMAND` methods. `Tick` and `BeginPlay` only show it.
+- A button changes the match with a command: `COMMAND(WithOwnership) void Jump();`, sent by
+  `Runner->SendCommand<&ARunner::Jump>();`.
+- In Play, type `cheetah help` in Unreal’s console. Add `Dev` to a match command to list it there.
+  For a camera or HUD, declare `COMMAND(Dev, Local) UFUNCTION() void SetFov(float Value);` and implement
+  it in ordinary C++. On a Blueprint **Match Command**, enable **Dev** and **Local** after a nonreplicated
+  Custom Event. Leave **With Ownership** off and **Sender** disconnected. With one receiver in the world,
+  `cheetah.SetFov 30*2` runs immediately. Save a shortcut with `cheetah.bind F6 SetFov 75`.
+- For physics, add a **Purr Body** component instead of Simulate Physics.
+- What's wrong in your simulated code is in the Output Log, at the line of your C++.
+- Before you release, set your project's key in **Project Settings > Plugins > PurrNet Cheetah**. Without one, matches go
+  through a shared test relay.
