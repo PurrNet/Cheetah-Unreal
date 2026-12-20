@@ -1,0 +1,14 @@
+using System.IO;
+using UnrealBuildTool;
+
+public class PurrEditor : ModuleRules
+{
+	public PurrEditor(ReadOnlyTargetRules Target) : base(Target)
+	{
+		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "DeveloperSettings", "Engine" });
+		PrivateDependencyModuleNames.AddRange(new[] { "AssetRegistry", "BlueprintGraph", "DesktopPlatform", "DirectoryWatcher", "EnhancedInput", "InputCore", "Json", "Landscape", "Projects", "Purr", "PurrGraph", "Slate", "SlateCore", "TargetPlatform", "ToolMenus", "UnrealEd" });
+		PrivateIncludePaths.Add(Path.Combine(PluginDirectory, "Native", "Include"));
+		PrivateIncludePaths.Add(Path.Combine(PluginDirectory, "Source", "Purr", "Private"));
+	}
+}

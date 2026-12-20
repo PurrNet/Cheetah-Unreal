@@ -1,0 +1,300 @@
+#include "Simulated.h"
+
+#include "Components/SceneComponent.h"
+#include "Engine/GameInstance.h"
+#include "Hash/CityHash.h"
+#include "PurrMatch.h"
+#include "PurrModule.h"
+#include "PurrNames.h"
+
+void Purr::OnlySimulated(const TCHAR* What)
+{
+	UE_LOG(LogPurr, Error, TEXT("%s is for simulated code: call it from a SIMULATE, ON or COMMAND method, or what they call, not from Tick, BeginPlay or a constructor."), What);
+}
+
+bool FMatchTask::IsRunning() const
+{
+	Purr::OnlySimulated(TEXT("FMatchTask::IsRunning"));
+	return false;
+}
+
+void FMatchTask::Cancel()
+{
+	Purr::OnlySimulated(TEXT("FMatchTask::Cancel"));
+}
+
+void Purr::PackActor(FArgument& To, const ASimulatedActor* Actor)
+{
+	const uint64 Key[2] = { Actor ? Actor->Birth : 0, Actor ? Actor->Lineage : 0 };
+	To.Add(Key);
+}
+
+void Purr::PackActor(FArgument& To, const USimulatedComponent* Part)
+{
+	PackActor(To, ActorOf(Part));
+}
+
+bool Purr::IsSimulated(const UClass* Class)
+{
+	return Class && (Class->IsChildOf(ASimulatedActor::StaticClass()) || Class->IsChildOf(USimulatedComponent::StaticClass()));
+}
+
+const ASimulatedActor* Purr::ActorOf(const UObject* Object)
+{
+	const USimulatedComponent* Part = Cast<USimulatedComponent>(Object);
+	return Part ? Part->GetOwner() : Cast<ASimulatedActor>(Object);
+}
+
+void Purr::PackText(FArgument& To, const FString& Text)
+{
+	const FTCHARToUTF8 Bytes(*Text, Text.Len());
+	To.Kind = FArgument::Text;
+	To.Bytes.Append(reinterpret_cast<const uint8*>(Bytes.Get()), Bytes.Length());
+	To.Size = uint32(Bytes.Length());
+}
+
+bool Purr::PackStruct(FArgument& To, const UScriptStruct& Struct, const void* Value)
+{
+	To = FArgument();
+	To.Kind = FArgument::Struct;
+	const FProperty* Wrong = nullptr;
+	if (Struct.GetSuperStruct())
+	{
+		UE_LOG(LogPurr, Error, TEXT("A command can't take %s from Unreal yet, as it derives from %s. Give it a struct that derives from none."), *Struct.GetName(),
+			*Struct.GetSuperStruct()->GetName());
+		return false;
+	}
+	for (TFieldIterator<FProperty> It(&Struct); It && !Wrong; ++It)
+	{
+		FArgument One;
+		if (!PackValue(One, **It, It->ContainerPtrToValuePtr<void>(Value)) || One.Kind == FArgument::Text || One.Kind == FArgument::List)
+		{
+			Wrong = *It;
+			break;
+		}
+		To.Bytes.Append(One.Bytes);
+		if (One.Kind == FArgument::Struct) To.Parts.Append(One.Parts);
+		else To.Parts.Add(uint32(One.Bytes.Num()));
+	}
+	if (Wrong)
+	{
+		UE_LOG(LogPurr, Error, TEXT("A command can't take %s's %s, a %s, inside a struct from Unreal yet. Give the command it as a value of its own."), *Struct.GetName(),
+			*Wrong->GetName(), *Wrong->GetCPPType());
+		To.Bytes.Reset();
+		To.Parts.Reset();
+	}
+	To.Count = uint32(To.Parts.Num());
+	To.Size = uint32(To.Bytes.Num());
+	return !Wrong;
+}
+
+bool Purr::PackStructs(FArgument& To, const UScriptStruct& Struct, const void* Items, int32 Count, int32 Stride)
+{
+	FArgument All;
+	for (int32 i = 0; i < Count; i++)
+	{
+		FArgument One;
+		if (!PackStruct(One, Struct, static_cast<const uint8*>(Items) + SIZE_T(i) * Stride))
+		{
+			To = FArgument();
+			To.Kind = FArgument::List;
+			return false;
+		}
+		All.Bytes.Append(One.Bytes);
+		All.Parts.Append(One.Parts);
+	}
+	All.Kind = FArgument::List;
+	All.Count = uint32(Count);
+	All.Size = uint32(All.Parts.Num());
+	if (All.Parts.IsEmpty())
+	{
+		All.Parts.Add(0); // Still a list of structs: the parts are there, if none
+		All.Size = 0;
+	}
+	To = MoveTemp(All);
+	return true;
+}
+
+void Purr::SendCommand(const ASimulatedActor& To, const ANSICHAR* Method, TConstArrayView<FArgument> Arguments)
+{
+	// `...Named<void __cdecl AHero::Restart(...)>(void)` or `... [Method = &AHero::Restart]`
+	FString Name = ANSI_TO_TCHAR(Method);
+	const int32 From = FMath::Max(Name.Find(TEXT("Named<")), Name.Find(TEXT("Method = ")));
+	int32 End = From;
+	while (End < Name.Len() && !(Name[End] == ':' && Name[End + 1] == ':' && Name[FMath::Max(End - 1, 0)] != ' ')) End++;
+	int32 Begin = End;
+	while (Begin > 0 && (FChar::IsAlnum(Name[Begin - 1]) || Name[Begin - 1] == '_')) Begin--;
+	int32 Last = End + 2;
+	while (Last < Name.Len() && (FChar::IsAlnum(Name[Last]) || Name[Last] == '_')) Last++;
+	SendNamed(To, Name.Mid(Begin, End - Begin) + TEXT("_") + Name.Mid(End + 2, Last - End - 2), Arguments);
+}
+
+bool Purr::PackValue(FArgument& To, const FProperty& Type, const void* Value)
+{
+	const FEnumProperty* Enum = CastField<FEnumProperty>(&Type);
+	const FByteProperty* Byte = CastField<FByteProperty>(&Type);
+	if (const FBoolProperty* Bool = CastField<FBoolProperty>(&Type)) To.Add(uint8(Bool->GetPropertyValue(Value)));
+	else if (Enum) To.Add(int32(Enum->GetUnderlyingProperty()->GetSignedIntPropertyValue(Value)));
+	else if (Byte && Byte->Enum) To.Add(int32(Byte->GetPropertyValue(Value)));
+	else if (Byte) To.Add(Byte->GetPropertyValue(Value));
+	else if (const FIntProperty* Int = CastField<FIntProperty>(&Type)) To.Add(Int->GetPropertyValue(Value));
+	else if (const FInt64Property* Long = CastField<FInt64Property>(&Type)) To.Add(Long->GetPropertyValue(Value));
+	else if (const FFloatProperty* Float = CastField<FFloatProperty>(&Type)) To.Add(Float->GetPropertyValue(Value));
+	else if (const FDoubleProperty* Double = CastField<FDoubleProperty>(&Type)) To.Add(Double->GetPropertyValue(Value));
+	else if (const FStrProperty* Text = CastField<FStrProperty>(&Type)) PackText(To, Text->GetPropertyValue(Value));
+	else if (const FObjectProperty* Object = CastField<FObjectProperty>(&Type); Object && IsSimulated(Object->PropertyClass))
+	{
+		PackActor(To, ActorOf(Object->GetObjectPropertyValue(Value)));
+	}
+	else if (const FStructProperty* Struct = CastField<FStructProperty>(&Type))
+	{
+		if (Struct->Struct == TBaseStructure<FVector>::Get()) Pack(To, *static_cast<const FVector*>(Value));
+		else if (Struct->Struct == TBaseStructure<FVector2D>::Get()) Pack(To, *static_cast<const FVector2D*>(Value));
+		else if (Struct->Struct == TBaseStructure<FRotator>::Get()) Pack(To, *static_cast<const FRotator*>(Value));
+		else if (Struct->Struct == TBaseStructure<FQuat>::Get()) Pack(To, *static_cast<const FQuat*>(Value));
+		else if (Struct->Struct == FPlayerID::StaticStruct()) Pack(To, *static_cast<const FPlayerID*>(Value));
+		else return PackStruct(To, *Struct->Struct, Value);
+	}
+	else if (const FArrayProperty* Array = CastField<FArrayProperty>(&Type); Array && !Array->Inner->IsA<FStrProperty>())
+	{
+		// A list of the project's structs: each item laid out by the match
+		if (const FStructProperty* Inner = CastField<FStructProperty>(Array->Inner); Inner && Inner->Struct != TBaseStructure<FVector>::Get()
+			&& Inner->Struct != TBaseStructure<FVector2D>::Get() && Inner->Struct != TBaseStructure<FRotator>::Get() && Inner->Struct != TBaseStructure<FQuat>::Get()
+			&& Inner->Struct != FPlayerID::StaticStruct())
+		{
+			FScriptArrayHelper Items(Array, Value);
+			return PackStructs(To, *Inner->Struct, Items.Num() ? Items.GetRawPtr(0) : nullptr, Items.Num(), Inner->GetElementSize());
+		}
+		FScriptArrayHelper Items(Array, Value);
+		for (int32 i = 0; i < Items.Num(); i++)
+		{
+			if (!PackValue(To, *Array->Inner, Items.GetRawPtr(i)))
+			{
+				return false;
+			}
+		}
+		To.Kind = FArgument::List;
+		To.Count = uint32(Items.Num());
+	}
+	else return false;
+	return true;
+}
+
+void Purr::SendNamed(const ASimulatedActor& To, const FString& Name, TConstArrayView<FArgument> Arguments)
+{
+	const UGameInstance* Game = To.GetGameInstance();
+	UPurrMatch* Match = Game ? Game->GetSubsystem<UPurrMatch>() : nullptr;
+	FString Why = TEXT("no match is running");
+	if (Match && Match->IsRunning())
+	{
+		FPurrEntity Entity;
+		Entity.Birth = To.Birth;
+		Entity.Lineage = To.Lineage;
+		if (Match->GetActor(Entity) != &To)
+		{
+			Why = TEXT("the match has no such Actor now");
+		}
+		else if (Match->Command(Entity, Name, Arguments, Why))
+		{
+			return;
+		}
+	}
+	UE_LOG(LogPurr, Error, TEXT("Can't send %s to %s: %s."), *Name, *To.GetActorNameOrLabel(), *Why);
+}
+
+uint64 Purr::LevelActorKey(const AActor& Actor)
+{
+	const FTCHARToUTF8 Name(*Actor.GetName());
+	return CityHash64(Name.Get(), uint32(Name.Length())) >> 1; // Purr's long has a sign
+}
+
+ASimulatedActor::ASimulatedActor()
+{
+	// The match gives it a place, so it has one to give it to. A class that sets its own root replaces this
+	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Place")));
+	PrimaryActorTick.bCanEverTick = true;
+	SetCanBeDamaged(false);
+}
+
+// What the event being sent takes, as its nodes add it
+static TArray<Purr::FArgument> Drawn;
+
+static void AddDrawn(FFrame& Stack)
+{
+	Stack.MostRecentProperty = nullptr;
+	Stack.MostRecentPropertyAddress = nullptr;
+	Stack.StepCompiledIn<FProperty>(nullptr);
+	const FProperty* Type = Stack.MostRecentProperty;
+	const void* Value = Stack.MostRecentPropertyAddress;
+	P_FINISH;
+	if (Type && Value)
+	{
+		Purr::PackValue(Drawn.AddDefaulted_GetRef(), *Type, Value); // The node refused what it can't take
+	}
+}
+
+static void SendDrawn(const UObject& Of, FName Command)
+{
+	const TArray<Purr::FArgument> Arguments = MoveTemp(Drawn);
+	Drawn.Reset();
+	const UFunction* Event = Of.FindFunction(Command); // Of the class that has it, which may be one this derives from
+	if (const ASimulatedActor* To = Purr::ActorOf(&Of))
+	{
+		Purr::SendNamed(*To, Purr::CodeName(*(Event ? Event->GetOwnerClass() : Of.GetClass())) + TEXT("_") + Purr::CodeName(Command.ToString()), Arguments);
+	}
+}
+
+void ASimulatedActor::PreInitializeComponents()
+{
+	if (Arrive)
+	{
+		Arrive();
+		Arrive = nullptr;
+	}
+	Super::PreInitializeComponents();
+}
+
+void ASimulatedActor::AddToDrawnCommand(const int32& Value)
+{
+	checkNoEntry(); // By its thunk alone
+}
+
+DEFINE_FUNCTION(ASimulatedActor::execAddToDrawnCommand)
+{
+	AddDrawn(Stack);
+}
+
+void ASimulatedActor::SendDrawnCommand(FName Command)
+{
+	SendDrawn(*this, Command);
+}
+
+USimulatedComponent::USimulatedComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+}
+
+void USimulatedComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	if (!GetOwner())
+	{
+		UE_LOG(LogPurr, Error, TEXT("%s is on %s, which isn't a simulated Actor, so the match doesn't have it. Make the Actor's class derive from ASimulatedActor, in a Blueprint by Reparent Blueprint."),
+			*GetName(), *GetNameSafe(Super::GetOwner()));
+	}
+}
+
+void USimulatedComponent::AddToDrawnCommand(const int32& Value)
+{
+	checkNoEntry(); // By its thunk alone
+}
+
+DEFINE_FUNCTION(USimulatedComponent::execAddToDrawnCommand)
+{
+	AddDrawn(Stack);
+}
+
+void USimulatedComponent::SendDrawnCommand(FName Command)
+{
+	SendDrawn(*this, Command);
+}

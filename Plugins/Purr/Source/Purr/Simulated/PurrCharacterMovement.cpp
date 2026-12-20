@@ -1,0 +1,145 @@
+#include "PurrCharacterMovement.h"
+
+void UPurrCharacterMovement::AddMovementInput(FVector Direction, float Scale)
+{
+	Told += FVector(Direction.X, Direction.Y, 0) * Scale;
+}
+
+void UPurrCharacterMovement::Jump()
+{
+	bJumps = true;
+}
+
+void UPurrCharacterMovement::Launch(FVector Speed, bool bXYOverride, bool bZOverride)
+{
+	Velocity = FVector(bXYOverride ? Speed.X : Velocity.X + Speed.X, bXYOverride ? Speed.Y : Velocity.Y + Speed.Y, bZOverride ? Speed.Z : Velocity.Z + Speed.Z);
+	if (Velocity.Z > 0) bOnGround = false;
+}
+
+void UPurrCharacterMovement::StopMovement()
+{
+	Velocity = FVector(0, 0, 0);
+}
+
+// As UCharacterMovementComponent::CalcVelocity and ApplyVelocityBraking
+FVector UPurrCharacterMovement::NextVelocity(FVector Now, FVector Acceleration, float MaxSpeed, float Friction, float Braking) const
+{
+	const float Delta = Match::DeltaTime();
+	const float Speed = Now.Size();
+	FVector Next = Now;
+	if (Acceleration.IsZero() || Speed > MaxSpeed * 1.01f)
+	{
+		if (Speed > 0)
+		{
+			Next = Now - (Now * (Friction * 2) + Now / Speed * Braking) * Delta;
+			// No slower than the most it may go, where it's told to go on that way
+			if (!Acceleration.IsZero() && Next.Size() < MaxSpeed && FVector::DotProduct(Acceleration, Now) > 0) Next = Now / Speed * MaxSpeed;
+			if (FVector::DotProduct(Next, Now) <= 0 || (Acceleration.IsZero() && Next.Size() < 10 && Friction + Braking > 0)) Next = FVector(0, 0, 0);
+		}
+	}
+	else Next = Now - (Now - Acceleration.GetSafeNormal() * Speed) * FMath::Min(Delta * Friction, 1.0f);
+	if (!Acceleration.IsZero())
+	{
+		const float Most = FMath::Max(MaxSpeed, Next.Size());
+		Next += Acceleration * Delta;
+		const float Now2 = Next.Size();
+		if (Now2 > Most) Next = Next / Now2 * Most;
+	}
+	return Next;
+}
+
+void UPurrCharacterMovement::Move()
+{
+	const float Delta = Match::DeltaTime();
+	const float Length = Told.Size();
+	const FVector Way = Length > 1 ? Told / Length : Told;
+	const FVector Acceleration = Way * MaxAcceleration;
+	if (bWantsToCrouch && bOnGround && !IsCrouching())
+	{
+		const float Stands = Match::CapsuleHalfHeight();
+		if (CrouchedHalfHeight < Stands && Match::SetCapsuleHalfHeight(CrouchedHalfHeight)) StandingHalfHeight = Stands;
+	}
+	else if (!bWantsToCrouch && IsCrouching() && Match::SetCapsuleHalfHeight(StandingHalfHeight)) StandingHalfHeight = 0;
+	const float MaxSpeed = (IsCrouching() && bOnGround ? MaxWalkSpeedCrouched : MaxWalkSpeed) * (Length > 0 && Length < 1 ? Length : 1.0f);
+	// As ACharacter's CheckJumpInput: a press jumps while it has jumps left, and holding it keeps it rising for a while
+	if (bJumps && !bJumpHeld && !IsCrouching())
+	{
+		if (!bOnGround && JumpCurrentCount == 0) JumpCurrentCount = 1; // It walked off: the first jump is spent
+		if (JumpCurrentCount < JumpMaxCount)
+		{
+			Velocity.Z = FMath::Max(Velocity.Z, JumpZVelocity);
+			bOnGround = false;
+			JumpCurrentCount++;
+			JumpHoldTime = 0;
+		}
+	}
+	else if (bJumps && JumpHoldTime >= 0 && !bOnGround)
+	{
+		JumpHoldTime += Delta;
+		if (JumpHoldTime < JumpMaxHoldTime) Velocity.Z = FMath::Max(Velocity.Z, JumpZVelocity);
+	}
+	if (!bJumps) JumpHoldTime = -1;
+	bJumpHeld = bJumps;
+	if (!bOnGround) // It takes the speed of what it stood on along
+	{
+		Velocity += FloorVelocity;
+		FloorVelocity = FVector(0, 0, 0);
+	}
+	Told = FVector(0, 0, 0);
+	bJumps = false;
+
+	const FVector From = GetOwner()->GetActorLocation();
+	const FVector Flat = FVector(Velocity.X, Velocity.Y, 0);
+	if (bOnGround)
+	{
+		const FVector Next = NextVelocity(Flat, Acceleration, MaxSpeed, GroundFriction, BrakingDecelerationWalking);
+		// Down as far as a step, so that it keeps to ground that falls away
+		FCapsuleMove Met = Match::MoveCapsule(FVector(Next.X * Delta, Next.Y * Delta, -MaxStepHeight), MaxStepHeight, WalkableFloorAngle);
+		if (!Met.bFloor) // Off a ledge
+		{
+			GetOwner()->SetActorLocation(From);
+			Met = Match::MoveCapsule(FVector(Next.X * Delta, Next.Y * Delta, 0), 0, WalkableFloorAngle);
+			bOnGround = false;
+		}
+		Velocity = Next;
+		const FVector Went = (GetOwner()->GetActorLocation() - From) / Delta;
+		if (Met.bSide) Velocity = FVector(Went.X, Went.Y, 0);
+		if (bOnGround)
+		{
+			// Past what's in the way sideways and over it. What it stands on is still where the last step left it, so going
+			// down with it isn't asked of the collision
+			const FVector Rides = Match::FloorMotion();
+			FloorVelocity = Rides / Delta;
+			if (!Rides.IsZero())
+			{
+				Match::MoveCapsule(FVector(Rides.X, Rides.Y, FMath::Max(Rides.Z, 0.0f)), 0, WalkableFloorAngle);
+				if (Rides.Z < 0) GetOwner()->AddActorWorldOffset(FVector(0, 0, Rides.Z));
+			}
+		}
+	}
+	else
+	{
+		const FVector Next = NextVelocity(Flat, Acceleration * AirControl, MaxSpeed, FallingLateralFriction, BrakingDecelerationFalling);
+		const float Fall = FMath::Max(Velocity.Z + Match::GravityZ() * GravityScale * Delta, -4000.0f);
+		const FCapsuleMove Met = Match::MoveCapsule(FVector(Next.X * Delta, Next.Y * Delta, (Velocity.Z + Fall) * 0.5f * Delta), 0, WalkableFloorAngle);
+		const FVector Went = (GetOwner()->GetActorLocation() - From) / Delta;
+		Velocity = Met.bSide ? FVector(Went.X, Went.Y, Fall) : FVector(Next.X, Next.Y, Fall);
+		if (Met.bCeiling && Fall > 0) Velocity.Z = 0;
+		if (Met.bFloor && Fall <= 0)
+		{
+			bOnGround = true;
+			JumpCurrentCount = 0;
+			JumpHoldTime = -1;
+			FloorVelocity = Match::FloorMotion() / Delta;
+			Velocity = FVector(Velocity.X - FloorVelocity.X, Velocity.Y - FloorVelocity.Y, 0);
+			GetOwner()->Send(FLanded{.Speed = -Fall});
+		}
+	}
+
+	if (bOrientRotationToMovement && Length > 0)
+	{
+		const FVector Faces = GetOwner()->GetActorForwardVector();
+		const float Turn = FMath::RadiansToDegrees(FMath::Atan2(Faces.X * Way.Y - Faces.Y * Way.X, Faces.X * Way.X + Faces.Y * Way.Y));
+		GetOwner()->AddActorWorldRotation(FRotator(0, FMath::Clamp(Turn, -RotationRate * Delta, RotationRate * Delta), 0));
+	}
+}

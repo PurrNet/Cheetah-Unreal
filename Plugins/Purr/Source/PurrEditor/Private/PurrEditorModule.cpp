@@ -1,0 +1,228 @@
+#include "Containers/Ticker.h"
+#include "DesktopPlatformModule.h"
+#include "Editor.h"
+#include "Framework/Notifications/NotificationManager.h"
+#include "IDesktopPlatform.h"
+#include "Misc/App.h"
+#include "Misc/CoreDelegates.h"
+#include "Misc/Paths.h"
+#include "Modules/ModuleManager.h"
+#include "PurrBuild.h"
+#include "PurrEditorSettings.h"
+#include "PurrModule.h"
+#include "PurrPackage.h"
+#include "PurrReload.h"
+#include "PurrToolchain.h"
+#include "PurrMatch.h"
+#include "SPurrTravel.h"
+#include "ToolMenus.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Docking/TabManager.h"
+#include "Widgets/Docking/SDockTab.h"
+#include "Widgets/Notifications/SNotificationList.h"
+
+#define LOCTEXT_NAMESPACE "Purr"
+
+/** Builds the match as Play is pressed, and fetches the plugin's purr as the editor opens, with its progress in the status bar. */
+class FPurrEditorModule : public IModuleInterface
+{
+public:
+	virtual void StartupModule() override
+	{
+		FEditorDelegates::PreBeginPIE.AddRaw(this, &FPurrEditorModule::Play);
+		FEditorDelegates::PostPIEStarted.AddRaw(this, &FPurrEditorModule::Played);
+		FEditorDelegates::EndPIE.AddRaw(this, &FPurrEditorModule::Ended);
+		FPurrPackage::Begin();
+		if (!IsRunningCommandlet())
+		{
+			FCoreDelegates::GetOnPostEngineInit().AddRaw(this, &FPurrEditorModule::Begin);
+		}
+		if (!IsRunningCommandlet() && FSlateApplication::IsInitialized())
+		{
+			FGlobalTabmanager::Get()->RegisterNomadTabSpawner(SPurrTravel::Tab, FOnSpawnTab::CreateLambda([](const FSpawnTabArgs&)
+			{
+				return SNew(SDockTab).TabRole(NomadTab)[SNew(SPurrTravel)];
+			})).SetDisplayName(LOCTEXT("TimeTravel", "Cheetah Time Travel")).SetMenuType(ETabSpawnerMenuType::Hidden);
+			UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FPurrEditorModule::Menus));
+		}
+	}
+
+	virtual void ShutdownModule() override
+	{
+		FPurrPackage::End();
+		UToolMenus::UnRegisterStartupCallback(this);
+		UToolMenus::UnregisterOwner(this);
+		if (FSlateApplication::IsInitialized())
+		{
+			FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(SPurrTravel::Tab);
+		}
+		FCoreUObjectDelegates::OnObjectPropertyChanged.RemoveAll(this);
+		FEditorDelegates::PreBeginPIE.RemoveAll(this);
+		FEditorDelegates::PostPIEStarted.RemoveAll(this);
+		FEditorDelegates::EndPIE.RemoveAll(this);
+		Reload.End();
+		FCoreDelegates::GetOnPostEngineInit().RemoveAll(this);
+		FTSTicker::RemoveTicker(Ticker);
+		if (bBegan)
+		{
+			FPurrToolchain::The().Stop();
+		}
+	}
+
+private:
+	void Menus()
+	{
+		const FToolMenuOwnerScoped Owner(this);
+		FToolMenuSection& Section = UToolMenus::Get()->ExtendMenu("LevelEditor.MainMenu.Tools")->FindOrAddSection("PurrNet", LOCTEXT("PurrNet", "PurrNet"));
+		Section.AddMenuEntry("TimeTravel", LOCTEXT("TimeTravel", "Cheetah Time Travel"),
+			LOCTEXT("TimeTravelTip", "Pause the match, step it, go back through its last seconds and record it"), FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.Clock"),
+			FUIAction(FExecuteAction::CreateLambda([] { FGlobalTabmanager::Get()->TryInvokeTab(SPurrTravel::Tab); })));
+		Section.AddSubMenu("DedicatedServer", LOCTEXT("DedicatedServer", "Build Dedicated Server"),
+			LOCTEXT("DedicatedServerTip", "Build this level's match as a server program of its own, with no Unreal in it"),
+			FNewToolMenuDelegate::CreateLambda([](UToolMenu* Menu)
+			{
+				FToolMenuSection& Kinds = Menu->AddSection("Kinds");
+				const auto Add = [&Kinds](const FName Name, const FText& Label, const FText& Tip, bool bPackaged, bool bLinux)
+				{
+					Kinds.AddMenuEntry(Name, Label, Tip, FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([bPackaged, bLinux] { Server(bPackaged, bLinux); })));
+				};
+				const FText Packaged = LOCTEXT("ServerPackagedTip", "Packaged games can join it"), Play = LOCTEXT("ServerPlayTip", "Play in the editor can join it");
+				Add("Packaged", LOCTEXT("ServerPackaged", "For Packaged Games..."), Packaged, true, false);
+				Add("Play", LOCTEXT("ServerPlay", "For Play in the Editor..."), Play, false, false);
+#if !PLATFORM_LINUX
+				Add("PackagedLinux", LOCTEXT("ServerPackagedLinux", "For Packaged Games, on Linux..."), Packaged, true, true);
+				Add("PlayLinux", LOCTEXT("ServerPlayLinux", "For Play in the Editor, on Linux..."), Play, false, true);
+#endif
+			}));
+	}
+
+	static void Server(bool bPackaged, bool bLinux)
+	{
+		UWorld* Level = GEditor->GetEditorWorldContext().World();
+		if (!FPurrBuild::IsWanted(Level))
+		{
+			UE_LOG(LogPurr, Error, TEXT("This level has no simulated Actor, so there's no match to build a server of. Open the level that has them."));
+			return;
+		}
+		IDesktopPlatform* Desktop = FDesktopPlatformModule::Get();
+		const bool bExe = PLATFORM_WINDOWS && !bLinux;
+		TArray<FString> Picked;
+		if (!Desktop || !Desktop->SaveFileDialog(FSlateApplication::Get().FindBestParentWindowHandleForDialogs(nullptr), TEXT("Build Dedicated Server"), FPaths::ProjectDir(),
+			FString(FApp::GetProjectName()) + TEXT("-server") + (bExe ? TEXT(".exe") : TEXT("")), bExe ? TEXT("Program (*.exe)|*.exe") : TEXT("Program (*)|*"), EFileDialogFlags::None, Picked) || Picked.IsEmpty())
+		{
+			return;
+		}
+		const bool bBuilt = FPurrBuild::BuildServer(Level, bExe && Picked[0].EndsWith(TEXT(".exe")) ? Picked[0].LeftChop(4) : Picked[0], bPackaged, bLinux);
+		FNotificationInfo Info(bBuilt ? FText::Format(LOCTEXT("ServerBuilt", "The dedicated server is {0}"), FText::FromString(Picked[0]))
+			: LOCTEXT("ServerFailed", "The dedicated server didn't build. The Output Log says why."));
+		Info.ExpireDuration = 8.0f;
+		const TSharedPtr<SNotificationItem> Item = FSlateNotificationManager::Get().AddNotification(Info);
+		if (Item)
+		{
+			Item->SetCompletionState(bBuilt ? SNotificationItem::CS_Success : SNotificationItem::CS_Fail);
+		}
+	}
+
+	// What's changed in the Details of a simulated Actor while it plays is changed in the match
+	void Changed(UObject* Object, FPropertyChangedEvent& Event)
+	{
+		const FProperty* Property = Event.MemberProperty ? Event.MemberProperty : Event.Property;
+		const UWorld* World = Object && Property ? Object->GetWorld() : nullptr;
+		UPurrMatch* Match = World && World->IsPlayInEditor() && World->GetGameInstance() ? World->GetGameInstance()->GetSubsystem<UPurrMatch>() : nullptr;
+		FString Why;
+		if (Match && !Match->Change(*Object, *Property, Why) && !Why.IsEmpty())
+		{
+			UE_LOG(LogPurr, Warning, TEXT("Can't change %s of %s: %s."), *Property->GetName(), *Object->GetName(), *Why);
+		}
+	}
+
+	// ...and where the viewport's handles leave one
+	void Moved(AActor* Actor)
+	{
+		USceneComponent* Root = Actor ? Actor->GetRootComponent() : nullptr;
+		for (const FName& Name : Root ? TArray<FName>({ USceneComponent::GetRelativeLocationPropertyName(), USceneComponent::GetRelativeRotationPropertyName(), USceneComponent::GetRelativeScale3DPropertyName() }) : TArray<FName>())
+		{
+			FPropertyChangedEvent Event(USceneComponent::StaticClass()->FindPropertyByName(Name));
+			Changed(Root, Event);
+		}
+	}
+
+	void Play(bool)
+	{
+		UPurrMatch::KeepSeconds = GetDefault<UPurrEditorSettings>()->KeepSeconds;
+		UWorld* Level = GEditor->GetEditorWorldContext().World();
+		bWanted = FPurrBuild::IsWanted(Level);
+		bFailed = bWanted && !FPurrBuild::Build(Level);
+	}
+
+	// A match that didn't build isn't played: the Output Log says why
+	void Played(bool)
+	{
+		if (bFailed)
+		{
+			GEditor->RequestEndPlayMap();
+		}
+		else if (bWanted)
+		{
+			Reload.Begin();
+			FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(this, &FPurrEditorModule::Changed);
+			GEditor->OnActorMoved().AddRaw(this, &FPurrEditorModule::Moved);
+		}
+	}
+
+	void Ended(bool)
+	{
+		FCoreUObjectDelegates::OnObjectPropertyChanged.RemoveAll(this);
+		GEditor->OnActorMoved().RemoveAll(this);
+		Reload.End();
+	}
+
+	void Begin()
+	{
+		// Whoever chose a purr of their own needs no other
+		if (!GetDefault<UPurrEditorSettings>()->PurrPath.FilePath.IsEmpty() || !FPlatformMisc::GetEnvironmentVariable(TEXT("PURR")).IsEmpty())
+		{
+			return;
+		}
+		bBegan = true;
+		FPurrToolchain::The().Begin();
+		Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FPurrEditorModule::Follow), 0.2f);
+	}
+
+	bool Follow(float)
+	{
+		using EPhase = FPurrToolchain::EPhase;
+		const FPurrToolchain& Own = FPurrToolchain::The();
+		const EPhase Phase = Own.GetPhase();
+		if (Phase == EPhase::Fetching)
+		{
+			if (!Bar.IsValid())
+			{
+				Bar = FSlateNotificationManager::Get().StartProgressNotification(LOCTEXT("Fetching", "Downloading purr, which builds the game"), 100);
+			}
+			FSlateNotificationManager::Get().UpdateProgressNotification(Bar, FMath::FloorToInt32(Own.GetProgress() * 99.0f));
+			return true;
+		}
+		if (Bar.IsValid())
+		{
+			FSlateNotificationManager::Get().UpdateProgressNotification(Bar, 100);
+			Bar.Reset();
+		}
+		if (Phase == EPhase::Failed || Phase == EPhase::Missing)
+		{
+			UE_LOG(LogPurr, Error, TEXT("%s"), *Own.GetWords());
+		}
+		return false;
+	}
+
+	FTSTicker::FDelegateHandle Ticker;
+	FProgressNotificationHandle Bar;
+	bool bBegan = false;
+	bool bFailed = false;
+	bool bWanted = false;
+	FPurrReload Reload;
+};
+
+IMPLEMENT_MODULE(FPurrEditorModule, PurrEditor)
+
+#undef LOCTEXT_NAMESPACE
