@@ -40,6 +40,7 @@ namespace
 		TArray<const UClass*> Classes;             // Those whose prefabs are asked for
 		FPurrBodies* Bodies = nullptr;             // Where the match has any
 		bool bScales = false;                      // ...and code spawns a class at a scale it gives (UnrealMadeAt)
+		int32 Stream = 0;                          // The streamed level being written, by its number: 0 for none
 
 		FString Number(double Value, bool bDouble) const
 		{
@@ -293,8 +294,11 @@ namespace
 				Out += One + TEXT(", ");
 			}
 			const FTransform Place = Actor->GetActorTransform();
-			return Out + FString::Printf(TEXT("PurrLevelActor { Which = %llu }, Transform { localPosition = %s, localRotation = %s, localScale = %s })"),
-				Purr::LevelActorKey(*Actor), *Vector(Place.GetLocation()), *Turn(Place.GetRotation()), *Vector(Place.GetScale3D()));
+			// A streamed level's Actor is found in that level once Unreal has loaded it (UPurrMatch::FollowStreams)
+			const FString Found = Stream ? FString::Printf(TEXT("PurrStreamActor { Which = %llu, stream = %d }"), Purr::LevelActorKey(*Actor), Stream)
+				: FString::Printf(TEXT("PurrLevelActor { Which = %llu }"), Purr::LevelActorKey(*Actor));
+			return Out + FString::Printf(TEXT("%s, Transform { localPosition = %s, localRotation = %s, localScale = %s })"),
+				*Found, *Vector(Place.GetLocation()), *Turn(Place.GetRotation()), *Vector(Place.GetScale3D()));
 		}
 	};
 
@@ -410,6 +414,7 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 	FPurrBodies Bodies;
 	TSet<FString> Asked;
 	TArray<TPair<FString, FString>> Opened; // What OpenLevel names, by its scene's number and as it names it
+	TArray<TPair<FString, FString>> Streamed; // ...and LoadStreamLevel
 	for (const FString& Line : Fields)
 	{
 		TArray<FString> Words;
@@ -425,6 +430,10 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 		{
 			Opened.Emplace(Words[1], Words[2]);
 		}
+		else if (Words[0] == TEXT("stream"))
+		{
+			Streamed.Emplace(Words[1], Words[2]);
+		}
 		else
 		{
 			Held.FindOrAdd(Words[0]).Add(Words[1], Words[2]);
@@ -437,27 +446,26 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 	FString Out = TEXT("// Generated from a level's simulated Actors by the Cheetah plugin. Do not edit: edit the level.\n"
 		"component PurrLevelActor { long Which; }\n");
 	Out += Fill(Writer, Level, TEXT("PurrLevel(with Main)"));
-	// Each level simulated code opens, a scene of the match (notes/unreal/scene-loads.md)
-	for (const TPair<FString, FString>& One : Opened)
+	// Each level simulated code opens or streams, a scene of the match (notes/unreal/scene-loads.md)
+	auto FillNamed = [&](const FString& Named, const FString& Head, const TCHAR* Does)
 	{
-		const FString Path = LevelPath(One.Value);
+		const FString Path = LevelPath(Named);
 		if (Path.IsEmpty())
 		{
-			UE_LOG(LogPurr, Error, TEXT("The project's C++ opens the level %s, and the project has no level of that name. Name a level the Content Browser has, as \"Level2\" or \"/Game/Maps/Level2\"."), *One.Value);
-			continue;
+			UE_LOG(LogPurr, Error, TEXT("The project's C++ %s the level %s, and the project has no level of that name. Name a level the Content Browser has, as \"Level2\" or \"/Game/Maps/Level2\"."), Does, *Named);
+			return;
 		}
-		const FString Head = FString::Printf(TEXT("PurrLevel%s(with UnrealLevel%s)"), *One.Key, *One.Key);
 		if (Path == UWorld::RemovePIEPrefix(Level->GetOutermost()->GetName()))
 		{
 			Out += Fill(Writer, Level, Head);
-			continue;
+			return;
 		}
 		UPackage* Package = LoadPackage(nullptr, *Path, LOAD_None);
 		TStrongObjectPtr<UWorld> Other(Package ? UWorld::FindWorldInPackage(Package) : nullptr);
 		if (!Other)
 		{
-			UE_LOG(LogPurr, Error, TEXT("Can't load the level %s, which the project's C++ opens. Open it in the editor to see why, and press Play again."), *Path);
-			continue;
+			UE_LOG(LogPurr, Error, TEXT("Can't load the level %s, which the project's C++ %s. Open it in the editor to see why, and press Play again."), *Path, Does);
+			return;
 		}
 		const bool bMade = !Other->bIsWorldInitialized;
 		if (bMade)
@@ -472,6 +480,20 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 		{
 			Other->CleanupWorld();
 		}
+	};
+	for (const TPair<FString, FString>& One : Opened)
+	{
+		FillNamed(One.Value, FString::Printf(TEXT("PurrLevel%s(with UnrealLevel%s)"), *One.Key, *One.Key), TEXT("opens"));
+	}
+	if (Streamed.Num())
+	{
+		Out += TEXT("component PurrStreamActor { long Which; int stream; }\n");
+	}
+	for (const TPair<FString, FString>& One : Streamed)
+	{
+		Writer.Stream = FCString::Atoi(*One.Key);
+		FillNamed(One.Value, FString::Printf(TEXT("PurrStream%s(with UnrealStream%s)"), *One.Key, *One.Key), TEXT("streams"));
+		Writer.Stream = 0;
 	}
 	for (TObjectIterator<UClass> It; It; ++It)
 	{

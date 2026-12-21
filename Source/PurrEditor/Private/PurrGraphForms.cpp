@@ -85,7 +85,7 @@ const TCHAR* Purr::LibraryForm(FName Function)
 		// The match's own (PurrNodes.h)
 		{ "MatchDeltaTime", TEXT("Match::DeltaTime()") }, { "MatchTime", TEXT("Match::Time()") }, { "MatchTick", TEXT("Match::Tick()") },
 		{ "MatchRandomInteger", TEXT("Match::RandRange({0}, {1})") }, { "MatchRandomFloat", TEXT("Match::FRandRange({0}, {1})") },
-		{ "MatchSpawn", TEXT("Match::Spawn({0}, {1}, {2})") }, { "MatchIsKeyDown", TEXT("Input::IsKeyDown({0})") },
+		{ "MatchSpawn", TEXT("Match::Spawn({0}, {1}, {2})") }, { "MatchKeep", TEXT("Match::Keep({0})") }, { "MatchIsKeyDown", TEXT("Input::IsKeyDown({0})") },
 		{ "MatchWasKeyJustPressed", TEXT("Input::WasKeyJustPressed({0})") }, { "MatchWasKeyJustReleased", TEXT("Input::WasKeyJustReleased({0})") },
 		{ "MatchActionTriggered", TEXT("Input::Triggered({0})") }, { "MatchActionStarted", TEXT("Input::Started({0})") },
 		{ "MatchActionCompleted", TEXT("Input::Completed({0})") }, { "MatchActionAxis", TEXT("Input::Axis({0})") },

@@ -11,6 +11,7 @@ class UMatchAuthenticator;
 class FPurrGiven;
 class FPurrInput;
 class FPurrMirror;
+class ULevelStreamingDynamic;
 namespace Purr { struct FArgument; }
 struct purr_unreal_match;
 struct purr_unreal_status;
@@ -332,6 +333,16 @@ private:
 	bool bLevelSeen = false;
 	FString Opening;           // The level Unreal is opening for the match, until it's there
 	bool FollowLevel(const purr_unreal_api& Api);
+	// The levels simulated code streams, by their number in the match: 0 is none (notes/unreal/scene-loads.md)
+	TArray<FString> Streams;
+	struct FStreamed
+	{
+		TWeakObjectPtr<ULevelStreamingDynamic> Level;
+		bool bShown = false; // Its Actors are the mirror's
+		bool bMissing = false; // The project has no such level, which was said once
+	};
+	TMap<int32, FStreamed> StreamsLoaded; // Those Unreal has, or is loading, for the match
+	void FollowStreams(const purr_unreal_api& Api);
 	TWeakObjectPtr<APlayerController> InputOf;
 	const uint32* RowOf(const FPurrEntity& Entity) const;
 	mutable TMap<FPurrEntity, uint32> Rows;

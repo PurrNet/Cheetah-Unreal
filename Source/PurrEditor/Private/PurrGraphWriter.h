@@ -48,6 +48,8 @@ private:
 	void RunBlock(const UEdGraphNode* Node, const UEdGraphPin* Exec, const FStops& Stops);
 	void RunCall(const UK2Node_CallFunction* Call);
 	void RunOpenLevel(const UK2Node_CallFunction* Node, bool bSoft);
+	void RunStream(const UK2Node_CallFunction* Node);
+	static FString LevelOn(const UEdGraphPin* Level, bool bSoft);
 	const UEdGraphPin* RunChoice(const UEdGraphNode* Node, const FString& Test, const UEdGraphPin* Then, const UEdGraphPin* Else, const FStops& Stops);
 	const UEdGraphPin* RunMacro(const UEdGraphNode* Node, const FStops& Stops);
 	void RunBody(const UEdGraphNode* Node, const UEdGraphPin* Body, const FString& First); // A loop's, whose Break may be wired
@@ -94,7 +96,8 @@ private:
 		bool bOpen = true;
 		bool bTimed = false; // Handed its seconds
 	};
-	static bool IsDelay(const UEdGraphNode* Node);
+	static bool IsDelay(const UEdGraphNode* Node); // ...or a node that ends as one does: IsStream's
+	static bool IsStream(const UEdGraphNode* Node);
 	static FString TaskOf(const UEdGraphNode* Delay);
 	FString Use(const FString& Name, const UEdGraphPin* Pin);
 	void RunDelay(const UK2Node_CallFunction* Node);

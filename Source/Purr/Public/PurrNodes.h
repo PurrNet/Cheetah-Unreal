@@ -69,6 +69,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Match", meta = (DeterminesOutputType = "Class"))
 	static TArray<ASimulatedActor*> MatchFindAll(TSubclassOf<ASimulatedActor> Class) { return Match::FindAll<ASimulatedActor>(); }
 
+	/** Keeps an Actor in the match when Open Level opens another level, this Blueprint's own with nothing wired to it. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match", meta = (DefaultToSelf = "Actor"))
+	static void MatchKeep(ASimulatedActor* Actor) { Match::Keep(Actor); }
+
 	/** Enters this Actor's state again at its State Machine node's next run, though it hasn't changed: Exit, then Enter. Machine is the node's Machine Name, None for the Blueprint's only one. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
 	static void RestartStateMachine(FName Machine) { Purr::OnlySimulated(TEXT("Restart State Machine")); }

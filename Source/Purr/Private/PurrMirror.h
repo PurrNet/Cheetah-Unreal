@@ -28,6 +28,11 @@ public:
 
 	ASimulatedActor* Find(const FPurrEntity& Entity) const { return Actors.FindRef(Entity).Actor.Get(); }
 
+	/** A streamed level Unreal has shown: the next Update finds the Actors of its scene among Shown (notes/unreal/scene-loads.md). */
+	void StreamShown(int32 Stream, const ULevel& Shown);
+	/** Unreal let go of it: its scene's Actors wait for it again. */
+	void StreamGone(int32 Stream) { Streams.Remove(Stream); }
+
 private:
 	FString Folder; // The build's
 	struct FStep // A UPROPERTY, and where the match's value has it
@@ -88,6 +93,9 @@ private:
 	TArray<FShown> ViewCalls;
 	TMap<const UScriptStruct*, TArray<FStep>> Structs;
 	TMap<uint64, TWeakObjectPtr<ASimulatedActor>> Level; // Those no entity has claimed yet
+	// Each streamed level Unreal shows, by its number, and its Actors no entity has claimed yet. One it doesn't show
+	// keeps its scene's Actors waiting
+	TMap<int32, TMap<uint64, TWeakObjectPtr<ASimulatedActor>>> Streams;
 	struct FTrackedActor
 	{
 		TWeakObjectPtr<ASimulatedActor> Actor;

@@ -416,18 +416,47 @@ void FPurrGraphWriter::RunOpenLevel(const UK2Node_CallFunction* Node, bool bSoft
 			return;
 		}
 	}
-	FString Named;
-	if (Level->LinkedTo.IsEmpty())
-	{
-		Named = bSoft ? FSoftObjectPath(Level->DefaultValue).GetLongPackageName() : Level->DefaultValue;
-	}
-	if (Named.IsEmpty() || Named == TEXT("None"))
+	const FString Named = LevelOn(Level, bSoft);
+	if (Named.IsEmpty())
 	{
 		Fail(Node, bSoft ? TEXT("Choose the level in Level, with no wire to it: the match's build reads which levels it opens.")
 			: TEXT("Type the level's name in Level Name, or wire Get Current Level Name to it for this level again: the match's build reads which levels it opens."));
 		return;
 	}
-	Put(Node, FString::Printf(TEXT("UGameplayStatics::OpenLevel(this, TEXT(\"%s\"));"), *Named.ReplaceCharWithEscapedChar()));
+	Put(Node, FString::Printf(TEXT("UGameplayStatics::OpenLevel(this, TEXT(\"%s\"));"), *Named));
+}
+
+// The level typed or chosen on a node's pin, as text in the C++: empty with none, or with a wire to it
+FString FPurrGraphWriter::LevelOn(const UEdGraphPin* Level, bool bSoft)
+{
+	if (!Level || Level->LinkedTo.Num())
+	{
+		return FString();
+	}
+	const FString Named = bSoft ? FSoftObjectPath(Level->DefaultValue).GetLongPackageName() : Level->DefaultValue;
+	return Named == TEXT("None") ? FString() : Named.ReplaceCharWithEscapedChar();
+}
+
+// Load and Unload Stream Level, by Name and by Object Reference: simulated C++'s (notes/unreal/scene-loads.md). The match
+// has done it at the end of the tick, so what's wired to one, its Completed, goes on in the next, as after a Delay
+void FPurrGraphWriter::RunStream(const UK2Node_CallFunction* Node)
+{
+	const FString Name = Node->FunctionReference.GetMemberName().ToString();
+	const bool bSoft = Name.EndsWith(TEXT("BySoftObjectPtr"));
+	const FString Named = LevelOn(Node->FindPin(bSoft ? TEXT("Level") : TEXT("LevelName")), bSoft);
+	if (Named.IsEmpty())
+	{
+		Fail(Node, bSoft ? TEXT("Choose the level in Level, with no wire to it: the match's build reads which levels it streams.")
+			: TEXT("Type the level's name in Level Name, with no wire to it: the match's build reads which levels it streams."));
+		return;
+	}
+	const bool bUnload = Name.StartsWith(TEXT("Unload"));
+	Put(Node, FString(bUnload ? TEXT("UGameplayStatics::UnloadStreamLevel") : TEXT("UGameplayStatics::LoadStreamLevel")) + TEXT("(this, TEXT(\"") + Named
+		+ (bUnload ? TEXT("\"), FLatentActionInfo(), false);") : TEXT("\"), true, false, FLatentActionInfo());")));
+	if (Next(Node->FindPin(S::PN_Then, EGPD_Output)))
+	{
+		RunDelay(Node);
+	}
 }
 
 void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
@@ -468,7 +497,8 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 		}
 		else if (IsDelay(Node))
 		{
-			RunDelay(CastChecked<UK2Node_CallFunction>(Node));
+			const UK2Node_CallFunction* Waits = CastChecked<UK2Node_CallFunction>(Node);
+			IsStream(Node) ? RunStream(Waits) : RunDelay(Waits);
 			break;
 		}
 		else if (const UK2Node_CallFunction* Calls = Cast<UK2Node_CallFunction>(Node))

@@ -7,6 +7,8 @@
 #include "InputCoreTypes.h"
 #include "HAL/IConsoleManager.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/Level.h"
+#include "Engine/LevelStreamingDynamic.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
 #include "EngineUtils.h"
@@ -80,12 +82,18 @@ bool UPurrMatch::Start(const FString& Folder)
 	Levels = { World ? UWorld::RemovePIEPrefix(World->GetOutermost()->GetName()) : FString() };
 	TArray<FString> Fields;
 	FFileHelper::LoadFileToStringArray(Fields, *(Place / TEXT("game.fields")));
+	Streams = { FString() };
+	StreamsLoaded.Reset();
 	for (const FString& Line : Fields)
 	{
-		TArray<FString> Words; // level, its number, its name
+		TArray<FString> Words; // level or stream, its number, its name
 		if (Line.ParseIntoArray(Words, TEXT("\t")) == 3 && Words[0] == TEXT("level") && FCString::Atoi(*Words[1]) == Levels.Num())
 		{
 			Levels.Add(Words[2]);
+		}
+		else if (Words.Num() == 3 && Words[0] == TEXT("stream") && FCString::Atoi(*Words[1]) == Streams.Num())
+		{
+			Streams.Add(Words[2]);
 		}
 	}
 	bLevelSeen = false;
@@ -378,6 +386,7 @@ void UPurrMatch::Begin(UWorld* World)
 		Given.Reset(); // It may point at the last level's Actors
 		Shown.Reset();
 		Rows.Reset();
+		StreamsLoaded.Reset(); // Unreal let go of them with the last level, as the match did
 		Mirror = MakeShared<FPurrMirror>(World, MatchFolder);
 		return;
 	}
@@ -490,6 +499,7 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	// While a level opens, its Actors wait for it
 	if (const TSharedPtr<FPurrMirror> Shows = Mirror; !FollowLevel(Api)) // What its Actors do may stop the match
 	{
+		FollowStreams(Api); // ...and a streamed level's wait for it
 		Shows->Update(Api, Match, [this](const FPurrEntity& Key) { return RowOf(Key) != nullptr; },
 			[this](uint32 Row, FTransform& Place) { return PlaceOfRow(Row, Place); });
 	}
@@ -552,6 +562,70 @@ bool UPurrMatch::FollowLevel(const purr_unreal_api& Api)
 	Opening = Levels[Level];
 	UGameplayStatics::OpenLevel(GetTickableGameObjectWorld(), FName(*Opening));
 	return true;
+}
+
+// Loads beside the level each level the match shows streamed, as LoadStreamLevel would, and lets go of each it no longer
+// shows. A streamed level's scene says which it is by UnrealStream, which LoadStreamLevel's lowering adds; its Actors are
+// the mirror's once Unreal shows it, and wait until then (notes/unreal/scene-loads.md)
+void UPurrMatch::FollowStreams(const purr_unreal_api& Api)
+{
+	const uint32 Type = Streams.Num() > 1 ? Api.type(Match, "UnrealStream") : 0;
+	if (!Type)
+	{
+		return;
+	}
+	TSet<int32> Wanted;
+	purr_unreal_rows Section;
+	purr_unreal_field Which;
+	if (Api.rows(Match, Type, &Section) && Section.values && Api.field(Match, Type, "which", &Which) && Which.size == sizeof(int32)
+		&& Which.offset + sizeof(int32) <= Section.stride)
+	{
+		for (uint32 k = 0; k < Section.count; k++)
+		{
+			int32 Number = 0;
+			FMemory::Memcpy(&Number, Section.values + SIZE_T(k) * Section.stride + Which.offset, sizeof Number);
+			if (Streams.IsValidIndex(Number) && Number > 0)
+			{
+				Wanted.Add(Number);
+			}
+		}
+	}
+	for (auto It = StreamsLoaded.CreateIterator(); It; ++It)
+	{
+		if (!Wanted.Contains(It->Key))
+		{
+			if (ULevelStreamingDynamic* Level = It->Value.Level.Get())
+			{
+				Level->SetIsRequestingUnloadAndRemoval(true);
+			}
+			Mirror->StreamGone(It->Key);
+			It.RemoveCurrent();
+		}
+	}
+	UWorld* World = GetTickableGameObjectWorld();
+	for (const int32 Number : Wanted)
+	{
+		FStreamed& Its = StreamsLoaded.FindOrAdd(Number);
+		if (!Its.Level.IsValid() && !Its.bMissing && World)
+		{
+			FString Path = Streams[Number];
+			if (FPackageName::IsShortPackageName(Path) && !FPackageName::SearchForPackageOnDisk(Path, &Path))
+			{
+				Its.bMissing = true;
+				UE_LOG(LogPurr, Error, TEXT("Can't stream the level %s: the project has no level of that name. Name a level the Content Browser has, as \"Rooms\" or \"/Game/Maps/Rooms\"."), *Streams[Number]);
+				continue;
+			}
+			bool bLoads = false;
+			Its.Level = ULevelStreamingDynamic::LoadLevelInstance(World, Path, FVector::ZeroVector, FRotator::ZeroRotator, bLoads);
+			Its.bShown = false;
+		}
+		const ULevel* Loaded = Its.Level.IsValid() ? Its.Level->GetLoadedLevel() : nullptr;
+		if (!Its.bShown && Loaded && Loaded->bIsVisible)
+		{
+			Mirror->StreamShown(Number, *Loaded);
+			Its.bShown = true;
+		}
+	}
 }
 
 float UPurrMatch::KeepSeconds = 0;

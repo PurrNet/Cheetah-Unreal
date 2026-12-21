@@ -142,6 +142,18 @@ FPurrMirror::~FPurrMirror()
 #endif
 }
 
+void FPurrMirror::StreamShown(int32 Stream, const ULevel& Shown)
+{
+	TMap<uint64, TWeakObjectPtr<ASimulatedActor>>& Its = Streams.FindOrAdd(Stream);
+	for (AActor* Actor : Shown.Actors)
+	{
+		if (ASimulatedActor* One = Cast<ASimulatedActor>(Actor))
+		{
+			Its.Add(Purr::LevelActorKey(*One), One);
+		}
+	}
+}
+
 // Unreal makes each Actor of a class it compiled again, and destroys the old one
 void FPurrMirror::Replaced(const TMap<UObject*, UObject*>& By)
 {
@@ -921,6 +933,24 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		}
 	}
 
+	// What a streamed level put there, by its row: its key and the level's number (notes/unreal/scene-loads.md)
+	TMap<uint32, TPair<uint64, int32>> FromStream;
+	purr_unreal_field StreamKey, StreamNumber;
+	if (const uint32 StreamType = Api->type(Match, "PurrStreamActor"); StreamType && Api->rows(Match, StreamType, &Section) && Section.values
+		&& Api->field(Match, StreamType, "Which", &StreamKey) && Api->field(Match, StreamType, "stream", &StreamNumber)
+		&& StreamKey.size == sizeof(uint64) && StreamNumber.size == sizeof(int32)
+		&& StreamKey.offset + sizeof(uint64) <= Section.stride && StreamNumber.offset + sizeof(int32) <= Section.stride)
+	{
+		for (uint32 k = 0; k < Section.count; k++)
+		{
+			const uint8* Value = Section.values + SIZE_T(k) * Section.stride;
+			TPair<uint64, int32> Its;
+			FMemory::Memcpy(&Its.Key, Value + StreamKey.offset, sizeof Its.Key);
+			FMemory::Memcpy(&Its.Value, Value + StreamNumber.offset, sizeof Its.Value);
+			FromStream.Add(RowAt(Section, k), Its);
+		}
+	}
+
 	TArray<ASimulatedActor*> New;
 	for (int32 i = 0; i < Active.Num(); ++i)
 	{
@@ -939,7 +969,14 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		}
 		ASimulatedActor* Actor = nullptr;
 		TWeakObjectPtr<ASimulatedActor> Own;
-		if (const uint64* Which = Placed.Find(Row); Which && Level.RemoveAndCopyValue(*Which, Own))
+		const TPair<uint64, int32>* Streamed = FromStream.Find(Row);
+		TMap<uint64, TWeakObjectPtr<ASimulatedActor>>* StreamActors = Streamed ? Streams.Find(Streamed->Value) : nullptr;
+		if (Streamed && !StreamActors)
+		{
+			continue; // Its level is on its way, with the Actor that shows it
+		}
+		if (const uint64* Which = Placed.Find(Row); (Which && Level.RemoveAndCopyValue(*Which, Own))
+			|| (StreamActors && StreamActors->RemoveAndCopyValue(Streamed->Key, Own)))
 		{
 			Actor = Own.Get();
 			if (Actor)
@@ -974,6 +1011,14 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	TArray<TWeakObjectPtr<ASimulatedActor>> Gone;
 	Level.GenerateValueArray(Gone);
 	Level.Reset();
+	for (TPair<int32, TMap<uint64, TWeakObjectPtr<ASimulatedActor>>>& Stream : Streams) // ...and of each streamed level shown
+	{
+		for (const TPair<uint64, TWeakObjectPtr<ASimulatedActor>>& Left : Stream.Value)
+		{
+			Gone.Add(Left.Value);
+		}
+		Stream.Value.Reset();
+	}
 
 	struct FEarly
 	{

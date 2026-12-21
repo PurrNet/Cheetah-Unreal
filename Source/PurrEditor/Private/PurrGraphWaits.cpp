@@ -8,6 +8,7 @@
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
 #include "K2Node_CallFunction.h"
+#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "PurrNames.h"
 
@@ -17,8 +18,16 @@ bool FPurrGraphWriter::IsDelay(const UEdGraphNode* Node)
 {
 	const UK2Node_CallFunction* Calls = Cast<UK2Node_CallFunction>(Node);
 	const FName Name = Calls ? Calls->FunctionReference.GetMemberName() : NAME_None;
-	return (Name == TEXT("Delay") || Name == TEXT("RetriggerableDelay") || Name == TEXT("DelayUntilNextTick"))
-		&& Calls->FunctionReference.GetMemberParentClass() == UKismetSystemLibrary::StaticClass();
+	return IsStream(Node) || ((Name == TEXT("Delay") || Name == TEXT("RetriggerableDelay") || Name == TEXT("DelayUntilNextTick"))
+		&& Calls->FunctionReference.GetMemberParentClass() == UKismetSystemLibrary::StaticClass());
+}
+
+bool FPurrGraphWriter::IsStream(const UEdGraphNode* Node)
+{
+	const UK2Node_CallFunction* Calls = Cast<UK2Node_CallFunction>(Node);
+	const FName Name = Calls ? Calls->FunctionReference.GetMemberName() : NAME_None;
+	return (Name == TEXT("LoadStreamLevel") || Name == TEXT("LoadStreamLevelBySoftObjectPtr") || Name == TEXT("UnloadStreamLevel") || Name == TEXT("UnloadStreamLevelBySoftObjectPtr"))
+		&& Calls->FunctionReference.GetMemberParentClass() == UGameplayStatics::StaticClass();
 }
 
 FString FPurrGraphWriter::TaskOf(const UEdGraphNode* Delay)
@@ -37,7 +46,7 @@ FString FPurrGraphWriter::Use(const FString& Name, const UEdGraphPin* Pin)
 void FPurrGraphWriter::RunDelay(const UK2Node_CallFunction* Node)
 {
 	const FName Name = Node->FunctionReference.GetMemberName();
-	const UEdGraphPin* Seconds = Name == TEXT("DelayUntilNextTick") ? nullptr : Node->FindPin(TEXT("Duration"), EGPD_Input);
+	const UEdGraphPin* Seconds = Name == TEXT("DelayUntilNextTick") || IsStream(Node) ? nullptr : Node->FindPin(TEXT("Duration"), EGPD_Input);
 	const bool bGiven = Seconds && Past(Seconds);
 	const FString Task = TaskOf(Node), For = Seconds ? In(Seconds) : FString();
 	if (Name == TEXT("RetriggerableDelay"))
