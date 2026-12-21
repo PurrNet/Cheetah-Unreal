@@ -132,7 +132,7 @@ void FPurrConsensus::Register(const FString& Project, const FString& Build, int3
 		Then(TEXT("Put the public key of your purrnet.dev project in Project Settings > Plugins > PurrNet Cheetah > Project Key. It starts with pk_pub_."));
 		return;
 	}
-	if (!IsKey(Build, FString()) || Players < 2 || Players > 32)
+	if (!IsKey(Build, FString()) || Players < 2 || Players > 64)
 	{
 		Then(TEXT("purr didn't say which build this is. Install the Cheetah plugin again, and build the game again."));
 		return;
