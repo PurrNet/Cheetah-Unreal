@@ -5,7 +5,17 @@
 #include "MatchAuthenticator.h"
 #include "PurrSettings.generated.h"
 
-/** Project Settings > Plugins > PurrNet. */
+/** Who runs the matches this game opens to others. */
+UENUM()
+enum class EPurrHostingMode : uint8
+{
+	/** The machine that opens a match runs it for everyone, and it ends when that machine leaves. */
+	PlayerHosted,
+	/** Every player's machine runs the match and PurrLay puts their inputs in order, so it goes on when whoever opened it leaves. */
+	Consensus,
+};
+
+/** Project Settings > Plugins > PurrNet Cheetah. */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "PurrNet Cheetah"))
 class PURR_API UPurrSettings : public UDeveloperSettings
 {
@@ -17,6 +27,14 @@ public:
 	/** The public key of the purrnet.dev project this game's matches are counted for. Empty: PurrLay's shared test relay, which isn't for production. */
 	UPROPERTY(Config, EditAnywhere, Category = "Online")
 	FString ProjectKey;
+
+	/** Who runs the matches this game opens. Consensus needs a Project Key, and takes the builds registered with that project: Play and packaging register them with the account signed in to Tools > PurrNet > PurrNet Packages. */
+	UPROPERTY(Config, EditAnywhere, Category = "Online")
+	EPurrHostingMode HostingMode = EPurrHostingMode::PlayerHosted;
+
+	/** Where a Consensus match runs, by the name PurrLay gives the region, such as france. Empty: the region that answers this player first. */
+	UPROPERTY(Config, EditAnywhere, Category = "Online", meta = (EditCondition = "HostingMode == EPurrHostingMode::Consensus"))
+	FString Region;
 
 	/** The class that checks who may join a match. None: anyone who has the game. */
 	UPROPERTY(Config, EditAnywhere, Category = "Online")

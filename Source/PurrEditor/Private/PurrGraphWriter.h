@@ -8,6 +8,7 @@ class UEdGraphPin;
 class UK2Node_CallFunction;
 class UK2Node_MatchCommand;
 class UK2Node_MatchEvent;
+class UK2Node_StateMachine;
 
 /** One simulated graph of a Blueprint as a C++ method: each node that runs is a line, each value it takes an expression. */
 struct FPurrGraphWriter
@@ -24,6 +25,8 @@ struct FPurrGraphWriter
 	TArray<FLine> Heard(const UK2Node_MatchEvent* Node, const FString& Head);
 	/** Over: the C++ native event it overrides, which C++ names Name_Implementation, or null. */
 	TArray<FLine> Function(const UEdGraph* Graph, const UFunction* Over = nullptr);
+	/** One state's Enter, Simulate or Exit: what a State Machine node's pin runs, as a method of its own with nothing handed. */
+	TArray<FLine> StatePart(const UEdGraphNode* Node, const UEdGraphPin* Exec, const FString& Head);
 
 	/** A type as C++ has it, empty for one simulated code can't hold. */
 	static FString TypeName(const FEdGraphPinType& Type);
@@ -44,6 +47,7 @@ private:
 	void Run(const UEdGraphPin* Exec, const FStops& Stops);
 	void RunBlock(const UEdGraphNode* Node, const UEdGraphPin* Exec, const FStops& Stops);
 	void RunCall(const UK2Node_CallFunction* Call);
+	void RunOpenLevel(const UK2Node_CallFunction* Node, bool bSoft);
 	const UEdGraphPin* RunChoice(const UEdGraphNode* Node, const FString& Test, const UEdGraphPin* Then, const UEdGraphPin* Else, const FStops& Stops);
 	const UEdGraphPin* RunMacro(const UEdGraphNode* Node, const FStops& Stops);
 	void RunBody(const UEdGraphNode* Node, const UEdGraphPin* Body, const FString& First); // A loop's, whose Break may be wired
@@ -57,6 +61,10 @@ private:
 	static const UEdGraphPin* Next(const UEdGraphPin* Exec); // The pin it comes to, whose node is run
 	static TArray<const UEdGraphPin*> Ways(const UEdGraphNode* Node);
 	static const UEdGraphPin* Join(TConstArrayView<const UEdGraphPin*> Arms);
+
+	// State machines (PurrGraphMachines.cpp)
+	void RunMachine(const UK2Node_StateMachine* Node);
+	FString MachineCall(const UK2Node_CallFunction* Node); // Restart State Machine, Ticks In State
 
 	// What a node takes, and what it gives (PurrGraphValues.cpp)
 	static const UEdGraphPin* Past(const UEdGraphPin* Pin); // A wire's other end, past the knots on it
@@ -101,8 +109,10 @@ private:
 	TMap<FString, FString> Types; // ...and their types, and those of what the event gives
 	TMap<const UEdGraphPin*, FString> Kept;
 	TArray<const UEdGraphNode*> Running; // To tell a graph that goes back to itself
+	TSet<const UEdGraphNode*> Ran;       // Every node this writer has run
 	TMap<const UEdGraphNode*, FString> Breaks; // Of the loops whose Break is wired: the local that says one was broken
 	int32 Depth = 1;
 	int32 Made = 0;
 	bool bTangled = false;
+	bool bState = false; // Writing a state's part: what the graph gave before the State Machine node isn't here
 };

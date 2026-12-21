@@ -19,9 +19,12 @@
 #include "K2Node_SetForEach.h"
 #include "K2Node_MatchCommand.h"
 #include "K2Node_MatchEvent.h"
+#include "K2Node_StateMachine.h"
 #include "K2Node_SwitchEnum.h"
 #include "K2Node_VariableSet.h"
+#include "Kismet/GameplayStatics.h"
 #include "PurrNames.h"
+#include "UObject/SoftObjectPath.h"
 #include "Simulated.h"
 
 using S = UEdGraphSchema_K2;
@@ -352,8 +355,79 @@ void FPurrGraphWriter::RunCall(const UK2Node_CallFunction* Node)
 			+ In(Node, bBall ? TEXT("Radius") : TEXT("Extent")) + TEXT(", ") + By + TEXT(");"));
 		return;
 	}
+	if (const UFunction* Function = Node->GetTargetFunction(); Function && Function->GetOwnerClass() == UGameplayStatics::StaticClass()
+		&& (Name == TEXT("OpenLevel") || Name == TEXT("OpenLevelBySoftObjectPtr")))
+	{
+		RunOpenLevel(Node, Name == TEXT("OpenLevelBySoftObjectPtr"));
+		return;
+	}
+	if (const UFunction* Function = Node->GetTargetFunction(); Function && Function->GetOwnerClass() == UGameplayStatics::StaticClass() && Name == TEXT("GetCurrentLevelName"))
+	{
+		// Run in its place: what it gives is read only by Open Level nodes, through String to Name, each of which names the
+		// level it's in again by it (RunOpenLevel)
+		auto OnlyOpens = [](const UEdGraphPin* Pin, auto& Self) -> bool
+		{
+			for (const UEdGraphPin* To : Pin ? Pin->LinkedTo : TArray<UEdGraphPin*>())
+			{
+				const UK2Node_CallFunction* By = Cast<UK2Node_CallFunction>(To->GetOwningNode());
+				const FName Its = By ? By->FunctionReference.GetMemberName() : FName();
+				if (Its == TEXT("Conv_StringToName") ? !Self(By->GetReturnValuePin(), Self) : Its != TEXT("OpenLevel"))
+				{
+					return false;
+				}
+			}
+			return true;
+		};
+		if (!OnlyOpens(Node->GetReturnValuePin(), OnlyOpens))
+		{
+			Fail(Node, TEXT("The match knows the level it's in only to open it again: wire this to Open Level's Level Name."));
+		}
+		return;
+	}
 	const FString Does = Call(Node);
 	Put(Node, (Gives && Gives->LinkedTo.Num() ? Keep(Gives) + TEXT(" = ") : FString()) + Does + TEXT(";"));
+}
+
+// Open Level (by Name), and by Object Reference: the match's, at the end of the tick and on every machine, as simulated C++'s
+// UGameplayStatics::OpenLevel is (notes/unreal/scene-loads.md). The build reads which level: one typed on the node, one
+// chosen in its Level, or Get Current Level Name wired to it for the one it's in, again
+void FPurrGraphWriter::RunOpenLevel(const UK2Node_CallFunction* Node, bool bSoft)
+{
+	const UEdGraphPin* Level = Node->FindPin(bSoft ? TEXT("Level") : TEXT("LevelName"));
+	if (!Level)
+	{
+		Fail(Node, TEXT("This Open Level node has no level to open: replace it with a new one."));
+		return;
+	}
+	if (!bSoft && Level->LinkedTo.Num() == 1)
+	{
+		// Get Current Level Name, through the String to Name conversion the editor puts between them
+		const UEdGraphNode* From = Level->LinkedTo[0]->GetOwningNode();
+		const UK2Node_CallFunction* Conv = Cast<UK2Node_CallFunction>(From);
+		if (Conv && Conv->FunctionReference.GetMemberName() == TEXT("Conv_StringToName"))
+		{
+			const UEdGraphPin* Text = Conv->FindPin(TEXT("InString"));
+			From = Text && Text->LinkedTo.Num() == 1 ? Text->LinkedTo[0]->GetOwningNode() : nullptr;
+		}
+		const UK2Node_CallFunction* Here = Cast<UK2Node_CallFunction>(From);
+		if (Here && Here->FunctionReference.GetMemberName() == TEXT("GetCurrentLevelName"))
+		{
+			Put(Node, TEXT("UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this)));"));
+			return;
+		}
+	}
+	FString Named;
+	if (Level->LinkedTo.IsEmpty())
+	{
+		Named = bSoft ? FSoftObjectPath(Level->DefaultValue).GetLongPackageName() : Level->DefaultValue;
+	}
+	if (Named.IsEmpty() || Named == TEXT("None"))
+	{
+		Fail(Node, bSoft ? TEXT("Choose the level in Level, with no wire to it: the match's build reads which levels it opens.")
+			: TEXT("Type the level's name in Level Name, or wire Get Current Level Name to it for this level again: the match's build reads which levels it opens."));
+		return;
+	}
+	Put(Node, FString::Printf(TEXT("UGameplayStatics::OpenLevel(this, TEXT(\"%s\"));"), *Named.ReplaceCharWithEscapedChar()));
 }
 
 void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
@@ -381,6 +455,7 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 			break;
 		}
 		Running.Add(Node);
+		Ran.Add(Node);
 		const UEdGraphPin* After = Next(Node->FindPin(S::PN_Then, EGPD_Output));
 		if (!Node->IsNodeEnabled())
 		{
@@ -461,6 +536,11 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 			{
 				if (Pin->Direction == EGPD_Input && !IsExec(Pin) && !Pin->ParentPin) Gives.Add(Pin);
 			}
+			if (bState && Gives.Num())
+			{
+				Fail(Node, TEXT("A state's pin runs in a method of its own, which gives nothing back: set a variable, and return it after the State Machine node."));
+				break;
+			}
 			for (const UEdGraphPin* Pin : Gives.Num() > 1 ? Gives : TArray<const UEdGraphPin*>())
 			{
 				Put(Node, Purr::CodeName(Pin->PinName.ToString()) + TEXT(" = ") + In(Pin) + TEXT(";")); // A reference the caller gave
@@ -480,6 +560,10 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 		{
 			Fail(Node, TEXT("It makes the Custom Event it's wired to a command, so it goes right after one, with nothing between."));
 			break;
+		}
+		else if (const UK2Node_StateMachine* Machine = Cast<UK2Node_StateMachine>(Node))
+		{
+			RunMachine(Machine);
 		}
 		else
 		{

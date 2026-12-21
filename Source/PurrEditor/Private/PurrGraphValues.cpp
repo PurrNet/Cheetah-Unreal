@@ -313,6 +313,10 @@ FString FPurrGraphWriter::Variable(const UEdGraphNode* Node)
 	const FString Name = Purr::CodeName(Is->GetVarNameString());
 	if (Is->VariableReference.IsLocalScope())
 	{
+		if (bState)
+		{
+			return Fail(Node, FString::Printf(TEXT("%s is the function's, and a state's pin runs in a method of its own. Use a variable of the Blueprint's."), *Is->GetVarNameString()));
+		}
 		return Name;
 	}
 	const UClass* Of = Is->GetVariableSourceClass();
@@ -339,6 +343,11 @@ FString FPurrGraphWriter::Out(const UEdGraphPin* Pin)
 	}
 	if (Cast<UK2Node_Self>(Node)) return TEXT("this");
 	if (Cast<UK2Node_VariableSet>(Node) || (Cast<UK2Node_VariableGet>(Node) && !Node->FindPin(S::PN_Then))) return Variable(Node);
+	if (bState && !Ran.Contains(Node) && Node->Pins.ContainsByPredicate([](const UEdGraphPin* Each) { return IsExec(Each); }))
+	{
+		// A node of the graph the State Machine node is in, which this state's own method hasn't
+		return Fail(Node, FString::Printf(TEXT("A state's pin runs in a method of its own, which doesn't have '%s'. Set a variable to it before the State Machine node, and read that."), *Pin->GetDisplayName().ToString()));
+	}
 	if (const UK2Node_MatchEvent* Is = Cast<UK2Node_MatchEvent>(Node); Is && Is->Hears == EMatchHeard::Input && Current != 0)
 	{
 		return Fail(Node, TEXT("What's after a Delay runs in a later tick, which has an input of its own. Set a variable to the part of Input you need before the Delay, and read the variable after it."));
@@ -562,6 +571,10 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 	}
 	const UClass* Of = Function->GetOwnerClass()->GetAuthoritativeClass();
 	const FName Name = Function->GetFName();
+	if (Of == UPurrMatchNodes::StaticClass() && (Name == TEXT("RestartStateMachine") || Name == TEXT("TicksInState")))
+	{
+		return MachineCall(Node);
+	}
 	const bool bLibrary = Of == UKismetMathLibrary::StaticClass() || Of == UKismetStringLibrary::StaticClass() || Of == UKismetSystemLibrary::StaticClass()
 		|| Of == UKismetArrayLibrary::StaticClass() || IsMapOrSet(Of) || Of == UPurrMatchNodes::StaticClass() || Of == UPurrInputNodes::StaticClass();
 	const bool bBody = Of == UPurrBodyComponent::StaticClass();

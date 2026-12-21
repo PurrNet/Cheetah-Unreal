@@ -68,6 +68,14 @@ public:
 	/** Every Actor of a class, for a For Each Loop. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Match", meta = (DeterminesOutputType = "Class"))
 	static TArray<ASimulatedActor*> MatchFindAll(TSubclassOf<ASimulatedActor> Class) { return Match::FindAll<ASimulatedActor>(); }
+
+	/** Enters this Actor's state again at its State Machine node's next run, though it hasn't changed: Exit, then Enter. Machine is the node's Machine Name, None for the Blueprint's only one. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
+	static void RestartStateMachine(FName Machine) { Purr::OnlySimulated(TEXT("Restart State Machine")); }
+
+	/** Ticks since this Actor's machine entered its state: 0 in the tick it did. Machine is the node's Machine Name, None for the Blueprint's only one. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
+	static int32 TicksInState(FName Machine) { return Purr::Outside<int32>(TEXT("Ticks In State")); }
 };
 
 /** The devices of the player whose Actor this is. */

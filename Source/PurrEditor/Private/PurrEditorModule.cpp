@@ -8,6 +8,7 @@
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PurrBuild.h"
+#include "PurrConsensus.h"
 #include "PurrEditorSettings.h"
 #include "PurrModule.h"
 #include "PurrPackage.h"
@@ -33,6 +34,10 @@ public:
 		FEditorDelegates::PostPIEStarted.AddRaw(this, &FPurrEditorModule::Played);
 		FEditorDelegates::EndPIE.AddRaw(this, &FPurrEditorModule::Ended);
 		FPurrPackage::Begin();
+		UPurrMatch::Register = [](const FString& Project, const FString& Build, int32 Players, TFunction<void(const FString&)> Then)
+		{
+			FPurrConsensus::Register(Project, Build, Players, FString(), FString(), MoveTemp(Then));
+		};
 		if (!IsRunningCommandlet())
 		{
 			FCoreDelegates::GetOnPostEngineInit().AddRaw(this, &FPurrEditorModule::Begin);
@@ -50,6 +55,7 @@ public:
 	virtual void ShutdownModule() override
 	{
 		FPurrPackage::End();
+		UPurrMatch::Register = nullptr;
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);
 		if (FSlateApplication::IsInitialized())
@@ -179,6 +185,7 @@ private:
 
 	void Begin()
 	{
+		FPurrConsensus::StartNew();
 		// Whoever chose a purr of their own needs no other
 		if (!GetDefault<UPurrEditorSettings>()->PurrPath.FilePath.IsEmpty() || !FPlatformMisc::GetEnvironmentVariable(TEXT("PURR")).IsEmpty())
 		{

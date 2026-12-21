@@ -39,6 +39,7 @@ namespace
 		TArray<const AActor*> Ahead;               // Asked for before it was written
 		TArray<const UClass*> Classes;             // Those whose prefabs are asked for
 		FPurrBodies* Bodies = nullptr;             // Where the match has any
+		bool bScales = false;                      // ...and code spawns a class at a scale it gives (UnrealMadeAt)
 
 		FString Number(double Value, bool bDouble) const
 		{
@@ -222,12 +223,18 @@ namespace
 			{
 				Out += One + TEXT("; ");
 			}
-			for (const FString& One : Bodies ? Bodies->Of(Class) : TArray<FString>())
+			const TArray<FString> Shaped = Bodies ? Bodies->Of(Class) : TArray<FString>();
+			for (const FString& One : Shaped)
 			{
 				Out += One + TEXT("; ");
 			}
 			const USceneComponent* Root = As->GetRootComponent();
-			return Out + FString::Printf(TEXT("Transform { localScale = %s }; }\n"), *Vector(Root ? Root->GetRelativeScale3D() : FVector::OneVector));
+			const FString Scale = Vector(Root ? Root->GetRelativeScale3D() : FVector::OneVector);
+			if (bScales && !Shaped.IsEmpty())
+			{
+				Out += FString::Printf(TEXT("UnrealMadeAt { scale = %s }; "), *Scale); // Its shapes were sized by its root's scale
+			}
+			return Out + FString::Printf(TEXT("Transform { localScale = %s }; }\n"), *Scale);
 		}
 
 		// `USimulatedComponent`, `UHealth { Hp = 3 }` of an Actor's simulated components
@@ -426,6 +433,7 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 	TMap<const AActor*, FString> Names;
 	FLevelWriter Writer = { Held, Names };
 	Writer.Bodies = Fields.Contains(TEXT("physics")) ? &Bodies : nullptr;
+	Writer.bScales = Fields.Contains(TEXT("scales"));
 	FString Out = TEXT("// Generated from a level's simulated Actors by the Cheetah plugin. Do not edit: edit the level.\n"
 		"component PurrLevelActor { long Which; }\n");
 	Out += Fill(Writer, Level, TEXT("PurrLevel(with Main)"));

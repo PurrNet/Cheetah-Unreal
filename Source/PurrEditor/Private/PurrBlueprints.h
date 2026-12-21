@@ -68,5 +68,8 @@ private:
 	TArray<FNeeded> Functions;        // ...and functions
 	TSet<TPair<const UClass*, FName>> Known;
 	TMap<FString, FNodes> Written;    // By file: each line's node
+	TSet<const UEdGraphNode*> Machines; // State Machine nodes written, once each
+	TArray<const UEdGraphNode*> InMachines; // ...those whose state's pin is being written now
+	TArray<TPair<const UEdGraphNode*, const UEdGraphNode*>> MachineCalls; // A Restart or Ticks In State node, and its machine
 	mutable bool bFailed = false;
 };

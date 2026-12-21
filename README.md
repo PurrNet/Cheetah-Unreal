@@ -112,6 +112,10 @@ Match->Open();               // lets others in: show them Match->GetRoom()
 Match->Join(TEXT("CODE"));   // on a friend's machine
 ```
 
+For rooms with no host, where whoever opened one can leave and the rest play on, set **Hosting Mode** to **Consensus** in
+**Project Settings > Plugins > PurrNet Cheetah**. Then sign in and link a project under
+**Tools > PurrNet > PurrNet Packages**.
+
 ## Good to know
 
 - A field with `UPROPERTY` is the match's, the same for everyone. One without is only this machine's.

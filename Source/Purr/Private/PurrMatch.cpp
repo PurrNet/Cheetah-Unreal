@@ -54,8 +54,10 @@ bool UPurrMatch::Start(const FString& Folder)
 	const purr_unreal_api* Api = FPurrModule::Native(Why);
 	if (Api)
 	{
+		const UPurrSettings* Settings = GetDefault<UPurrSettings>();
 		char Words[2048] = "";
-		Match = Api->open(TCHAR_TO_UTF8(*Place), TCHAR_TO_UTF8(*GetDefault<UPurrSettings>()->ProjectKey.TrimStartAndEnd()), Words, sizeof Words);
+		Match = Api->open(TCHAR_TO_UTF8(*Place), TCHAR_TO_UTF8(*Settings->ProjectKey.TrimStartAndEnd()),
+			Settings->HostingMode == EPurrHostingMode::Consensus, TCHAR_TO_UTF8(*Settings->Region.TrimStartAndEnd()), Words, sizeof Words);
 		Why = UTF8_TO_TCHAR(Words);
 	}
 	if (!Match)
@@ -89,6 +91,8 @@ bool UPurrMatch::Start(const FString& Folder)
 	bLevelSeen = false;
 	Opening.Reset();
 	Disconnects = StatusNow().disconnects;
+	Registering.Reset();
+	Native().consensus_registers(Match, bool(Register));
 	if (KeepSeconds > 0)
 	{
 		KeepTicks(KeepSeconds);
@@ -111,6 +115,35 @@ bool UPurrMatch::Start(const FString& Folder)
 		Native().authenticates(Match, true);
 	}
 	return true;
+}
+
+TFunction<void(const FString&, const FString&, int32, TFunction<void(const FString&)>)> UPurrMatch::Register;
+
+// A Consensus room takes the builds registered with its project: this one is, by the editor, while the room waits for it
+void UPurrMatch::RegisterBuild()
+{
+	uint8 Simulation[32];
+	uint32 Players = 0;
+	if (!Register || !Native().consensus_unregistered(Match, Simulation, &Players))
+	{
+		Registering.Reset();
+		return;
+	}
+	const FString Build = BytesToHexLower(Simulation, sizeof Simulation);
+	if (Registering == Build)
+	{
+		return;
+	}
+	Registering = Build;
+	Register(GetDefault<UPurrSettings>()->ProjectKey.TrimStartAndEnd(), Build, int32(Players), [Weak = TWeakObjectPtr<UPurrMatch>(this), Build](const FString& Why)
+	{
+		UPurrMatch* Self = Weak.Get();
+		if (Self && Self->Match && Self->Registering == Build) // Else it stopped waiting meanwhile
+		{
+			Self->Registering.Reset();
+			Native().consensus_registered(Self->Match, TCHAR_TO_UTF8(*Why));
+		}
+	});
 }
 
 // Who joins, where the project names an authenticator: what the match asks of it now. notes/authentication.md
@@ -459,6 +492,11 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	{
 		Shows->Update(Api, Match, [this](const FPurrEntity& Key) { return RowOf(Key) != nullptr; },
 			[this](uint32 Row, FTransform& Place) { return PlaceOfRow(Row, Place); });
+	}
+
+	if (Match)
+	{
+		RegisterBuild();
 	}
 
 	// Last, as a handler may stop the match or ask for another

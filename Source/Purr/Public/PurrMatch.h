@@ -136,7 +136,9 @@ public:
 
 	/**
 	 * Lets other machines join this match: in a room, whose code GetRoom says once PurrLay answered, and on a port (0: the
-	 * default). False where this machine runs no match.
+	 * default). With Project Settings > Plugins > PurrNet Cheetah > Hosting Mode at Consensus and no port, it opens a
+	 * Consensus room, and a new match starts there once PurrLay let this player in: OnDisconnected says if it didn't.
+	 * False where this machine runs no match.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
 	bool Open(int32 Port = 0);
@@ -263,6 +265,12 @@ public:
 	/** How long every match keeps its ticks from its start. The editor sets it. */
 	static float KeepSeconds;
 
+	/**
+	 * Registers a build with the project a Consensus room is of, for a match whose room waits for it: the editor's to set,
+	 * null in a packaged game. Build is its simulation's ID, and Then takes why it couldn't be, or nothing.
+	 */
+	static TFunction<void(const FString& Project, const FString& Build, int32 Players, TFunction<void(const FString& Why)> Then)> Register;
+
 	/** The level the editor's build was made of, written beside it. */
 	static FString LevelFile();
 
@@ -289,6 +297,7 @@ private:
 	uint64 ViewFrame = 0;
 	bool ColumnBytes(const ANSICHAR* Component, const ANSICHAR* Field, uint32 Size, const uint8*& Data, int32& Count, uint32& Stride) const;
 	void Authenticate();
+	void RegisterBuild();
 	void Begin(UWorld* World);
 	purr_unreal_status StatusNow() const;
 	bool Ask(int32 What, const FString& Text, int32 Port);
@@ -312,6 +321,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMatchAuthenticator> Authenticator; // This match's, where the project names one
 	bool bChecksJoins = false; // It names one, which may have failed to load: then nobody joins
+	FString Registering;       // The build the editor was asked to register, until it answers
 	TSharedPtr<FPurrInput> Input;
 	TSharedPtr<FPurrGiven> Given; // The player's input that the game's own code sets, once it has
 	TSharedPtr<FPurrMirror> Mirror;

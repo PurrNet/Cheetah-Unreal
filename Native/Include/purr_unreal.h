@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PURR_UNREAL_VERSION 15u
+#define PURR_UNREAL_VERSION 16u
 
 typedef struct purr_unreal_match purr_unreal_match;
 
@@ -19,6 +19,7 @@ typedef struct purr_unreal_status {
     uint32_t state, reason, player, ping_ms, verified_tick, predicted_tick, again_ticks, resyncs;
     uint32_t disconnects; // Matches left, lost or never joined, counted: one more says `reason` and `message` are new
     uint8_t server, open, quit, in_match;
+    uint8_t consensus, purr_pad[3]; // 1 while a Consensus room opens, 2 in one, whose match has no host among its players
     char room[256];    // "" for none
     char message[256]; // Why the last match ended, where something was said
 } purr_unreal_status;
@@ -124,8 +125,10 @@ typedef bool (*purr_unreal_file)(void *user, const char *name, const uint8_t *da
 typedef struct purr_unreal_api {
     uint32_t version; // PURR_UNREAL_VERSION
 
-    // Starts the game `folder` has the build of (UTF-8), one at a time a process. NULL, and `why` says what to do.
-    purr_unreal_match *(*open)(const char *folder, const char *project_key, char *why, uint32_t capacity);
+    // Starts the game `folder` has the build of (UTF-8), one at a time a process. NULL, and `why` says what to do. With
+    // `consensus`, the matches it opens and the codes it joins by are Consensus rooms', opened in PurrLay's `region`, ""
+    // for the one that answers first (notes/standalone-consensus.md)
+    purr_unreal_match *(*open)(const char *folder, const char *project_key, bool consensus, const char *region, char *why, uint32_t capacity);
     void (*close)(purr_unreal_match *match);
 
     // The bit of a key in purr_unreal_input.keys, by its name in purr/devices.h (`w`, `digit1`, `leftShift`): -1 for none
@@ -204,6 +207,14 @@ typedef struct purr_unreal_api {
     void (*prove_failed)(purr_unreal_match *match, const char *message);
     bool (*check_next)(purr_unreal_match *match, uint64_t *id, const uint8_t **proof, uint32_t *size);
     bool (*check_answer)(purr_unreal_match *match, uint64_t id, const void *account, uint32_t size, const char *message);
+
+    // A Consensus room takes the builds registered with its project. `registers` says this program can register one, as an
+    // editor signed in to the project can: then `unregistered` is true every frame that a room waits for this build,
+    // with its simulation's ID and its most players, until `registered` says how that went: NULL or "" for done, or
+    // why it couldn't be, which the game hears
+    void (*consensus_registers)(purr_unreal_match *match, bool registers);
+    bool (*consensus_unregistered)(purr_unreal_match *match, uint8_t simulation[32], uint32_t *players);
+    void (*consensus_registered)(purr_unreal_match *match, const char *why);
 
     // What fetching purr needs (unreal/Purr/Source/PurrEditor), with no match: a SHA-256, and a zip's files, each given
     // whole to `each` (a false of its own stops). Nothing is given where any file's name would land outside the folder

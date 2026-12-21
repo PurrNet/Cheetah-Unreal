@@ -445,6 +445,14 @@ bool FPurrBlueprints::Write(UWorld* Level, const FString& Folder)
 		WriteHeard(Class);
 		WriteOverrides(Class);
 	}
+	// A machine is declared where its node runs: one whose node no simulated graph reaches isn't there to restart or read
+	for (const TPair<const UEdGraphNode*, const UEdGraphNode*>& Call : MachineCalls)
+	{
+		if (!Machines.Contains(Call.Value))
+		{
+			Fail(Call.Key, TEXT("Its State Machine node never runs in the match: wire it after a simulated event, or into a function one calls."));
+		}
+	}
 	// Every method is its class's own in the match, so one that another stands in for would be the wrong one
 	for (const TPair<const UClass*, FName>& Function : Known)
 	{

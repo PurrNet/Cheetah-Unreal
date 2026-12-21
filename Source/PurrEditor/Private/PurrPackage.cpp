@@ -9,8 +9,10 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "PurrBuild.h"
+#include "PurrConsensus.h"
 #include "PurrMatch.h"
 #include "PurrModule.h"
+#include "PurrSettings.h"
 #include "UObject/ICookInfo.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -85,6 +87,23 @@ namespace
 		return FFileHelper::SaveStringToFile(TEXT("Loaded where it is, as no build replaces it.\n"), *(To / TEXT("exported")));
 	}
 
+	// The packaged game's Consensus rooms take its match once the project has it. A warning, not a failed package: the game
+	// may open no room at all
+	void Register(const FString& Name, const FString& Built, const FString& System)
+	{
+		const UPurrSettings* Settings = GetDefault<UPurrSettings>();
+		const FString Project = Settings->ProjectKey.TrimStartAndEnd();
+		if (Settings->HostingMode != EPurrHostingMode::Consensus || Project.IsEmpty()) // With no project, Open says so in Play as here
+		{
+			return;
+		}
+		const FString Why = FPurrConsensus::RegisterPackaged(Project, Built, System);
+		if (!Why.IsEmpty())
+		{
+			UE_LOG(LogPurr, Warning, TEXT("The match of %s isn't registered for Consensus, so Open will be refused in this packaged game. %s If the game doesn't use Consensus, set Project Settings > Plugins > PurrNet Cheetah > Hosting Mode to Player Hosted."), *Name, *Why);
+		}
+	}
+
 	void Package(const FString& Name, const FString& System, const FString& How, const FString& End)
 	{
 		UPackage* Package = LoadPackage(nullptr, *Name, LOAD_None);
@@ -106,7 +125,10 @@ namespace
 			const FString Key = UPurrMatch::StagedName(Name), Work = FPaths::ProjectIntermediateDir() / TEXT("PurrPackage") / System / Key;
 			if (FPurrBuild::Build(World.Get(), Work / TEXT("Source"), Work / TEXT("Blueprints"), Work / TEXT("Built"), How))
 			{
-				Stage(Work / TEXT("Built"), UPurrMatch::StagedFolder() / Key, End);
+				if (Stage(Work / TEXT("Built"), UPurrMatch::StagedFolder() / Key, End))
+				{
+					Register(Name, Work / TEXT("Built"), System);
+				}
 			}
 			else
 			{
