@@ -8,12 +8,40 @@
 class APlayerController;
 class ASimulatedActor;
 class UMatchAuthenticator;
+class FPurrGiven;
 class FPurrInput;
 class FPurrMirror;
 namespace Purr { struct FArgument; }
 struct purr_unreal_match;
 struct purr_unreal_status;
 struct purr_unreal_input;
+struct purr_unreal_api;
+
+/** A field across this frame's rows. The packet can be unaligned, so read each value by copy. */
+template <typename T>
+class TPurrColumn
+{
+	friend class UPurrMatch;
+	const uint8* Data = nullptr;
+	uint32 Stride = 0;
+	int32 Count = 0;
+	const uint64& Frame;
+	const uint64 At;
+	explicit TPurrColumn(const uint64& InFrame) : Frame(InFrame), At(InFrame) {}
+
+public:
+	TPurrColumn(const TPurrColumn&) = delete;
+	int32 Num() const { return Frame == At ? Count : 0; }
+	T operator[](int32 Index) const
+	{
+		T Value{};
+		if (uint32(Index) < uint32(Num()))
+		{
+			FMemory::Memcpy(&Value, Data + SIZE_T(Index) * Stride, sizeof(T));
+		}
+		return Value;
+	}
+};
 
 /** Where this machine is with its match. */
 UENUM(BlueprintType)
@@ -171,8 +199,40 @@ public:
 		return ReadBytes(Entity, Component, Field, &Out, sizeof(T));
 	}
 
+	/** Visit a field once for all matching entities, including those without Actors. Use the rows only inside Visit. */
+	template <typename T, typename Visitor>
+	bool Read(const ANSICHAR* Component, const ANSICHAR* Field, Visitor&& Visit) const
+	{
+		static_assert(std::is_trivially_copyable_v<T>, "Read a plain value matching the field's layout");
+		TPurrColumn<T> Column(ViewFrame);
+		if (!ColumnBytes(Component, Field, sizeof(T), Column.Data, Column.Count, Column.Stride)) return false;
+		Visit(static_cast<const TPurrColumn<T>&>(Column));
+		return true;
+	}
+
+	/** Reuse the array's capacity. Return the number of values, or INDEX_NONE for an invalid field or size. */
+	template <typename T>
+	int32 CopyTo(const ANSICHAR* Component, const ANSICHAR* Field, TArray<T>& Out) const
+	{
+		static_assert(std::is_trivially_copyable_v<T>, "Copy a plain value matching the field's layout");
+		const uint8* Data = nullptr;
+		int32 Count = 0;
+		uint32 Stride = 0;
+		if (!ColumnBytes(Component, Field, sizeof(T), Data, Count, Stride)) return INDEX_NONE;
+		Out.SetNumUninitialized(Count, EAllowShrinking::No);
+		if (Count && Stride == sizeof(T)) FMemory::Memcpy(Out.GetData(), Data, SIZE_T(Count) * sizeof(T));
+		else for (int32 I = 0; I < Count; ++I)
+		{
+			FMemory::Memcpy(Out.GetData() + I, Data + SIZE_T(I) * Stride, sizeof(T));
+		}
+		return Count;
+	}
+
 	/** Whose devices the match reads: null for the game instance's first local player. */
 	void UseInputOf(APlayerController* Player) { InputOf = Player; }
+
+	/** Session::SetInput's, for this game instance's match, or its next where none runs. */
+	bool SetInput(const UScriptStruct& Struct, const void* Value);
 
 	/** Steps the match by hand, for a test or a program with no world to tick it. */
 	void Advance(float DeltaSeconds);
@@ -226,6 +286,8 @@ public:
 	void Answer(uint64 Player, const FString& Account, const FString& Message);
 
 private:
+	uint64 ViewFrame = 0;
+	bool ColumnBytes(const ANSICHAR* Component, const ANSICHAR* Field, uint32 Size, const uint8*& Data, int32& Count, uint32& Stride) const;
 	void Authenticate();
 	void Begin(UWorld* World);
 	purr_unreal_status StatusNow() const;
@@ -251,9 +313,19 @@ private:
 	TObjectPtr<UMatchAuthenticator> Authenticator; // This match's, where the project names one
 	bool bChecksJoins = false; // It names one, which may have failed to load: then nobody joins
 	TSharedPtr<FPurrInput> Input;
+	TSharedPtr<FPurrGiven> Given; // The player's input that the game's own code sets, once it has
 	TSharedPtr<FPurrMirror> Mirror;
+	// The levels simulated code opens, by their number in the match: 0 is the one it began in (notes/unreal/scene-loads.md)
+	TArray<FString> Levels;
+	FString MatchFolder;       // The match's
+	FPurrEntity LevelShown;    // The scene of the match whose level Unreal has
+	bool bLevelSeen = false;
+	FString Opening;           // The level Unreal is opening for the match, until it's there
+	bool FollowLevel(const purr_unreal_api& Api);
 	TWeakObjectPtr<APlayerController> InputOf;
-	TMap<FPurrEntity, uint32> Rows; // This frame's
+	const uint32* RowOf(const FPurrEntity& Entity) const;
+	mutable TMap<FPurrEntity, uint32> Rows;
+	mutable uint64 RowsFrame = 0;
 	TMap<FPurrEntity, TWeakObjectPtr<AActor>> Shown;
 	uint32 Disconnects = 0; // Said so far
 	FString Said; // The last problem, said once while it lasts

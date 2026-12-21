@@ -7,6 +7,7 @@
 #include "Interfaces/IPluginManager.h"
 #include "Misc/App.h"
 #include "Misc/FileHelper.h"
+#include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopedSlowTask.h"
 #include "PurrBodies.h"
@@ -18,6 +19,8 @@
 #include "PurrSettings.h"
 #include "PurrToolchain.h"
 #include "Simulated.h"
+#include "UObject/Package.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectIterator.h"
 
 #define LOCTEXT_NAMESPACE "Purr"
@@ -336,15 +339,17 @@ FPurrProgram::~FPurrProgram()
 bool FPurrProgram::Start(const FString& Purr, const FString& Words)
 {
 	Said.Reset();
-	FPlatformProcess::CreatePipe(Read, Write);
-	Process = FPlatformProcess::CreateProc(*Purr, *Words, false, true, true, nullptr, 0, nullptr, Write);
-	if (!Process.IsValid())
+	// Linux logs its own error for a missing executable. Give the developer just the fix below.
+	// Leave a bare command name to the platform's executable search.
+	if (FPaths::GetPath(Purr).IsEmpty() || IFileManager::Get().FileExists(*Purr))
 	{
+		FPlatformProcess::CreatePipe(Read, Write);
+		Process = FPlatformProcess::CreateProc(*Purr, *Words, false, true, true, nullptr, 0, nullptr, Write);
+		if (Process.IsValid()) return true;
 		FPlatformProcess::ClosePipe(Read, Write);
-		UE_LOG(LogPurr, Error, TEXT("Can't start %s, which builds the match. Set Editor Preferences > Plugins > PurrNet Cheetah > Purr Path, or clear it to use the plugin's own."), *Purr);
-		return false;
 	}
-	return true;
+	UE_LOG(LogPurr, Error, TEXT("Can't start %s, which builds the match. Set Editor Preferences > Plugins > PurrNet Cheetah > Purr Path, or clear it to use the plugin's own."), *Purr);
+	return false;
 }
 
 bool FPurrProgram::Runs()
@@ -386,11 +391,18 @@ bool FPurrBuild::IsWanted(const UWorld* Level)
 	return Level && bool(TActorIterator<ASimulatedActor>(Level));
 }
 
+namespace
+{
+	FString LevelPath(const FString& Name);
+	FString Fill(FLevelWriter& Writer, UWorld* Level, const FString& Head);
+}
+
 FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArray<FString>& Classes)
 {
 	FHeld Held;
 	FPurrBodies Bodies;
 	TSet<FString> Asked;
+	TArray<TPair<FString, FString>> Opened; // What OpenLevel names, by its scene's number and as it names it
 	for (const FString& Line : Fields)
 	{
 		TArray<FString> Words;
@@ -402,12 +414,100 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 		{
 			Asked.Add(Words[1]);
 		}
+		else if (Words[0] == TEXT("level"))
+		{
+			Opened.Emplace(Words[1], Words[2]);
+		}
 		else
 		{
 			Held.FindOrAdd(Words[0]).Add(Words[1], Words[2]);
 		}
 	}
 	TMap<const AActor*, FString> Names;
+	FLevelWriter Writer = { Held, Names };
+	Writer.Bodies = Fields.Contains(TEXT("physics")) ? &Bodies : nullptr;
+	FString Out = TEXT("// Generated from a level's simulated Actors by the Cheetah plugin. Do not edit: edit the level.\n"
+		"component PurrLevelActor { long Which; }\n");
+	Out += Fill(Writer, Level, TEXT("PurrLevel(with Main)"));
+	// Each level simulated code opens, a scene of the match (notes/unreal/scene-loads.md)
+	for (const TPair<FString, FString>& One : Opened)
+	{
+		const FString Path = LevelPath(One.Value);
+		if (Path.IsEmpty())
+		{
+			UE_LOG(LogPurr, Error, TEXT("The project's C++ opens the level %s, and the project has no level of that name. Name a level the Content Browser has, as \"Level2\" or \"/Game/Maps/Level2\"."), *One.Value);
+			continue;
+		}
+		const FString Head = FString::Printf(TEXT("PurrLevel%s(with UnrealLevel%s)"), *One.Key, *One.Key);
+		if (Path == UWorld::RemovePIEPrefix(Level->GetOutermost()->GetName()))
+		{
+			Out += Fill(Writer, Level, Head);
+			continue;
+		}
+		UPackage* Package = LoadPackage(nullptr, *Path, LOAD_None);
+		TStrongObjectPtr<UWorld> Other(Package ? UWorld::FindWorldInPackage(Package) : nullptr);
+		if (!Other)
+		{
+			UE_LOG(LogPurr, Error, TEXT("Can't load the level %s, which the project's C++ opens. Open it in the editor to see why, and press Play again."), *Path);
+			continue;
+		}
+		const bool bMade = !Other->bIsWorldInitialized;
+		if (bMade)
+		{
+			Other->WorldType = EWorldType::Editor;
+			Other->InitWorld(UWorld::InitializationValues().AllowAudioPlayback(false).CreatePhysicsScene(false).RequiresHitProxies(false)
+				.CreateNavigation(false).CreateAISystem(false).ShouldSimulatePhysics(false).SetTransactional(false));
+			Other->UpdateWorldComponents(true, false);
+		}
+		Out += Fill(Writer, Other.Get(), Head);
+		if (bMade)
+		{
+			Other->CleanupWorld();
+		}
+	}
+	for (TObjectIterator<UClass> It; It; ++It)
+	{
+		if (It->IsChildOf(ASimulatedActor::StaticClass()) && Asked.Remove(Purr::CodeName(**It)))
+		{
+			Writer.Prefab(*It);
+		}
+	}
+	for (const FString& Missing : Asked)
+	{
+		UE_LOG(LogPurr, Error, TEXT("Unreal has no class %s, which the project's C++ spawns. Build the project in your IDE, and press Play again."), *Missing);
+	}
+	// What one names may be named by no other. In the same order each time, so nothing is built again for it
+	TArray<FString> Declared;
+	for (int32 i = 0; i < Writer.Classes.Num(); i++)
+	{
+		const UClass* Class = Writer.Classes[i];
+		Declared.Add(Writer.Declare(Class));
+		Classes.Add(FString::Printf(TEXT("prefab\t%s\t%s"), *Writer.Prefab(Class), *Class->GetPathName()));
+	}
+	Declared.Sort();
+	return Out + FString::Join(Declared, TEXT("")) + Bodies.Parts();
+}
+
+namespace
+{
+// A level as OpenLevel names it, "Level2" or "/Game/Maps/Level2", as its package. Empty where the project has none
+FString LevelPath(const FString& Name)
+{
+	FString Long;
+	if (Name.StartsWith(TEXT("/")))
+	{
+		return FPackageName::DoesPackageExist(Name) ? Name : FString();
+	}
+	return FPackageName::SearchForPackageOnDisk(Name + FPackageName::GetMapPackageExtension(), &Long) ? Long : FString();
+}
+
+// One level's simulated Actors, spawned as its scene of the match begins
+FString Fill(FLevelWriter& Writer, UWorld* Level, const FString& Head)
+{
+	TMap<const AActor*, FString>& Names = const_cast<TMap<const AActor*, FString>&>(Writer.Names);
+	Names.Reset();
+	Writer.Written.Reset();
+	Writer.Pointed.Reset();
 	TArray<const ASimulatedActor*> Left;
 	for (TActorIterator<ASimulatedActor> Actor(Level); Actor; ++Actor)
 	{
@@ -419,11 +519,7 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 	{
 		Names.Add(Actor, FString::Printf(TEXT("purrActor%d"), Names.Num()));
 	}
-	FString Out = TEXT("// Generated from a level's simulated Actors by the Cheetah plugin. Do not edit: edit the level.\n"
-		"component PurrLevelActor { long Which; }\n"
-		"event(EarlySpawned) PurrLevel(with Main)\n{\n");
-	FLevelWriter Writer = { Held, Names };
-	Writer.Bodies = Fields.Contains(TEXT("physics")) ? &Bodies : nullptr;
+	FString Out = TEXT("event(EarlySpawned) ") + Head + TEXT("\n{\n");
 	TArray<TPair<const AActor*, FString>> Spawns;
 	// One that points at another comes after it
 	while (Left.Num())
@@ -459,28 +555,8 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 	{
 		Out += TEXT("    ") + (Writer.Pointed.Contains(Spawn.Key) ? TEXT("Entity ") + Names[Spawn.Key] + TEXT(" = ") : FString()) + Spawn.Value + TEXT(";\n");
 	}
-	Out += Joints + (Writer.Bodies ? Bodies.Scenery(Level) : FString()) + TEXT("}\n");
-	for (TObjectIterator<UClass> It; It; ++It)
-	{
-		if (It->IsChildOf(ASimulatedActor::StaticClass()) && Asked.Remove(Purr::CodeName(**It)))
-		{
-			Writer.Prefab(*It);
-		}
-	}
-	for (const FString& Missing : Asked)
-	{
-		UE_LOG(LogPurr, Error, TEXT("Unreal has no class %s, which the project's C++ spawns. Build the project in your IDE, and press Play again."), *Missing);
-	}
-	// What one names may be named by no other. In the same order each time, so nothing is built again for it
-	TArray<FString> Declared;
-	for (int32 i = 0; i < Writer.Classes.Num(); i++)
-	{
-		const UClass* Class = Writer.Classes[i];
-		Declared.Add(Writer.Declare(Class));
-		Classes.Add(FString::Printf(TEXT("prefab\t%s\t%s"), *Writer.Prefab(Class), *Class->GetPathName()));
-	}
-	Declared.Sort();
-	return Out + FString::Join(Declared, TEXT("")) + Bodies.Parts();
+	return Out + Joints + (Writer.Bodies ? Writer.Bodies->Scenery(Level) : FString()) + TEXT("}\n");
+}
 }
 
 bool FPurrBuild::Build(UWorld* Level)

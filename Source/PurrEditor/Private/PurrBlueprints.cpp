@@ -98,6 +98,16 @@ namespace
 		const TObjectPtr<UEdGraph>* Found = Blueprint->FunctionGraphs.FindByPredicate([Name](const UEdGraph* Graph) { return Graph->GetFName() == Name; });
 		return Found ? Found->Get() : nullptr;
 	}
+
+	// A simulated C++ class's UFUNCTION(BlueprintNativeEvent) of that name, which a Blueprint under it overrides as C++ does,
+	// in Name_Implementation (pick f1 of notes/unreal/surface.md)
+	const UFunction* NativeEvent(const UClass* Class, FName Name)
+	{
+		const UFunction* Function = Class ? Class->GetSuperClass()->FindFunctionByName(Name) : nullptr;
+		const UClass* Owner = Function ? Function->GetOwnerClass() : nullptr;
+		return Owner && Function->HasAllFunctionFlags(FUNC_BlueprintEvent | FUNC_Native) && Owner->HasAnyClassFlags(CLASS_Native) &&
+			Purr::IsSimulated(Owner) ? Function : nullptr;
+	}
 }
 
 void FPurrBlueprints::SayOf(const UEdGraphNode* Node, const FString& Why, bool bError)
@@ -257,7 +267,13 @@ void FPurrBlueprints::WriteHeard(const UClass* Class)
 	for (const UK2Node_MatchEvent* Node : NodesOf<UK2Node_MatchEvent>(Blueprint))
 	{
 		const FString Name = Node->MethodName().ToString();
-		FString Mark = Node->EventName() + (Node->bWithOwner ? TEXT(", WithOwner") : TEXT(""));
+		const bool bTick = Node->Hears == EMatchHeard::Input;
+		FString Mark = bTick ? FString() : Node->EventName();
+		auto AddMark = [&Mark](const FString& More) { Mark += (Mark.IsEmpty() ? TEXT("") : TEXT(", ")) + More; };
+		if (Node->bWithOwner)
+		{
+			AddMark(TEXT("WithOwner"));
+		}
 		if (Node->bLocal)
 		{
 			Mark += Node->bVerified ? TEXT(", Local, Verified") : TEXT(", Local");
@@ -270,19 +286,38 @@ void FPurrBlueprints::WriteHeard(const UClass* Class)
 		const int32 At = Mine.Find(Node);
 		if (At > 0)
 		{
-			Mark += FString::Printf(TEXT(", After = %s::%s"), *Purr::CodeName(*Class), *Mine[At - 1]->MethodName().ToString());
+			AddMark(FString::Printf(TEXT("After = %s::%s"), *Purr::CodeName(*Class), *Mine[At - 1]->MethodName().ToString()));
 		}
 		for (const UClass* Of = At ? nullptr : Class->GetSuperClass(); const UBlueprint* Parent = BlueprintOf(Of); Of = Of->GetSuperClass())
 		{
 			const TArray<const UK2Node_MatchEvent*> Theirs = HearersOf(Parent, Node->Event);
 			if (Theirs.Num())
 			{
-				Mark += FString::Printf(TEXT(", After = %s::%s"), *Purr::CodeName(*Of), *Theirs.Last()->MethodName().ToString());
+				AddMark(FString::Printf(TEXT("After = %s::%s"), *Purr::CodeName(*Of), *Theirs.Last()->MethodName().ToString()));
 				break;
 			}
 		}
-		FMethod Method = { Node->MethodName(), FPurrGraphWriter(*this).Event(Node, FString::Printf(TEXT("ON(%s) void %s"), *Mark, *Name)) };
+		FMethod Method = { Node->MethodName(), FPurrGraphWriter(*this).Event(Node, FString::Printf(TEXT("%s(%s) void %s"), bTick ? TEXT("SIMULATE") : TEXT("ON"), *Mark, *Name)) };
 		Classes[Class].Methods.Add(MoveTemp(Method));
+	}
+}
+
+void FPurrBlueprints::WriteOverrides(const UClass* Class)
+{
+	const UBlueprint* Blueprint = Classes[Class].Blueprint;
+	for (TFieldIterator<UFunction> It(Class->GetSuperClass()); It; ++It)
+	{
+		const FName Name = It->GetFName();
+		if (!NativeEvent(Class, Name) || (!FindFunction(Blueprint, Name) && !FindEvent(Blueprint, Name)))
+		{
+			continue;
+		}
+		bool bHad = false;
+		Known.Add({ Class, Name }, &bHad);
+		if (!bHad)
+		{
+			Functions.Add({ Class, Name, nullptr });
+		}
 	}
 }
 
@@ -290,8 +325,11 @@ void FPurrBlueprints::WriteFunction(const FNeeded& Needed)
 {
 	const UBlueprint* Blueprint = Classes[Needed.Class].Blueprint;
 	const UEdGraph* Graph = FindFunction(Blueprint, Needed.Function);
-	FMethod Method = { Needed.Function, Graph ? FPurrGraphWriter(*this).Function(Graph)
-		: FPurrGraphWriter(*this).Event(FindEvent(Blueprint, Needed.Function), TEXT("void ") + Purr::CodeName(Needed.Function.ToString())) };
+	const UFunction* Over = NativeEvent(Needed.Class, Needed.Function);
+	const FString Name = Purr::CodeName(Needed.Function.ToString());
+	const FString Tail = !Over ? FString() : Over->HasAnyFunctionFlags(FUNC_Const) ? TEXT(" const override") : TEXT(" override");
+	FMethod Method = { Needed.Function, Graph ? FPurrGraphWriter(*this).Function(Graph, Over)
+		: FPurrGraphWriter(*this).Event(FindEvent(Blueprint, Needed.Function), Over ? TEXT("virtual void ") + Name + TEXT("_Implementation") : TEXT("void ") + Name, Tail) };
 	Classes[Needed.Class].Methods.Add(MoveTemp(Method));
 }
 
@@ -405,13 +443,16 @@ bool FPurrBlueprints::Write(UWorld* Level, const FString& Folder)
 		AddParts(Class);
 		WriteEvents(Class);
 		WriteHeard(Class);
+		WriteOverrides(Class);
 	}
 	// Every method is its class's own in the match, so one that another stands in for would be the wrong one
 	for (const TPair<const UClass*, FName>& Function : Known)
 	{
 		for (const TPair<const UClass*, FWritten>& Class : Classes)
 		{
-			const UEdGraph* Other = Class.Key != Function.Key && Class.Key->IsChildOf(Function.Key) ? FindFunction(Class.Value.Blueprint, Function.Value) : nullptr;
+			// A C++ native event's overrides are virtual methods, which the match does choose between
+			const UEdGraph* Other = Class.Key != Function.Key && Class.Key->IsChildOf(Function.Key) && !NativeEvent(Function.Key, Function.Value)
+				? FindFunction(Class.Value.Blueprint, Function.Value) : nullptr;
 			if (Other && Other->Nodes.Num())
 			{
 				Fail(Other->Nodes[0], FString::Printf(TEXT("%s overrides %s's, which simulated graphs call: the match can't choose between the two yet. Give it a name of its own."),

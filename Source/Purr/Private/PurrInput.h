@@ -12,7 +12,8 @@ class UInputAction;
 class FPurrInput
 {
 public:
-	explicit FPurrInput(const FString& InFolder) : Folder(InFolder) {}
+	explicit FPurrInput(const FString& InFolder);
+	~FPurrInput();
 	void Read(const purr_unreal_api& Api, const APlayerController* Player, purr_unreal_input& Out);
 
 	/** The player's Enhanced Input actions that simulated code reads, given to the match. Before each frame of it. */
@@ -43,4 +44,9 @@ private:
 	bool bSaid = false;
 	bool bTouching[PURR_UNREAL_TOUCHES] = {}; // As of the last frame, by finger
 	FVector2f TouchedAt[PURR_UNREAL_TOUCHES];
+
+	/** The characters typed since the last frame, as the keyboard's layout makes them: heard from the system's messages. */
+	class FTyping;
+	TUniquePtr<FTyping> Typing;
+	void ReadTyped(const APlayerController* Player, purr_unreal_input& Out);
 };

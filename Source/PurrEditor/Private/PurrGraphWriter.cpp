@@ -511,7 +511,7 @@ FString FPurrGraphWriter::Params(const UEdGraphNode* Node)
 	return FString::Join(All, TEXT(", "));
 }
 
-TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Whole(const UEdGraphNode* From, const FString& Head, const TArray<FString>& More)
+TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Whole(const UEdGraphNode* From, const FString& Head, const TArray<FString>& More, const FString& Tail)
 {
 	for (const UEdGraphPin* Pin : From->Pins)
 	{
@@ -534,7 +534,7 @@ TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Whole(const UEdGraphNode* From
 		Takes.Insert(Given, 0);
 	}
 	TArray<FLine> All;
-	All.Add({ Head + TEXT("(") + FString::Join(Takes, TEXT(", ")) + TEXT(")"), From });
+	All.Add({ Head + TEXT("(") + FString::Join(Takes, TEXT(", ")) + TEXT(")") + Tail, From });
 	All.Add({ TEXT("{"), From });
 	for (const FString& Local : Locals)
 	{
@@ -546,9 +546,9 @@ TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Whole(const UEdGraphNode* From
 	return All;
 }
 
-TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Event(const UEdGraphNode* Node, const FString& Head)
+TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Event(const UEdGraphNode* Node, const FString& Head, const FString& Tail)
 {
-	return Whole(Node, Head);
+	return Whole(Node, Head, {}, Tail);
 }
 
 TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Heard(const UK2Node_MatchEvent* Node, const FString& Head)
@@ -578,7 +578,7 @@ TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Command(const UK2Node_MatchCom
 	return All;
 }
 
-TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Function(const UEdGraph* Graph)
+TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Function(const UEdGraph* Graph, const UFunction* Over)
 {
 	TArray<UK2Node_FunctionEntry*> Entries;
 	TArray<UK2Node_FunctionResult*> Results;
@@ -614,6 +614,11 @@ TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Function(const UEdGraph* Graph
 	{
 		const FString Type = TypeName(Local.VarType), Name = Local.VarName.ToString();
 		Locals.Add(FString::Printf(TEXT("%s %s = %s;"), *Type, *Purr::CodeName(Name), *Literal(Entry, Local.VarType, Local.DefaultValue, nullptr, Name)));
+	}
+	if (Over) // As C++ overrides it, which purr reads as the method itself (compiler/unreal/lex.c)
+	{
+		return Whole(Entry, TEXT("virtual ") + Gives + TEXT(" ") + Purr::CodeName(Graph->GetName()) + TEXT("_Implementation"), Outputs,
+			Over->HasAnyFunctionFlags(FUNC_Const) ? TEXT(" const override") : TEXT(" override"));
 	}
 	return Whole(Entry, Gives + TEXT(" ") + Purr::CodeName(Graph->GetName()), Outputs);
 }

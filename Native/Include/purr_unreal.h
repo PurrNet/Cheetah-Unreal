@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PURR_UNREAL_VERSION 13u
+#define PURR_UNREAL_VERSION 15u
 
 typedef struct purr_unreal_match purr_unreal_match;
 
@@ -56,6 +56,8 @@ typedef struct purr_unreal_input {
     float left_x, left_y, right_x, right_y, left_trigger, right_trigger; // y up
     uint32_t gamepad_buttons; // South, east, west, north, shoulders, stick buttons, start, select, d-pad up down left right
     purr_unreal_touch touches[PURR_UNREAL_TOUCHES]; // By finger
+    uint32_t text_count;  // Characters typed this frame, as the keyboard's layout prints them, for views
+    uint32_t text[32];    // As Unicode code points; Enter, Backspace and the like are keys, not text
 } purr_unreal_input;
 
 // Every entity that has a component, as the last frame showed them: `count` rows and, where it has fields, the values side
@@ -90,6 +92,18 @@ typedef struct purr_unreal_value {
     uint32_t size, count;
     const uint32_t *parts; // A struct's
 } purr_unreal_value;
+
+// A field of the player's input, by its name
+typedef struct purr_unreal_named {
+    const char *name;
+    purr_unreal_value value;
+} purr_unreal_named;
+
+typedef enum purr_unreal_input_set {
+    PURR_UNREAL_INPUT_SET,     // Each tick sends it until the next one
+    PURR_UNREAL_INPUT_LATER,   // The match is still starting: give it again after the next frame
+    PURR_UNREAL_INPUT_REFUSED, // `why` says what's wrong
+} purr_unreal_input_set;
 
 // Time travel: purr/embed.h's purr_embed_travel, which says what each is
 typedef enum purr_unreal_travel_state {
@@ -156,6 +170,11 @@ typedef struct purr_unreal_api {
     bool (*command)(purr_unreal_match *match, const char *name, uint64_t birth, uint64_t lineage, const purr_unreal_value *values,
                     uint32_t count, char *why, uint32_t capacity);
 
+    // Sets what this player's input is from now on, by its struct's name and its fields' (notes/csharp/set-input.md). One
+    // left out keeps its default, or is the devices' to fill
+    purr_unreal_input_set (*set_input)(purr_unreal_match *match, const char *name, const purr_unreal_named *fields, uint32_t count,
+                                       char *why, uint32_t capacity);
+
     // Writes a field of one of the game's local singletons, which its next ticks read. False where it has no such field
     bool (*local)(purr_unreal_match *match, uint32_t type, uint32_t offset, const void *value, uint32_t size);
 
@@ -194,6 +213,21 @@ typedef struct purr_unreal_api {
     // Null when the host was built without development tools. Borrow the answer until the next call.
     const char *(*console)(purr_unreal_match *match, const char *line, uint32_t mode);
 } purr_unreal_api;
+
+// A field across every row, borrowed until the next frame. Its first value may be unaligned.
+static inline bool purr_unreal_column(const purr_unreal_api *api, const purr_unreal_match *match,
+                                      const char *component, const char *field, uint32_t size,
+                                      purr_unreal_rows *out)
+{
+    if (!match || !component || !field || !size) return false;
+    const uint32_t type = api->type(match, component);
+    purr_unreal_field f;
+    if (type == PURR_UNREAL_NONE || !api->field(match, type, field, &f) || f.size != size) return false;
+    if (!api->rows(match, type, out) || !out->count) return true; // Valid field without any instances.
+    if (!out->values || f.offset > out->stride || size > out->stride - f.offset || out->count > INT32_MAX) return false;
+    out->values += f.offset;
+    return true;
+}
 
 #if defined(PURR_UNREAL_BUILD) && defined(_WIN32)
 __declspec(dllexport)

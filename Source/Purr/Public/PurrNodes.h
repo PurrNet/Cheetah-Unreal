@@ -77,6 +77,14 @@ class PURR_API UPurrInputNodes : public UBlueprintFunctionLibrary
 	GENERATED_BODY()
 
 public:
+	/**
+	 * What this machine's player does, from now until the next call. Wire a C++ struct that derives from FMatchInput, in Event Tick
+	 * or where it's known. The match reads it from its Simulated Tick node, which is listed with the struct's name.
+	 */
+	UFUNCTION(BlueprintCallable, CustomThunk, Category = "Cheetah|Input", meta = (CustomStructureParam = "Input", WorldContext = "WorldContextObject"))
+	static void SetInput(const UObject* WorldContextObject, const int32& Input) { checkNoEntry(); }
+	DECLARE_FUNCTION(execSetInput);
+
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Input")
 	static bool MatchIsKeyDown(FKey Key) { return Input::IsKeyDown(Key); }
 

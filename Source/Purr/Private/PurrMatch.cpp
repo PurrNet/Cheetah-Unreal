@@ -10,9 +10,11 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
 #include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "PurrGiven.h"
 #include "PurrInput.h"
 #include "PurrMirror.h"
 #include "PurrModule.h"
@@ -66,7 +68,26 @@ bool UPurrMatch::Start(const FString& Folder)
 	ConsoleFolder = Place;
 #endif
 	Input = MakeShared<FPurrInput>(Place);
-	Mirror = MakeShared<FPurrMirror>(GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr, Place);
+	if (Given)
+	{
+		Given->Again();
+	}
+	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	Mirror = MakeShared<FPurrMirror>(World, Place);
+	MatchFolder = Place;
+	Levels = { World ? UWorld::RemovePIEPrefix(World->GetOutermost()->GetName()) : FString() };
+	TArray<FString> Fields;
+	FFileHelper::LoadFileToStringArray(Fields, *(Place / TEXT("game.fields")));
+	for (const FString& Line : Fields)
+	{
+		TArray<FString> Words; // level, its number, its name
+		if (Line.ParseIntoArray(Words, TEXT("\t")) == 3 && Words[0] == TEXT("level") && FCString::Atoi(*Words[1]) == Levels.Num())
+		{
+			Levels.Add(Words[2]);
+		}
+	}
+	bLevelSeen = false;
+	Opening.Reset();
 	Disconnects = StatusNow().disconnects;
 	if (KeepSeconds > 0)
 	{
@@ -270,12 +291,14 @@ void UPurrMatch::UnregisterConsole()
 
 void UPurrMatch::Stop()
 {
+	++ViewFrame;
 #if !UE_BUILD_SHIPPING
 	UnregisterConsole();
 #endif
 	if (Match)
 	{
 		Native().close(Match);
+		Given.Reset(); // It may point at that match's Actors
 	}
 	Match = nullptr;
 	Authenticator = nullptr;
@@ -314,11 +337,21 @@ void UPurrMatch::Initialize(FSubsystemCollectionBase& Collection)
 // A level with simulated Actors plays its match
 void UPurrMatch::Begin(UWorld* World)
 {
+	const FString Level = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
+	// The level the match opened: the match goes on, and shows its Actors here
+	if (Match && !Opening.IsEmpty() && FPackageName::GetShortName(Level).Equals(FPackageName::GetShortName(Opening), ESearchCase::IgnoreCase))
+	{
+		Opening.Reset();
+		Given.Reset(); // It may point at the last level's Actors
+		Shown.Reset();
+		Rows.Reset();
+		Mirror = MakeShared<FPurrMirror>(World, MatchFolder);
+		return;
+	}
 	if (!TActorIterator<ASimulatedActor>(World))
 	{
 		return;
 	}
-	const FString Level = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
 	if (FPlatformProperties::RequiresCookedData())
 	{
 		const FString Place = StagedFolder() / StagedName(Level);
@@ -381,6 +414,11 @@ void UPurrMatch::Advance(float DeltaSeconds)
 #endif
 		Input->ReadActions(Api, Match, Player, GetTickableGameObjectWorld());
 	}
+	if (Given)
+	{
+		Given->Renew(Api, Match);
+	}
+	++ViewFrame;
 	const bool bRead = Api.frame(Match, DeltaSeconds, float(Screen.X), float(Screen.Y), &Devices);
 #if !UE_BUILD_SHIPPING
 	// A live edit can add, rename or remove commands. Keep Unreal's completion list in sync.
@@ -400,23 +438,10 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	}
 	Said = Problem;
 
-	Rows.Reset();
-	const uint32 Count = Api.entity_count(Match);
-	for (uint32 Row = 0; Row < Count; Row++)
-	{
-		purr_unreal_entity Entity;
-		if (Api.entity(Match, Row, &Entity) && !Entity.local)
-		{
-			FPurrEntity Key;
-			Key.Birth = Entity.birth;
-			Key.Lineage = Entity.lineage;
-			Rows.Add(Key, Row);
-		}
-	}
 	for (auto It = Shown.CreateIterator(); It; ++It)
 	{
 		AActor* Actor = It->Value.Get();
-		const uint32* Row = Rows.Find(It->Key);
+		const uint32* Row = RowOf(It->Key);
 		if (!Actor || !Row)
 		{
 			It.RemoveCurrent();
@@ -429,8 +454,12 @@ void UPurrMatch::Advance(float DeltaSeconds)
 		}
 	}
 
-	const TSharedPtr<FPurrMirror> Shows = Mirror; // What its Actors do may stop the match
-	Shows->Update(Api, Match, Rows, [this](uint32 Row, FTransform& Place) { return PlaceOfRow(Row, Place); });
+	// While a level opens, its Actors wait for it
+	if (const TSharedPtr<FPurrMirror> Shows = Mirror; !FollowLevel(Api)) // What its Actors do may stop the match
+	{
+		Shows->Update(Api, Match, [this](const FPurrEntity& Key) { return RowOf(Key) != nullptr; },
+			[this](uint32 Row, FTransform& Place) { return PlaceOfRow(Row, Place); });
+	}
 
 	// Last, as a handler may stop the match or ask for another
 	const purr_unreal_status Status = StatusNow();
@@ -443,6 +472,48 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	{
 		Authenticate();
 	}
+}
+
+// Opens the level of the scene the match shows, where Unreal has another, and says whether one is on its way. A scene of
+// the match that is a level says which by UnrealLevel, which OpenLevel's lowering adds (notes/unreal/scene-loads.md)
+bool UPurrMatch::FollowLevel(const purr_unreal_api& Api)
+{
+	const uint32 Type = Levels.Num() > 1 ? Api.type(Match, "UnrealLevel") : 0;
+	purr_unreal_rows Section;
+	purr_unreal_field Which;
+	purr_unreal_entity Entity;
+	uint32 Row = 0;
+	int32 Level = 0;
+	if (!Type || !Api.rows(Match, Type, &Section) || Section.count != 1 || !Api.field(Match, Type, "which", &Which)
+		|| Which.size != sizeof Level || Which.offset + sizeof Level > Section.stride)
+	{
+		return !Opening.IsEmpty();
+	}
+	FMemory::Memcpy(&Row, Section.rows, sizeof Row);
+	FMemory::Memcpy(&Level, Section.values + Which.offset, sizeof Level);
+	if (!Api.entity(Match, Row, &Entity))
+	{
+		return !Opening.IsEmpty();
+	}
+	const FPurrEntity Key{ Entity.birth, Entity.lineage };
+	const bool bFirst = !bLevelSeen;
+	if (bLevelSeen && Key == LevelShown)
+	{
+		return !Opening.IsEmpty();
+	}
+	bLevelSeen = true;
+	LevelShown = Key;
+	if (bFirst && Level == 0) // The level the match began in, which Unreal has
+	{
+		return false;
+	}
+	if (!Levels.IsValidIndex(Level))
+	{
+		return !Opening.IsEmpty();
+	}
+	Opening = Levels[Level];
+	UGameplayStatics::OpenLevel(GetTickableGameObjectWorld(), FName(*Opening));
+	return true;
 }
 
 float UPurrMatch::KeepSeconds = 0;
@@ -570,29 +641,95 @@ bool UPurrMatch::PlaceOfRow(uint32 Row, FTransform& OutPlace) const
 	return true;
 }
 
+// Batches and the Actor mirror already have row numbers. Only an explicit identity lookup needs
+// this map. A row from a previous packet is a hint, verified even across swaps and rollback.
+const uint32* UPurrMatch::RowOf(const FPurrEntity& Entity) const
+{
+	if (!Match) return nullptr;
+	const uint32* Prior = Rows.Find(Entity);
+	if (RowsFrame == ViewFrame) return Prior;
+	const purr_unreal_api& Api = Native();
+	purr_unreal_entity At;
+	if (Prior && Api.entity(Match, *Prior, &At) && !At.local && At.birth == Entity.Birth && At.lineage == Entity.Lineage)
+	{
+		return Prior;
+	}
+	Rows.Reset();
+	const uint32 Count = Api.entity_count(Match);
+	Rows.Reserve(int32(Count));
+	for (uint32 Row = 0; Row < Count; Row++)
+	{
+		if (Api.entity(Match, Row, &At) && !At.local) Rows.Add(FPurrEntity{ At.birth, At.lineage }, Row);
+	}
+	RowsFrame = ViewFrame;
+	return Rows.Find(Entity);
+}
+
 bool UPurrMatch::GetPlace(const FPurrEntity& Entity, FTransform& OutPlace) const
 {
-	const uint32* Row = Rows.Find(Entity);
+	const uint32* Row = RowOf(Entity);
 	return Row && PlaceOfRow(*Row, OutPlace);
 }
 
 bool UPurrMatch::ReadBytes(const FPurrEntity& Entity, const ANSICHAR* Component, const ANSICHAR* Field, void* Out, uint32 Size) const
 {
-	const uint32* Row = Rows.Find(Entity);
+	const uint32* Row = RowOf(Entity);
 	return Row && Native().read(Match, *Row, Component, Field, Out, Size);
+}
+
+bool UPurrMatch::ColumnBytes(const ANSICHAR* Component, const ANSICHAR* Field, uint32 Size, const uint8*& Data, int32& Count, uint32& Stride) const
+{
+	purr_unreal_rows Column{};
+	if (!Match || !purr_unreal_column(&Native(), Match, Component, Field, Size, &Column)) return false;
+	Data = Column.values;
+	Count = int32(Column.count);
+	Stride = Column.stride;
+	return true;
 }
 
 TArray<FPurrEntity> UPurrMatch::FindAll(const ANSICHAR* Component) const
 {
 	TArray<FPurrEntity> Found;
-	for (const TPair<FPurrEntity, uint32>& Row : Rows)
+	if (!Match || !Component) return Found;
+	const purr_unreal_api& Api = Native();
+	purr_unreal_rows Section;
+	if (!Api.rows(Match, Api.type(Match, Component), &Section)) return Found;
+	Found.Reserve(int32(Section.count));
+	// Most sections are in entity order. Keep FindAll's packet order even for unordered sections.
+	TArray<uint32> Ordered;
+	uint32 Previous = 0;
+	for (uint32 I = 0; I < Section.count; ++I)
 	{
-		if (Native().has(Match, Row.Value, Component))
+		uint32 Row;
+		FMemory::Memcpy(&Row, Section.rows + SIZE_T(I) * sizeof Row, sizeof Row);
+		if (I && Row <= Previous)
 		{
-			Found.Add(Row.Key);
+			Ordered.SetNumUninitialized(int32(Section.count));
+			FMemory::Memcpy(Ordered.GetData(), Section.rows, SIZE_T(Section.count) * sizeof Row);
+			Ordered.Sort();
+			break;
 		}
+		Previous = Row;
+	}
+	for (uint32 I = 0; I < Section.count; ++I)
+	{
+		uint32 Row;
+		if (Ordered.IsEmpty()) FMemory::Memcpy(&Row, Section.rows + SIZE_T(I) * sizeof Row, sizeof Row);
+		else if (I && Ordered[I] == Ordered[I - 1]) continue;
+		else Row = Ordered[I];
+		purr_unreal_entity At;
+		if (Api.entity(Match, Row, &At) && !At.local) Found.Add(FPurrEntity{ At.birth, At.lineage });
 	}
 	return Found;
+}
+
+bool UPurrMatch::SetInput(const UScriptStruct& Struct, const void* Value)
+{
+	if (!Given)
+	{
+		Given = MakeShared<FPurrGiven>();
+	}
+	return Given->Set(Struct, Value) && (!Match || Given->Give(Native(), Match));
 }
 
 bool UPurrMatch::Command(const FPurrEntity& Entity, const FString& Name, TConstArrayView<Purr::FArgument> Arguments, FString& Why)
@@ -656,7 +793,7 @@ bool UPurrMatch::IsServer() const
 
 bool UPurrMatch::IsMine(const FPurrEntity& Entity) const
 {
-	const uint32* Row = Rows.Find(Entity);
+	const uint32* Row = RowOf(Entity);
 	purr_unreal_entity Now;
 	return Row && Native().entity(Match, *Row, &Now) && Now.mine;
 }

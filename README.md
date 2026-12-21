@@ -88,6 +88,20 @@ void AGameStart::Join(FPlayerID Player)
 3. Put a `GameStart` in the level and pick that Blueprint as its **Runner**.
 4. Press **Play**.
 
+## Input of your own
+
+What your own code works out, such as the way the camera looks, goes in a struct. Set it in `Tick`, and take it in the match:
+
+```cpp
+USTRUCT() struct FAim : public FMatchInput { GENERATED_BODY()  UPROPERTY() float Yaw = 0; };
+
+Session::SetInput(Aim);                                     // in Tick: the last one set is sent every tick
+SIMULATE(WithOwner) void Turn(const FAim& In) { Facing = In.Yaw; }   // the Actor's player's, on every machine
+```
+
+A game has one such struct. In a Blueprint, mark it `BlueprintType`, wire it to **Set Input** in Event Tick, and read it from
+the **Simulated Tick (Aim)** node.
+
 ## Play with others
 
 From a button, in C++ or Blueprint, get the game instance's `PurrMatch` subsystem:

@@ -22,7 +22,10 @@ namespace Purr
 // those. Unreal compiles the same methods, so an IDE knows them, and never calls them: each call below says so where
 // this machine's own code makes it.
 
-/** Each tick of the match: SIMULATE(), SIMULATE(WithOwner), SIMULATE(After = Method), SIMULATE(Before = Method). */
+/**
+ * Each tick of the match: SIMULATE(), SIMULATE(WithOwner), SIMULATE(After = Method), SIMULATE(Before = Method). It takes
+ * nothing, or the input its Actor's player set: SIMULATE(WithOwner) void Move(const FAim& In). FMatchInput says how.
+ */
 #define SIMULATE(...)
 /** When the match says it: ON(Spawned), ON(Damage) for a USTRUCT FDamage that derives from FMatchEvent. */
 #define ON(...)
@@ -51,6 +54,23 @@ struct FPlayerID
 /** What an event of the match derives from. */
 USTRUCT()
 struct FMatchEvent
+{
+	GENERATED_BODY()
+};
+
+/**
+ * What the game's own input derives from: what its player does, as this machine's code says it, where devices alone don't,
+ * such as the way the camera looks. A game has one.
+ *
+ * USTRUCT() struct FAim : public FMatchInput { GENERATED_BODY()  UPROPERTY() float Yaw = 0; };
+ * Session::SetInput(Aim);                          // In Tick, or wherever it's known
+ * SIMULATE(WithOwner) void Move(const FAim& In);   // In the match, on every machine
+ *
+ * Each UPROPERTY is sent each tick: numbers, bool, enums, vectors, rotators, players, pointers to simulated Actors and structs
+ * of those. A member without one stays on this machine.
+ */
+USTRUCT()
+struct FMatchInput
 {
 	GENERATED_BODY()
 };
@@ -197,8 +217,8 @@ namespace Purr
 	PURR_API void PackActor(FArgument& To, const ASimulatedActor* Actor);
 	PURR_API void PackActor(FArgument& To, const USimulatedComponent* Part);
 	PURR_API void PackText(FArgument& To, const FString& Text);
-	/** A USTRUCT's fields, which the match lays out as it has them. False, with an error said, for a field it can't take. */
-	PURR_API bool PackStruct(FArgument& To, const UScriptStruct& Struct, const void* Value);
+	/** A USTRUCT's fields, which the match lays out as it has them. False for a field it can't take, with an error said where bSay. */
+	PURR_API bool PackStruct(FArgument& To, const UScriptStruct& Struct, const void* Value, bool bSay = true);
 	/** A list of them, `Stride` bytes apart: each item's fields one after another, the list's Size the parts of them all. */
 	PURR_API bool PackStructs(FArgument& To, const UScriptStruct& Struct, const void* Items, int32 Count, int32 Stride);
 
@@ -263,7 +283,7 @@ namespace Purr
 	}
 
 	/** One a Blueprint gives, by its type. False for a type a command can't take. */
-	PURR_API bool PackValue(FArgument& To, const FProperty& Type, const void* Value);
+	PURR_API bool PackValue(FArgument& To, const FProperty& Type, const void* Value, bool bSay = true);
 
 	template <typename FParams, SIZE_T Skip, SIZE_T... Index, typename... TGiven>
 	void PackAll(FArgument* To, std::index_sequence<Index...>, const TGiven&... Given)
@@ -297,6 +317,12 @@ namespace Purr
 
 	/** Which of its level's Actors this is, the same in the editor, in Play and in a build. */
 	PURR_API uint64 LevelActorKey(const AActor& Actor);
+
+	/**
+	 * What Session::SetInput does, for a USTRUCT known by its UScriptStruct. In: anything of the game whose match it is. Without
+	 * it, the game whose world is running. False, with an error said once, where it can't be the match's.
+	 */
+	PURR_API bool SetInput(const UScriptStruct& Struct, const void* Value, const UObject* In = nullptr);
 
 	/** Never inlined: the compiler would see a 0 there and refuse `Way / Match::DeltaTime()` as a divide by it (C4723). */
 	template <typename T>
@@ -445,6 +471,37 @@ private:
 	void SendDrawnCommand(FName Command);
 };
 
+/**
+ * A state machine over an enum UPROPERTY of a simulated class: set the field to change state. Each state names its
+ * Enter, Simulate and Exit, methods of the class with no parameters (nullptr for none). Run enters a state set since the
+ * last run, the old state's Exit first, then runs the state's Simulate.
+ *
+ *   static inline const TStateMachine<AGuard, EGuardMode> Machine = TStateMachine(&AGuard::Mode)
+ *       .State(EGuardMode::Patrol, nullptr, &AGuard::Patrol)
+ *       .State(EGuardMode::Chase, &AGuard::Shout, &AGuard::Chase, &AGuard::Calm);
+ *   SIMULATE() void Think() { Machine.Run(this); }
+ *
+ * It's the match's: Run, Restart and TicksIn work in simulated code only.
+ */
+template <typename T, typename TState>
+class TStateMachine
+{
+public:
+	using FMethod = void (T::*)();
+
+	explicit TStateMachine(TState T::*Field) {}
+
+	/** A state and its methods. */
+	TStateMachine State(TState Value, FMethod Enter = nullptr, FMethod Simulate = nullptr, FMethod Exit = nullptr) const { return *this; }
+
+	/** Enters a state set since the last run, then runs the state's Simulate. Called from the class's own methods with this. */
+	void Run(T* Self) const { Purr::OnlySimulated(TEXT("TStateMachine::Run")); }
+	/** Enters the state again at the next run, though it hasn't changed. */
+	void Restart(T* Self) const { Purr::OnlySimulated(TEXT("TStateMachine::Restart")); }
+	/** Ticks since the state was entered: 0 in the tick it was. */
+	int32 TicksIn(const T* Self) const { return Purr::Outside<int32>(TEXT("TStateMachine::TicksIn")); }
+};
+
 /** The match, for simulated code. */
 namespace Match
 {
@@ -564,6 +621,22 @@ namespace Match
 	{
 		static_assert(std::is_base_of_v<FMatchEvent, T>, "Match::Send takes a USTRUCT that derives from FMatchEvent");
 		Purr::OnlySimulated(TEXT("Match::Send"));
+	}
+}
+
+/** This machine's place in the match, for its own code: Tick, an input event, a widget. */
+namespace Session
+{
+	/**
+	 * What this machine's player does, from now until the next call: a USTRUCT of yours that derives from FMatchInput. Every tick
+	 * sends the last one set, and one set before the match starts is its first. A bool set true is seen by a tick even if it's
+	 * false again before one runs. Simulated methods take it: SIMULATE(WithOwner) void Move(const FAim& In).
+	 */
+	template <typename T>
+	bool SetInput(const T& What)
+	{
+		static_assert(std::is_base_of_v<FMatchInput, T>, "Session::SetInput takes a USTRUCT that derives from FMatchInput");
+		return Purr::SetInput(*T::StaticStruct(), &What);
 	}
 }
 

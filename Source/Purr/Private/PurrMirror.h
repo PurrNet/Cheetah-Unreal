@@ -20,13 +20,13 @@ public:
 	~FPurrMirror();
 
 	/** Whether this frame's entities show anything. Place: an entity's, by its row. */
-	void Update(const purr_unreal_api& Api, purr_unreal_match* Match, const TMap<FPurrEntity, uint32>& Rows,
+	void Update(const purr_unreal_api& Api, purr_unreal_match* Match, TFunctionRef<bool(const FPurrEntity&)> IsLive,
 		TFunctionRef<bool(uint32, FTransform&)> Place);
 
 	/** The bytes of a UPROPERTY, as purr/embed.h's purr_embed_match_field takes them, and where they go. False: Why, or nothing where it isn't the match's. */
 	bool Give(const purr_unreal_api& InApi, const purr_unreal_match* InMatch, const UObject& Of, const FProperty& Property, TFunctionRef<bool(uint32, uint32, const FPurrEntity&, TConstArrayView<uint8>)> To, FString& Why);
 
-	ASimulatedActor* Find(const FPurrEntity& Entity) const { return Actors.FindRef(Entity).Get(); }
+	ASimulatedActor* Find(const FPurrEntity& Entity) const { return Actors.FindRef(Entity).Actor.Get(); }
 
 private:
 	FString Folder; // The build's
@@ -88,5 +88,11 @@ private:
 	TArray<FShown> ViewCalls;
 	TMap<const UScriptStruct*, TArray<FStep>> Structs;
 	TMap<uint64, TWeakObjectPtr<ASimulatedActor>> Level; // Those no entity has claimed yet
-	TMap<FPurrEntity, TWeakObjectPtr<ASimulatedActor>> Actors;
+	struct FTrackedActor
+	{
+		TWeakObjectPtr<ASimulatedActor> Actor;
+		bool bSeen = false;
+	};
+	TMap<FPurrEntity, FTrackedActor> Actors;
+	TArray<int32> SlotOf; // Packet row to this frame's compact Actor list. Clear only the entries used.
 };

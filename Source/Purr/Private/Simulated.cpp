@@ -53,21 +53,21 @@ void Purr::PackText(FArgument& To, const FString& Text)
 	To.Size = uint32(Bytes.Length());
 }
 
-bool Purr::PackStruct(FArgument& To, const UScriptStruct& Struct, const void* Value)
+bool Purr::PackStruct(FArgument& To, const UScriptStruct& Struct, const void* Value, bool bSay)
 {
 	To = FArgument();
 	To.Kind = FArgument::Struct;
 	const FProperty* Wrong = nullptr;
 	if (Struct.GetSuperStruct())
 	{
-		UE_LOG(LogPurr, Error, TEXT("A command can't take %s from Unreal yet, as it derives from %s. Give it a struct that derives from none."), *Struct.GetName(),
+		UE_CLOG(bSay, LogPurr, Error, TEXT("A command can't take %s from Unreal yet, as it derives from %s. Give it a struct that derives from none."), *Struct.GetName(),
 			*Struct.GetSuperStruct()->GetName());
 		return false;
 	}
 	for (TFieldIterator<FProperty> It(&Struct); It && !Wrong; ++It)
 	{
 		FArgument One;
-		if (!PackValue(One, **It, It->ContainerPtrToValuePtr<void>(Value)) || One.Kind == FArgument::Text || One.Kind == FArgument::List)
+		if (!PackValue(One, **It, It->ContainerPtrToValuePtr<void>(Value), bSay) || One.Kind == FArgument::Text || One.Kind == FArgument::List)
 		{
 			Wrong = *It;
 			break;
@@ -78,7 +78,7 @@ bool Purr::PackStruct(FArgument& To, const UScriptStruct& Struct, const void* Va
 	}
 	if (Wrong)
 	{
-		UE_LOG(LogPurr, Error, TEXT("A command can't take %s's %s, a %s, inside a struct from Unreal yet. Give the command it as a value of its own."), *Struct.GetName(),
+		UE_CLOG(bSay, LogPurr, Error, TEXT("A command can't take %s's %s, a %s, inside a struct from Unreal yet. Give the command it as a value of its own."), *Struct.GetName(),
 			*Wrong->GetName(), *Wrong->GetCPPType());
 		To.Bytes.Reset();
 		To.Parts.Reset();
@@ -129,7 +129,7 @@ void Purr::SendCommand(const ASimulatedActor& To, const ANSICHAR* Method, TConst
 	SendNamed(To, Name.Mid(Begin, End - Begin) + TEXT("_") + Name.Mid(End + 2, Last - End - 2), Arguments);
 }
 
-bool Purr::PackValue(FArgument& To, const FProperty& Type, const void* Value)
+bool Purr::PackValue(FArgument& To, const FProperty& Type, const void* Value, bool bSay)
 {
 	const FEnumProperty* Enum = CastField<FEnumProperty>(&Type);
 	const FByteProperty* Byte = CastField<FByteProperty>(&Type);
@@ -153,7 +153,7 @@ bool Purr::PackValue(FArgument& To, const FProperty& Type, const void* Value)
 		else if (Struct->Struct == TBaseStructure<FRotator>::Get()) Pack(To, *static_cast<const FRotator*>(Value));
 		else if (Struct->Struct == TBaseStructure<FQuat>::Get()) Pack(To, *static_cast<const FQuat*>(Value));
 		else if (Struct->Struct == FPlayerID::StaticStruct()) Pack(To, *static_cast<const FPlayerID*>(Value));
-		else return PackStruct(To, *Struct->Struct, Value);
+		else return PackStruct(To, *Struct->Struct, Value, bSay);
 	}
 	else if (const FArrayProperty* Array = CastField<FArrayProperty>(&Type); Array && !Array->Inner->IsA<FStrProperty>())
 	{

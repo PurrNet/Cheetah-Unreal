@@ -15,6 +15,91 @@
 #include "PurrNames.h"
 #include "Simulated.h"
 #include "UnrealClient.h"
+#include "Widgets/SViewport.h"
+#if PLATFORM_WINDOWS
+#include "Null/NullPlatformApplicationMisc.h"
+#include "Windows/WindowsApplication.h"
+#endif
+
+// Slate gives no one but the focused widget a character, and Unreal's game viewport keeps it to itself (InputChar):
+// Windows' own messages are heard instead, as Windows sends them, beside Slate
+#if PLATFORM_WINDOWS
+class FPurrInput::FTyping : public IWindowsMessageHandler
+{
+public:
+	TArray<uint32> Chars;
+	uint32 High = 0; // The first half of a character past U+FFFF, waiting for its second
+
+	virtual bool ProcessMessage(HWND Window, uint32 Message, WPARAM Unit, LPARAM Flags, int32& OutResult) override
+	{
+		if (Message != WM_CHAR) return false;
+		uint32 Char = uint32(Unit);
+		if (Char >= 0xD800 && Char < 0xDC00)
+		{
+			High = Char;
+			return false;
+		}
+		if (Char >= 0xDC00 && Char < 0xE000)
+		{
+			Char = High ? 0x10000 + ((High - 0xD800) << 10) + (Char - 0xDC00) : 0;
+		}
+		High = 0;
+		// Enter, Backspace and the like are keys; a paste past a few frames' worth is cut
+		if (Char >= 32 && Char != 127 && Chars.Num() < 256) Chars.Add(Char);
+		return false; // Slate hears it too
+	}
+};
+#else
+class FPurrInput::FTyping // Not built for other systems: no character is heard
+{
+public:
+	TArray<uint32> Chars;
+};
+#endif
+
+#if PLATFORM_WINDOWS
+// Windows' application, where it is one: with no window (-RenderOffScreen) Unreal runs a null one, which hears nothing
+static FWindowsApplication* WindowsApp()
+{
+	if (!FSlateApplication::IsInitialized() || FNullPlatformApplicationMisc::IsUsingNullApplication()) return nullptr;
+	return static_cast<FWindowsApplication*>(FSlateApplication::Get().GetPlatformApplication().Get());
+}
+#endif
+
+FPurrInput::FPurrInput(const FString& InFolder) : Folder(InFolder), Typing(MakeUnique<FTyping>())
+{
+#if PLATFORM_WINDOWS
+	if (FWindowsApplication* App = WindowsApp()) App->AddMessageHandler(*Typing);
+#endif
+}
+
+FPurrInput::~FPurrInput()
+{
+#if PLATFORM_WINDOWS
+	if (FWindowsApplication* App = WindowsApp()) App->RemoveMessageHandler(*Typing);
+#endif
+}
+
+// What was typed while the game's viewport had the keyboard, as many as a frame takes: the rest wait for the next
+void FPurrInput::ReadTyped(const APlayerController* Player, purr_unreal_input& Out)
+{
+	const ULocalPlayer* Local = Player ? Player->GetLocalPlayer() : nullptr;
+	const TSharedPtr<SViewport> Viewport = Local && Local->ViewportClient ? Local->ViewportClient->GetGameViewportWidget() : nullptr;
+	const bool bFocused = Viewport && FSlateApplication::IsInitialized() &&
+		FSlateApplication::Get().GetKeyboardFocusedWidget() == Viewport;
+	if (!bFocused)
+	{
+		Typing->Chars.Reset();
+		return;
+	}
+	const int32 Count = FMath::Min<int32>(Typing->Chars.Num(), UE_ARRAY_COUNT(Out.text));
+	for (int32 i = 0; i < Count; i++)
+	{
+		Out.text[i] = Typing->Chars[i];
+	}
+	Out.text_count = uint32(Count);
+	Typing->Chars.RemoveAt(0, Count, EAllowShrinking::No);
+}
 
 namespace
 {
@@ -66,8 +151,10 @@ void FPurrInput::Read(const purr_unreal_api& Api, const APlayerController* Playe
 	if (!Input)
 	{
 		FMemory::Memzero(bTouching);
+		Typing->Chars.Reset();
 		return;
 	}
+	ReadTyped(Player, Out);
 	// Pressed and let go within the frame counts as held for it, so no tap is lost
 	auto Held = [Input](const FKey& Key) { return Input->IsPressed(Key) || Input->WasJustPressed(Key); };
 

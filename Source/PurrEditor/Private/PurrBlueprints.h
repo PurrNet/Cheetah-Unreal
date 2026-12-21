@@ -56,6 +56,7 @@ private:
 	void AddHeld(const UStruct* Type, const void* In); // Every Blueprint its properties name
 	void WriteEvents(const UClass* Class);
 	void WriteHeard(const UClass* Class); // Its Match Event and Match Command nodes
+	void WriteOverrides(const UClass* Class); // Its graphs that override a C++ UFUNCTION(BlueprintNativeEvent)
 	void WriteFunction(const FNeeded& Needed);
 	FString NextWait(const UEdGraphNode* Delay, const FString& Task); // What ends the name of one more method of what comes after it
 	FString Text(const FWritten& Class, FNodes& Nodes) const;

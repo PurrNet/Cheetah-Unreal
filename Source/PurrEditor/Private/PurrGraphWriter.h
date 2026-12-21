@@ -16,13 +16,14 @@ struct FPurrGraphWriter
 
 	explicit FPurrGraphWriter(FPurrBlueprints& InOwner) : Owner(InOwner) {}
 
-	/** Head: the method up to its name. */
-	TArray<FLine> Event(const UEdGraphNode* Node, const FString& Head);
+	/** Head: the method up to its name. Tail: what follows its parameters (` const override`). */
+	TArray<FLine> Event(const UEdGraphNode* Node, const FString& Head, const FString& Tail = {});
 	/** An event with a Match Command node after it. */
 	TArray<FLine> Command(const UK2Node_MatchCommand* Node);
 	/** One this machine runs in Unreal: its declaration alone. */
 	TArray<FLine> Heard(const UK2Node_MatchEvent* Node, const FString& Head);
-	TArray<FLine> Function(const UEdGraph* Graph);
+	/** Over: the C++ native event it overrides, which C++ names Name_Implementation, or null. */
+	TArray<FLine> Function(const UEdGraph* Graph, const UFunction* Over = nullptr);
 
 	/** A type as C++ has it, empty for one simulated code can't hold. */
 	static FString TypeName(const FEdGraphPinType& Type);
@@ -32,7 +33,7 @@ struct FPurrGraphWriter
 private:
 	using FStops = TArray<const UEdGraphPin*>; // Where an arm of a branch ends, as both come there
 
-	TArray<FLine> Whole(const UEdGraphNode* From, const FString& Head, const TArray<FString>& More = {}); // More: parameters after its pins'
+	TArray<FLine> Whole(const UEdGraphNode* From, const FString& Head, const TArray<FString>& More = {}, const FString& Tail = {}); // More: parameters after its pins'
 	FString Params(const UEdGraphNode* Node);
 	void Put(const UEdGraphNode* Node, const FString& Text);
 	FString Fail(const UEdGraphNode* Node, const FString& Why);

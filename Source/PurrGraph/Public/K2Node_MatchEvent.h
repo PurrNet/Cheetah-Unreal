@@ -5,9 +5,9 @@
 #include "K2Node_MatchEvent.generated.h"
 
 UENUM()
-enum class EMatchHeard : uint8 { Event, PlayerJoined, PlayerLeft };
+enum class EMatchHeard : uint8 { Event, PlayerJoined, PlayerLeft, Input };
 
-/** Hears an event of the match: ON(Damage), or ON(Damage, Local) on this machine alone. */
+/** Hears an event of the match: ON(Damage), or ON(Damage, Local) on this machine alone. Or runs each tick with the player's input: SIMULATE(WithOwner) void Tick(const FAim& Input). */
 UCLASS()
 class PURRGRAPH_API UK2Node_MatchEvent : public UK2Node
 {
@@ -17,7 +17,7 @@ public:
 	UPROPERTY()
 	EMatchHeard Hears = EMatchHeard::Event;
 
-	/** A C++ USTRUCT(BlueprintType) that derives from FMatchEvent. None for a player who joins or leaves. */
+	/** A C++ USTRUCT(BlueprintType) that derives from FMatchEvent, or from FMatchInput. None for a player who joins or leaves. */
 	UPROPERTY()
 	TObjectPtr<UScriptStruct> Event;
 
@@ -34,10 +34,11 @@ public:
 	bool bWithOwner = false;
 
 	static const FName PN_Event;
+	static const FName PN_Input; // Apart: MSVC refuses a second name in one declaration of a DLL's class (C2487)
 
 	/** What its method is called, the same each time it's built. */
 	FName MethodName() const;
-	/** As ON(...) has it: Damage for FDamage. */
+	/** As ON(...) has it: Damage for FDamage. An input's is its struct's, Aim for FAim. */
 	FString EventName() const;
 
 	virtual void AllocateDefaultPins() override;

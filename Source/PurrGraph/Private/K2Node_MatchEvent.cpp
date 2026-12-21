@@ -16,6 +16,12 @@
 using S = UEdGraphSchema_K2;
 
 const FName UK2Node_MatchEvent::PN_Event = TEXT("Event");
+const FName UK2Node_MatchEvent::PN_Input = TEXT("Input");
+
+static bool IsOfPlayer(EMatchHeard Hears)
+{
+	return Hears == EMatchHeard::PlayerJoined || Hears == EMatchHeard::PlayerLeft;
+}
 
 FString UK2Node_MatchEvent::EventName() const
 {
@@ -30,9 +36,9 @@ FName UK2Node_MatchEvent::MethodName() const
 void UK2Node_MatchEvent::AllocateDefaultPins()
 {
 	CreatePin(EGPD_Output, S::PC_Exec, S::PN_Then);
-	if (UScriptStruct* Says = Hears == EMatchHeard::Event ? Event.Get() : FPlayerID::StaticStruct())
+	if (UScriptStruct* Says = IsOfPlayer(Hears) ? FPlayerID::StaticStruct() : Event.Get())
 	{
-		CreatePin(EGPD_Output, S::PC_Struct, Says, Hears == EMatchHeard::Event ? PN_Event : FName(TEXT("Player")));
+		CreatePin(EGPD_Output, S::PC_Struct, Says, IsOfPlayer(Hears) ? FName(TEXT("Player")) : Hears == EMatchHeard::Input ? PN_Input : PN_Event);
 	}
 	Super::AllocateDefaultPins();
 }
@@ -40,11 +46,19 @@ void UK2Node_MatchEvent::AllocateDefaultPins()
 FText UK2Node_MatchEvent::GetNodeTitle(ENodeTitleType::Type TitleType) const
 {
 	const FText Name = FText::FromString(FName::NameToDisplayString(EventName(), false));
+	if (Hears == EMatchHeard::Input)
+	{
+		return FText::Format(LOCTEXT("TickWithInput", "Simulated Tick ({0})"), Name);
+	}
 	return FText::Format(bLocal ? LOCTEXT("HeardHere", "On {0} (Local)") : LOCTEXT("HeardInMatch", "On {0} (Simulated)"), Name);
 }
 
 FText UK2Node_MatchEvent::GetTooltipText() const
 {
+	if (Hears == EMatchHeard::Input)
+	{
+		return LOCTEXT("TickWithInputTip", "Each tick of the match, the same on every machine, with the input the Actor's player set with Set Input.");
+	}
 	return bLocal ? LOCTEXT("HeardHereTip", "Runs on this machine when the match says the event: for a sound, an effect or the HUD. It changes nothing in the match.")
 		: LOCTEXT("HeardInMatchTip", "Runs in the match when the event is sent, the same on every machine.");
 }
@@ -78,6 +92,10 @@ bool UK2Node_MatchEvent::HasExternalDependencies(TArray<UStruct*>* OptionalOutpu
 void UK2Node_MatchEvent::ValidateNodeDuringCompilation(FCompilerResultsLog& MessageLog) const
 {
 	Super::ValidateNodeDuringCompilation(MessageLog);
+	if (Hears == EMatchHeard::Input && !Event)
+	{
+		MessageLog.Error(*LOCTEXT("NoInput", "@@ has lost its input: the C++ USTRUCT was renamed or removed. Delete the node, and add the Simulated Tick that has the input's name.").ToString(), this);
+	}
 	if (Hears == EMatchHeard::Event && !Event)
 	{
 		MessageLog.Error(*LOCTEXT("NoEvent", "@@ has lost its event: the C++ USTRUCT was renamed or removed. Delete the node, and add the one for the event it should hear.").ToString(), this);
@@ -132,6 +150,7 @@ void UK2Node_MatchEvent::GetMenuActions(FBlueprintActionDatabaseRegistrar& Actio
 			New->Hears = Heard;
 			New->Event = Of.Get();
 			New->bLocal = bHere;
+			New->bWithOwner = Heard == EMatchHeard::Input;
 		});
 		ActionRegistrar.AddBlueprintAction(GetClass(), Spawner);
 	};
@@ -144,6 +163,10 @@ void UK2Node_MatchEvent::GetMenuActions(FBlueprintActionDatabaseRegistrar& Actio
 		{
 			Add(EMatchHeard::Event, *It, false);
 			Add(EMatchHeard::Event, *It, true);
+		}
+		if (*It != FMatchInput::StaticStruct() && It->IsChildOf(FMatchInput::StaticStruct()) && S::IsAllowableBlueprintVariableType(*It))
+		{
+			Add(EMatchHeard::Input, *It, false);
 		}
 	}
 }

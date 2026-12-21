@@ -7,7 +7,7 @@ public class Purr : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "DeveloperSettings", "Engine", "InputCore" });
-		PrivateDependencyModuleNames.AddRange(new[] { "EnhancedInput", "Projects", "Slate", "SlateCore" });
+		PrivateDependencyModuleNames.AddRange(new[] { "ApplicationCore", "EnhancedInput", "Projects", "Slate", "SlateCore" });
 
 		// What is simulated C++ itself, which purr reads as a project's own (PurrBuild.cpp, --library)
 		PublicIncludePaths.Add(Path.Combine(ModuleDirectory, "Simulated"));

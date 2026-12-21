@@ -159,7 +159,7 @@ void FPurrMirror::Replaced(const TMap<UObject*, UObject*>& By)
 	}
 	for (auto& Pair : Actors)
 	{
-		Change(Pair.Value);
+		Change(Pair.Value.Actor);
 	}
 }
 
@@ -694,7 +694,17 @@ bool FPurrMirror::Give(const purr_unreal_api& InApi, const purr_unreal_match* In
 			return false;
 		}
 		Value.SetNumZeroed(Field.size);
-		bWritten = Write(&Property, Property.ContainerPtrToValuePtr<void>(&Of), Value.GetData(), Field.size, 0, Entries);
+		if (Name == TEXT("RelativeRotation"))
+		{
+			// The match turns a Transform by a quaternion, as PlaceOfRow reads it, and an FRotator elsewhere by its three
+			const FQuat4f Turn(static_cast<const FRotator*>(Property.ContainerPtrToValuePtr<void>(&Of))->Quaternion());
+			bWritten = Field.size == sizeof Turn;
+			FMemory::Memcpy(Value.GetData(), &Turn, bWritten ? sizeof Turn : 0);
+		}
+		else
+		{
+			bWritten = Write(&Property, Property.ContainerPtrToValuePtr<void>(&Of), Value.GetData(), Field.size, 0, Entries);
+		}
 	}
 	else
 	{
@@ -785,9 +795,9 @@ void FPurrMirror::Hear(purr_unreal_match* From, TArray<FCall>& Calls)
 				Call(Find(To));
 				continue;
 			}
-			for (const TPair<FPurrEntity, TWeakObjectPtr<ASimulatedActor>>& Each : Actors)
+			for (const auto& Each : Actors)
 			{
-				Call(Each.Value.Get());
+				Call(Each.Value.Actor.Get());
 			}
 		}
 		for (const FShown& Shown : ViewCalls) // A VIEW_CALL simulated code called: the method, handed what the call was
@@ -837,7 +847,7 @@ static void Still(const AActor* Actor)
 	}
 }
 
-void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatch, const TMap<FPurrEntity, uint32>& Rows,
+void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatch, TFunctionRef<bool(const FPurrEntity&)> IsLive,
 	TFunctionRef<bool(uint32, FTransform&)> Place)
 {
 	UWorld* In = World.Get();
@@ -857,9 +867,17 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		bReplaced = false;
 	}
 
-	// Each row's class: the last to name it derives from the others
-	TArray<int32> ClassOf;
-	ClassOf.Init(INDEX_NONE, int32(Api->entity_count(Match)));
+	// Only Actor classes contribute rows. The last class to name a row derives from the others.
+	struct FActorRow
+	{
+		uint32 Row;
+		int32 ClassIndex;
+		ASimulatedActor* Actor = nullptr;
+		bool bMine = false;
+		bool bNew = false;
+	};
+	TArray<FActorRow> Active;
+	bool bOrdered = true;
 	for (int32 i = 0; i < Classes.Num(); i++)
 	{
 		if (IsPart(Classes[i].Class))
@@ -867,12 +885,29 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 			continue;
 		}
 		purr_unreal_rows Section;
-		Api->rows(Match, Classes[i].Type, &Section);
+		if (!Api->rows(Match, Classes[i].Type, &Section) || !Section.count) continue;
+		const int32 Count = int32(Api->entity_count(Match));
+		if (SlotOf.Num() < Count)
+		{
+			const int32 First = SlotOf.Num();
+			SlotOf.SetNumUninitialized(Count);
+			for (int32 Row = First; Row < Count; ++Row) SlotOf[Row] = INDEX_NONE;
+		}
+		Active.Reserve(FMath::Max(Active.Num(), int32(Section.count)));
 		for (uint32 k = 0; k < Section.count; k++)
 		{
-			ClassOf[RowAt(Section, k)] = i;
+			const uint32 Row = RowAt(Section, k);
+			int32& Slot = SlotOf[Row];
+			if (Slot == INDEX_NONE)
+			{
+				if (Active.Num() && Row < Active.Last().Row) bOrdered = false;
+				Slot = Active.Add(FActorRow{ Row, i });
+			}
+			else Active[Slot].ClassIndex = i;
 		}
 	}
+	// Preserve spawn and placement order even when disjoint classes are interleaved.
+	if (!bOrdered) Active.Sort([](const FActorRow& A, const FActorRow& B) { return A.Row < B.Row; });
 
 	purr_unreal_rows Section;
 	TMap<uint32, uint64> Placed; // What the level put there, by its row
@@ -886,23 +921,25 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		}
 	}
 
-	TArray<ASimulatedActor*> ActorOf;
-	ActorOf.SetNumZeroed(ClassOf.Num());
-	TSet<uint32> New;
-	for (const TPair<FPurrEntity, uint32>& Row : Rows)
+	TArray<ASimulatedActor*> New;
+	for (int32 i = 0; i < Active.Num(); ++i)
 	{
-		if (ClassOf[Row.Value] == INDEX_NONE)
+		FActorRow& Entry = Active[i];
+		const uint32 Row = Entry.Row;
+		SlotOf[Row] = i;
+		purr_unreal_entity Entity;
+		if (!Api->entity(Match, Row, &Entity) || Entity.local) continue;
+		const FPurrEntity Key{ Entity.birth, Entity.lineage };
+		Entry.bMine = Entity.mine != 0;
+		if (FTrackedActor* Known = Actors.Find(Key))
 		{
-			continue;
-		}
-		if (const TWeakObjectPtr<ASimulatedActor>* Known = Actors.Find(Row.Key))
-		{
-			ActorOf[Row.Value] = Known->Get();
+			Known->bSeen = true;
+			Entry.Actor = Known->Actor.Get();
 			continue;
 		}
 		ASimulatedActor* Actor = nullptr;
 		TWeakObjectPtr<ASimulatedActor> Own;
-		if (const uint64* Which = Placed.Find(Row.Value); Which && Level.RemoveAndCopyValue(*Which, Own))
+		if (const uint64* Which = Placed.Find(Row); Which && Level.RemoveAndCopyValue(*Which, Own))
 		{
 			Actor = Own.Get();
 			if (Actor)
@@ -913,17 +950,26 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		if (!Actor)
 		{
 			FTransform At;
-			Place(Row.Value, At);
+			Place(Row, At);
 			// Its place is whole: the scale of the class's own root is in it
-			Actor = In->SpawnActorDeferred<ASimulatedActor>(Classes[ClassOf[Row.Value]].Class, At, nullptr, nullptr,
+			Actor = In->SpawnActorDeferred<ASimulatedActor>(Classes[Entry.ClassIndex].Class, At, nullptr, nullptr,
 				ESpawnActorCollisionHandlingMethod::AlwaysSpawn, ESpawnActorScaleMethod::OverrideRootScale);
-			New.Add(Row.Value);
+			if (!Actor) continue;
+			Entry.bNew = true;
+			New.Add(Actor);
 		}
-		ActorOf[Row.Value] = Actor;
-		Actor->Birth = Row.Key.Birth;
-		Actor->Lineage = Row.Key.Lineage;
-		Actors.Add(Row.Key, Actor);
+		Entry.Actor = Actor;
+		Actor->Birth = Key.Birth;
+		Actor->Lineage = Key.Lineage;
+		FTrackedActor& Added = Actors.Add(Key);
+		Added.Actor = Actor;
+		Added.bSeen = true;
 	}
+	auto ActorAt = [&](uint32 Row) -> ASimulatedActor*
+	{
+		const int32 Slot = SlotOf[Row];
+		return Slot == INDEX_NONE ? nullptr : Active[Slot].Actor;
+	};
 	// The match no longer has what's left of the level's
 	TArray<TWeakObjectPtr<ASimulatedActor>> Gone;
 	Level.GenerateValueArray(Gone);
@@ -938,16 +984,18 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	TMap<ASimulatedActor*, TArray<FEarly>> Early;
 	for (const FClass& Class : Classes)
 	{
-		if (Class.Steps.IsEmpty() || !Api->rows(Match, Class.Type, &Section) || !Section.values)
+		if (Active.IsEmpty() || Class.Steps.IsEmpty() || !Api->rows(Match, Class.Type, &Section) || !Section.values)
 		{
 			continue;
 		}
 		for (uint32 k = 0; k < Section.count; k++)
 		{
-			ASimulatedActor* Actor = ActorOf[RowAt(Section, k)];
+			const uint32 Row = RowAt(Section, k);
+			ASimulatedActor* Actor = ActorAt(Row);
+			if (!Actor) continue;
 			const uint8* Value = Section.values + SIZE_T(k) * Section.stride;
 			void* Of = AsOne(Actor, Class.Class);
-			if (!Of && Actor && New.Contains(RowAt(Section, k)))
+			if (!Of && Active[SlotOf[Row]].bNew)
 			{
 				// Its Blueprint gives it that component as it finishes spawning
 				TSharedPtr<FStructOnScope> Values = MakeShared<FStructOnScope>(Class.Class);
@@ -968,15 +1016,14 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 			}
 		}
 	}
-	for (int32 Row = 0; Row < ActorOf.Num(); Row++)
+	for (const FActorRow& Entry : Active)
 	{
-		if (ASimulatedActor* Actor = ActorOf[Row])
+		if (ASimulatedActor* Actor = Entry.Actor)
 		{
-			purr_unreal_entity Entity;
-			Actor->bMine = Api->entity(Match, uint32(Row), &Entity) && Entity.mine;
+			Actor->bMine = Entry.bMine;
 			Actor->OwnerId = FPlayerID();
 			FTransform At;
-			if (!New.Contains(uint32(Row)) && Place(uint32(Row), At))
+			if (!Entry.bNew && Place(Entry.Row, At))
 			{
 				Actor->SetActorTransform(At, false, nullptr, ETeleportType::TeleportPhysics);
 			}
@@ -984,51 +1031,51 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	}
 	purr_unreal_field Player;
 	const uint32 Owner = Api->type(Match, "Owner");
-	if (Owner != PURR_UNREAL_NONE && Api->field(Match, Owner, "player", &Player) && Api->rows(Match, Owner, &Section))
+	if (!Active.IsEmpty() && Owner != PURR_UNREAL_NONE && Api->field(Match, Owner, "player", &Player) && Api->rows(Match, Owner, &Section))
 	{
 		for (uint32 k = 0; k < Section.count; k++)
 		{
-			if (ASimulatedActor* Actor = ActorOf[RowAt(Section, k)])
+			if (ASimulatedActor* Actor = ActorAt(RowAt(Section, k)))
 			{
 				Take(Section.values + SIZE_T(k) * Section.stride + Player.offset, Player.size, Actor->OwnerId.Number);
 			}
 		}
 	}
+	for (const FActorRow& Entry : Active) SlotOf[Entry.Row] = INDEX_NONE;
 	TArray<FCall> Calls;
 	Hear(InMatch, Calls); // By those that go too: what destroyed them may be what they hear
 	for (auto It = Actors.CreateIterator(); It; ++It)
 	{
-		if (!Rows.Contains(It->Key))
+		// Losing a class alone did not destroy the entity. Check identity only for missing Actors.
+		if (!It->Value.bSeen && !IsLive(It->Key))
 		{
-			Gone.Add(It->Value);
+			Gone.Add(It->Value.Actor);
 			It.RemoveCurrent();
 		}
+		else It->Value.bSeen = false;
 	}
 	Api = nullptr;
 	Match = nullptr;
 
 	// From here the game's own code runs, which reads every Actor as the match has it and may stop the match
-	for (const uint32 Row : New)
+	for (ASimulatedActor* Actor : New)
 	{
-		if (ASimulatedActor* Actor = ActorOf[Row])
+		if (TArray<FEarly>* Values = Early.Find(Actor))
 		{
-			if (TArray<FEarly>* Values = Early.Find(Actor))
+			Actor->Arrive = [Actor, Values = MoveTemp(*Values)]
 			{
-				Actor->Arrive = [Actor, Values = MoveTemp(*Values)]
+				for (const FEarly& One : Values)
 				{
-					for (const FEarly& One : Values)
+					UObject* Part = AsOne(Actor, One.Class);
+					for (const FProperty* Each : Part ? One.Which : TArray<const FProperty*>())
 					{
-						UObject* Part = AsOne(Actor, One.Class);
-						for (const FProperty* Each : Part ? One.Which : TArray<const FProperty*>())
-						{
-							Each->CopyCompleteValue_InContainer(Part, One.Values->GetStructMemory());
-						}
+						Each->CopyCompleteValue_InContainer(Part, One.Values->GetStructMemory());
 					}
-				};
-			}
-			Actor->FinishSpawning(Actor->GetActorTransform(), true, nullptr, ESpawnActorScaleMethod::OverrideRootScale);
-			Still(Actor);
+				}
+			};
 		}
+		Actor->FinishSpawning(Actor->GetActorTransform(), true, nullptr, ESpawnActorScaleMethod::OverrideRootScale);
+		Still(Actor);
 	}
 	for (const FCall& Call : Calls)
 	{

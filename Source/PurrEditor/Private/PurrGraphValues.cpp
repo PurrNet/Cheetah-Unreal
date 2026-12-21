@@ -339,6 +339,10 @@ FString FPurrGraphWriter::Out(const UEdGraphPin* Pin)
 	}
 	if (Cast<UK2Node_Self>(Node)) return TEXT("this");
 	if (Cast<UK2Node_VariableSet>(Node) || (Cast<UK2Node_VariableGet>(Node) && !Node->FindPin(S::PN_Then))) return Variable(Node);
+	if (const UK2Node_MatchEvent* Is = Cast<UK2Node_MatchEvent>(Node); Is && Is->Hears == EMatchHeard::Input && Current != 0)
+	{
+		return Fail(Node, TEXT("What's after a Delay runs in a later tick, which has an input of its own. Set a variable to the part of Input you need before the Delay, and read the variable after it."));
+	}
 	if (Cast<UK2Node_Event>(Node) || Cast<UK2Node_MatchEvent>(Node) || Cast<UK2Node_FunctionEntry>(Node)) return Use(Purr::CodeName(Pin->PinName.ToString()), Pin);
 	if (const UK2Node_CallFunction* Is = Cast<UK2Node_CallFunction>(Node))
 	{
@@ -503,6 +507,7 @@ FString FPurrGraphWriter::CantUse(const UEdGraphNode* Node)
 {
 	const FString Name = Node->GetClass()->GetName();
 	return Fail(Node, Name.Contains(TEXT("SpawnActor")) ? TEXT("Spawn with Match Spawn, so every machine has it.")
+		: Name.Contains(TEXT("Timeline")) ? TEXT("A Timeline plays in this machine's time. In the match, wait with Delay, and for a value that changes over time work it out from Match Time, or count ticks in a variable.")
 		: TEXT("A simulated graph can't use this node. It has variables, math, flow, the nodes of Cheetah > Match and Cheetah > Input, and functions of simulated Actors. What this machine alone shows or plays goes in Event Tick."));
 }
 
@@ -538,7 +543,22 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 	}
 	if (Cast<UK2Node_CallParentFunction>(Node))
 	{
-		return Fail(Node, TEXT("In the match, what the parent does runs by itself, just before this. Delete this node."));
+		const UClass* Base = Function->GetOwnerClass();
+		if (!Function->HasAllFunctionFlags(FUNC_BlueprintEvent | FUNC_Native) || !Base->HasAnyClassFlags(CLASS_Native) || !Purr::IsSimulated(Base))
+		{
+			return Fail(Node, TEXT("In the match, what the parent does runs by itself, just before this. Delete this node."));
+		}
+		// A C++ native event's own body, as C++ calls it, which purr reads as the base's method (compiler/unreal/lex.c)
+		TArray<FString> Args;
+		for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+		{
+			const UEdGraphPin* Pin = Node->FindPin(It->GetFName());
+			if (!It->HasAnyPropertyFlags(CPF_ReturnParm | CPF_OutParm) && Pin && Pin->Direction == EGPD_Input)
+			{
+				Args.Add(In(Pin));
+			}
+		}
+		return TEXT("Super::") + Purr::CodeName(Function->GetName()) + TEXT("_Implementation(") + FString::Join(Args, TEXT(", ")) + TEXT(")");
 	}
 	const UClass* Of = Function->GetOwnerClass()->GetAuthoritativeClass();
 	const FName Name = Function->GetFName();
@@ -580,7 +600,8 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 	if (!Form && !bOwn && !bBody)
 	{
 		const FString Said = Name.ToString();
-		return Fail(Node, Said.Contains(TEXT("SpawnActor")) ? TEXT("Spawn with Match Spawn, so every machine has it.")
+		return Fail(Node, Of == UPurrInputNodes::StaticClass() ? TEXT("This machine sets its player's input: put Set Input in Event Tick, or after an input event. A simulated graph reads it from the Simulated Tick node that has the struct's name.")
+			: Said.Contains(TEXT("SpawnActor")) ? TEXT("Spawn with Match Spawn, so every machine has it.")
 			: Said.Contains(TEXT("Timer")) ? TEXT("The match has no timers. Use Delay, and for one that repeats wire what comes after it back to it.")
 			: Said.StartsWith(TEXT("Random")) ? TEXT("Each machine would roll its own. Use Match Random Integer or Match Random Float.")
 			: bLibrary ? TEXT("The match has no such function yet. Work it out with the simpler math nodes.")
