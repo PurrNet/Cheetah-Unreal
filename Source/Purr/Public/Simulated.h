@@ -615,6 +615,12 @@ namespace Match
 		return Purr::Outside<TArray<T*>>(TEXT("Match::FindAll"));
 	}
 
+	/**
+	 * Keeps an Actor in the match when a level opens, at this tick's end, as Unity's DontDestroyOnLoad: Match::Keep(this). It
+	 * lives on in each level after, until destroyed.
+	 */
+	inline void Keep(const AActor* Actor) { Purr::OnlySimulated(TEXT("Match::Keep")); }
+
 	/** Says an event to every Actor that hears it. */
 	template <typename T>
 	void Send(const T& Event)
