@@ -16,6 +16,7 @@
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
 #include "PurrBody.h"
+#include "PurrWheel.h"
 #include "PurrGraphWriter.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
@@ -85,10 +86,10 @@ namespace
 	}
 
 	// What a Blueprint's own simulated graphs hear of one event, the topmost first, as they run
-	TArray<const UK2Node_MatchEvent*> HearersOf(const UBlueprint* Blueprint, const UScriptStruct* Event)
+	TArray<const UK2Node_MatchEvent*> HearersOf(const UBlueprint* Blueprint, const UK2Node_MatchEvent& What)
 	{
 		TArray<const UK2Node_MatchEvent*> All = NodesOf<UK2Node_MatchEvent>(Blueprint);
-		All.RemoveAll([Event](const UK2Node_MatchEvent* Node) { return Node->bLocal || Node->Event != Event; });
+		All.RemoveAll([&What](const UK2Node_MatchEvent* Node) { return Node->bLocal || !Node->HearsWhat(What); });
 		All.StableSort([](const UK2Node_MatchEvent& A, const UK2Node_MatchEvent& B) { return A.NodePosY != B.NodePosY ? A.NodePosY < B.NodePosY : A.NodePosX < B.NodePosX; });
 		return All;
 	}
@@ -268,6 +269,7 @@ void FPurrBlueprints::WriteHeard(const UClass* Class)
 	{
 		const FString Name = Node->MethodName().ToString();
 		const bool bTick = Node->Hears == EMatchHeard::Input;
+		const TCHAR* On = Node->Hears == EMatchHeard::Changed ? TEXT("ON_CHANGED") : TEXT("ON");
 		FString Mark = bTick ? FString() : Node->EventName();
 		auto AddMark = [&Mark](const FString& More) { Mark += (Mark.IsEmpty() ? TEXT("") : TEXT(", ")) + More; };
 		if (Node->bWithOwner)
@@ -277,12 +279,12 @@ void FPurrBlueprints::WriteHeard(const UClass* Class)
 		if (Node->bLocal)
 		{
 			Mark += Node->bVerified ? TEXT(", Local, Verified") : TEXT(", Local");
-			FMethod Method = { Node->MethodName(), FPurrGraphWriter(*this).Heard(Node, FString::Printf(TEXT("ON(%s) UFUNCTION() void %s"), *Mark, *Name)) };
+			FMethod Method = { Node->MethodName(), FPurrGraphWriter(*this).Heard(Node, FString::Printf(TEXT("%s(%s) UFUNCTION() void %s"), On, *Mark, *Name)) };
 			Classes[Class].Methods.Add(MoveTemp(Method));
 			continue;
 		}
 		// After the one above it, or the last of the Blueprint it derives from
-		const TArray<const UK2Node_MatchEvent*> Mine = HearersOf(Blueprint, Node->Event);
+		const TArray<const UK2Node_MatchEvent*> Mine = HearersOf(Blueprint, *Node);
 		const int32 At = Mine.Find(Node);
 		if (At > 0)
 		{
@@ -290,14 +292,14 @@ void FPurrBlueprints::WriteHeard(const UClass* Class)
 		}
 		for (const UClass* Of = At ? nullptr : Class->GetSuperClass(); const UBlueprint* Parent = BlueprintOf(Of); Of = Of->GetSuperClass())
 		{
-			const TArray<const UK2Node_MatchEvent*> Theirs = HearersOf(Parent, Node->Event);
+			const TArray<const UK2Node_MatchEvent*> Theirs = HearersOf(Parent, *Node);
 			if (Theirs.Num())
 			{
 				AddMark(FString::Printf(TEXT("After = %s::%s"), *Purr::CodeName(*Of), *Theirs.Last()->MethodName().ToString()));
 				break;
 			}
 		}
-		FMethod Method = { Node->MethodName(), FPurrGraphWriter(*this).Event(Node, FString::Printf(TEXT("%s(%s) void %s"), bTick ? TEXT("SIMULATE") : TEXT("ON"), *Mark, *Name)) };
+		FMethod Method = { Node->MethodName(), FPurrGraphWriter(*this).Event(Node, FString::Printf(TEXT("%s(%s) void %s"), bTick ? TEXT("SIMULATE") : On, *Mark, *Name)) };
 		Classes[Class].Methods.Add(MoveTemp(Method));
 	}
 }
@@ -375,6 +377,10 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 			if (Node->ComponentClass && Node->ComponentClass->IsChildOf(UPurrBodyComponent::StaticClass()))
 			{
 				Put(FString::Printf(TEXT("	UPROPERTY() UPurrBodyComponent* %s;"), *Purr::CodeName(Node->GetVariableName().ToString())));
+			}
+			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(UPurrWheelComponent::StaticClass()))
+			{
+				Put(FString::Printf(TEXT("	UPROPERTY() UPurrWheelComponent* %s;"), *Purr::CodeName(Node->GetVariableName().ToString())));
 			}
 			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(USimulatedComponent::StaticClass()))
 			{

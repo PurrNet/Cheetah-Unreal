@@ -25,7 +25,7 @@ static const UObject* Stray(const FProperty& Type, const void* Value)
 	{
 		const UObject* Held = Pointer->GetObjectPropertyValue(Value);
 		Purr::FArgument One;
-		Purr::PackActor(One, Purr::ActorOf(Held));
+		Purr::PackObject(One, Held);
 		return Held && !One.Bytes.ContainsByPredicate([](uint8 Byte) { return Byte != 0; }) ? Held : nullptr;
 	}
 	if (const FStructProperty* Struct = CastField<FStructProperty>(&Type))

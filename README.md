@@ -128,6 +128,8 @@ For rooms with no host, where whoever opened one can leave and the rest play on,
   Custom Event. Leave **With Ownership** off and **Sender** disconnected. With one receiver in the world,
   `cheetah.SetFov 30*2` runs immediately. Save a shortcut with `cheetah.bind F6 SetFov 75`.
 - For physics, add a **Purr Body** component instead of Simulate Physics.
+- For a car, attach a **Purr Wheel** to its root where each wheel is, with the wheel's mesh under it. Then drive it from a
+  `SIMULATE` method: `FrontLeft->SetSteerAngle(30);` and `RearLeft->SetDriveTorque(800);`.
 - What's wrong in your simulated code is in the Output Log, at the line of your C++.
-- Before you release, set your project's key in **Project Settings > Plugins > PurrNet Cheetah**. Without one, matches go
-  through a shared test relay.
+- Before you package the game, set your project's key in **Project Settings > Plugins > PurrNet Cheetah**. It's free on
+  purrnet.dev. Rooms without one work in the editor only.

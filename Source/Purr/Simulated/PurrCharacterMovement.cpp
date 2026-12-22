@@ -51,6 +51,12 @@ FVector UPurrCharacterMovement::NextVelocity(FVector Now, FVector Acceleration, 
 void UPurrCharacterMovement::Move()
 {
 	const float Delta = Match::DeltaTime();
+	if (Delta <= 0) // The match is paused: it stays as it is, and what it's told meanwhile isn't kept for later
+	{
+		Told = FVector(0, 0, 0);
+		bJumps = false;
+		return;
+	}
 	const float Length = Told.Size();
 	const FVector Way = Length > 1 ? Told / Length : Told;
 	const FVector Acceleration = Way * MaxAcceleration;
@@ -108,8 +114,9 @@ void UPurrCharacterMovement::Move()
 		{
 			// Past what's in the way sideways and over it. What it stands on is still where the last step left it, so going
 			// down with it isn't asked of the collision
+			// Under a time scale a floor goes its whole way in the ticks with the physics step, and keeps its speed between them
 			const FVector Rides = Match::FloorMotion();
-			FloorVelocity = Rides / Delta;
+			if (Purr::StepsNow()) FloorVelocity = Rides / Match::FixedDeltaTime();
 			if (!Rides.IsZero())
 			{
 				Match::MoveCapsule(FVector(Rides.X, Rides.Y, FMath::Max(Rides.Z, 0.0f)), 0, WalkableFloorAngle);
@@ -125,12 +132,12 @@ void UPurrCharacterMovement::Move()
 		const FVector Went = (GetOwner()->GetActorLocation() - From) / Delta;
 		Velocity = Met.bSide ? FVector(Went.X, Went.Y, Fall) : FVector(Next.X, Next.Y, Fall);
 		if (Met.bCeiling && Fall > 0) Velocity.Z = 0;
-		if (Met.bFloor && Fall <= 0)
+		if (Met.bFloor && Fall <= 0 && Purr::StepsNow()) // When the floor's own speed is known
 		{
 			bOnGround = true;
 			JumpCurrentCount = 0;
 			JumpHoldTime = -1;
-			FloorVelocity = Match::FloorMotion() / Delta;
+			FloorVelocity = Match::FloorMotion() / Match::FixedDeltaTime();
 			Velocity = FVector(Velocity.X - FloorVelocity.X, Velocity.Y - FloorVelocity.Y, 0);
 			GetOwner()->Send(FLanded{.Speed = -Fall});
 		}

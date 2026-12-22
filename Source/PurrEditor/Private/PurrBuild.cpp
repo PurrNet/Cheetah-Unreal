@@ -18,6 +18,7 @@
 #include "PurrNames.h"
 #include "PurrSettings.h"
 #include "PurrToolchain.h"
+#include "PurrWheel.h"
 #include "Simulated.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -30,6 +31,26 @@ namespace
 	// A type's UPROPERTYs the match holds, by the names Purr has for them
 	using FHeld = TMap<FString, TMap<FString, FString>>;
 
+	// Whether a UPROPERTY's type has a pointer to a wheel in it
+	bool HoldsWheels(const FProperty* Type)
+	{
+		if (const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(Type)) return Object->PropertyClass->IsChildOf(UPurrWheelComponent::StaticClass());
+		if (const FArrayProperty* Array = CastField<FArrayProperty>(Type)) return HoldsWheels(Array->Inner);
+		if (const FSetProperty* Set = CastField<FSetProperty>(Type)) return HoldsWheels(Set->ElementProp);
+		if (const FMapProperty* Map = CastField<FMapProperty>(Type)) return HoldsWheels(Map->KeyProp) || HoldsWheels(Map->ValueProp);
+		if (const FStructProperty* Struct = CastField<FStructProperty>(Type))
+		{
+			for (TFieldIterator<FProperty> It(Struct->Struct); It; ++It)
+			{
+				if (HoldsWheels(*It))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	struct FLevelWriter
 	{
 		const FHeld& Held;
@@ -41,6 +62,16 @@ namespace
 		FPurrBodies* Bodies = nullptr;             // Where the match has any
 		bool bScales = false;                      // ...and code spawns a class at a scale it gives (UnrealMadeAt)
 		int32 Stream = 0;                          // The streamed level being written, by its number: 0 for none
+		struct FShaped
+		{
+			TArray<FString> Bodies;
+			TArray<FPurrBodies::FWheel> Wheels;
+		};
+		TMap<const AActor*, FShaped> Shaped;       // An Actor waits for those it points at, and is asked for its own once
+		const AActor* Writing = nullptr;           // The one being written, and its wheels
+		TArray<FPurrBodies::FWheel> Wheels;
+		bool bWheel = false, bActor = false;       // Whether the UPROPERTY being written names one, and an Actor
+		TArray<FString> Cars;                      // What the level's Actors with wheels are, a prefab each: PurrWheels0
 
 		FString Number(double Value, bool bDouble) const
 		{
@@ -75,21 +106,51 @@ namespace
 			return Out + TEXT("\"");
 		}
 
-		// ` { Speed = 600, Hp = 3 }` of a class's or a struct's own UPROPERTYs
-		FString Fields(const UStruct* Type, const FString& Name, const void* In)
+		// ` { Speed = 600, Hp = 3 }` of a class's or a struct's own UPROPERTYs. Made: where those that hold wheels are read
+		// instead, an Actor of the class. Wheeled: where those that name one go, which only the prefab that has it can say
+		FString Fields(const UStruct* Type, const FString& Name, const void* In, const void* Made = nullptr, FString* Wheeled = nullptr)
 		{
 			const TMap<FString, FString>* Its = Held.Find(Name);
 			FString Out;
 			for (TFieldIterator<FProperty> It(Type, EFieldIteratorFlags::ExcludeSuper); Its && It; ++It)
 			{
-				const FString* As = Its->Find(Purr::CodeName(**It));
-				const FString Has = As ? Value(*It, It->ContainerPtrToValuePtr<void>(In)) : FString();
-				if (!Has.IsEmpty())
+				if (Wheeled)
 				{
-					Out += FString::Printf(TEXT("%s%s = %s"), Out.IsEmpty() ? TEXT("") : TEXT(", "), **As, *Has);
+					bWheel = bActor = false;
 				}
+				const FString* As = Its->Find(Purr::CodeName(**It));
+				const FString Has = As ? Value(*It, It->ContainerPtrToValuePtr<void>(Made && HoldsWheels(*It) ? Made : In)) : FString();
+				if (Has.IsEmpty())
+				{
+					continue;
+				}
+				if (Wheeled && bWheel && bActor)
+				{
+					UE_LOG(LogPurr, Error, TEXT("%s's %s holds both a wheel of its own and another Actor of the level, and the match can't start with the two in one yet. Give each a UPROPERTY of its own, or leave it empty in the level and set it in an ON(Spawned) method."),
+						*Writing->GetActorNameOrLabel(), *It->GetName());
+					continue;
+				}
+				FString& To = Wheeled && bWheel ? *Wheeled : Out;
+				To += FString::Printf(TEXT("%s%s = %s"), To.IsEmpty() ? TEXT("") : TEXT(", "), **As, *Has);
 			}
 			return Out.IsEmpty() ? Out : TEXT(" { ") + Out + TEXT(" }");
+		}
+
+		// `UHealth { Hp = 3 }` into Out. What names a wheel goes to Own instead, where that's given, and then one of nothing
+		// else isn't in Out: bare, it would be its defaults over what the prefab has
+		void Component(const UClass* Class, const void* In, const void* Made, TArray<FString>& Out, TArray<FString>* Own)
+		{
+			const FString Name = Purr::CodeName(*Class);
+			FString Wheeled;
+			const FString Has = Fields(Class, Name, In, Made, Own ? &Wheeled : nullptr);
+			if (Wheeled.IsEmpty() || !Has.IsEmpty())
+			{
+				Out.Add(Name + Has);
+			}
+			if (!Wheeled.IsEmpty())
+			{
+				Own->Add(Name + TEXT(" { ") + Wheeled + TEXT(" }"));
+			}
 		}
 
 		// Empty where what the class declares is right
@@ -109,8 +170,14 @@ namespace
 			}
 			if (const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(Property))
 			{
-				const AActor* Other = Purr::ActorOf(Object->GetObjectPropertyValue(At));
+				const UObject* Is = Object->GetObjectPropertyValue(At);
+				if (const UPurrWheelComponent* Wheel = Cast<UPurrWheelComponent>(Is))
+				{
+					return WheelName(Wheel, Property);
+				}
+				const AActor* Other = Purr::ActorOf(Is);
 				const FString* Name = Other ? Names.Find(Other) : nullptr;
+				bActor |= Name != nullptr;
 				if (Name && !Written.Contains(Other))
 				{
 					Ahead.AddUnique(Other);
@@ -196,6 +263,24 @@ namespace
 				: FString::Printf(TEXT("%lld"), Numeric->GetSignedIntPropertyValue(At));
 		}
 
+		// Empty where the match has no such wheel, which was said
+		FString WheelName(const UPurrWheelComponent* Wheel, const FProperty* In)
+		{
+			const FPurrBodies::FWheel* Its = Wheels.FindByPredicate([Wheel](const FPurrBodies::FWheel& One) { return One.Is == Wheel; });
+			if (Its)
+			{
+				bWheel = true;
+				return Its->Name;
+			}
+			const AActor* Car = Wheel->GetOwner();
+			if (Writing && Car && Car != Writing)
+			{
+				UE_LOG(LogPurr, Error, TEXT("%s's %s holds %s, a wheel of %s, and the match can't start with another Actor's wheel yet. Leave it empty in the level, and set it in an ON(Spawned) method from that Actor."),
+					*Writing->GetActorNameOrLabel(), *In->GetName(), *Wheel->GetName(), *Car->GetActorNameOrLabel());
+			}
+			return FString();
+		}
+
 		// The name a class's prefab has in the Purr, which is what compiler/unreal/lower.c calls it (prefab_of)
 		FString Prefab(const UClass* Class)
 		{
@@ -212,36 +297,41 @@ namespace
 		FString Declare(const UClass* Class)
 		{
 			const AActor* As = Class->GetDefaultObject<AActor>();
+			Writing = Bodies ? Bodies->Make(Class) : nullptr;
+			Wheels.Reset();
+			const TArray<FString> Its = Writing ? Bodies->Of(Writing, Wheels) : TArray<FString>();
+			const AActor* Made = Wheels.Num() ? Writing : nullptr; // A pointer to one of its wheels is to one of an Actor's
 			FString Out = TEXT("prefab ") + Prefab(Class) + TEXT(" { ");
+			TArray<FString> Has;
 			for (const UClass* One : ChainOf(Class))
 			{
-				const FString Name = Purr::CodeName(*One);
-				Out += Name + Fields(One, Name, As) + TEXT("; ");
+				Component(One, As, Made, Has, nullptr);
 			}
-			TArray<const USimulatedComponent*> Its;
-			AActor::ForEachComponentOfActorClassDefault<USimulatedComponent>(const_cast<UClass*>(Class), [&Its](const USimulatedComponent* Part) { Its.Add(Part); return true; });
-			for (const FString& One : Parts(Its, Class->GetName()))
-			{
-				Out += One + TEXT("; ");
-			}
-			const TArray<FString> Shaped = Bodies ? Bodies->Of(Class) : TArray<FString>();
-			for (const FString& One : Shaped)
+			TArray<const USimulatedComponent*> Simulated;
+			AActor::ForEachComponentOfActorClassDefault<USimulatedComponent>(const_cast<UClass*>(Class), [&Simulated](const USimulatedComponent* Part) { Simulated.Add(Part); return true; });
+			Parts(Simulated, Class->GetName(), Made, Has, nullptr);
+			Has.Append(Its);
+			for (const FString& One : Has)
 			{
 				Out += One + TEXT("; ");
 			}
 			const USceneComponent* Root = As->GetRootComponent();
 			const FString Scale = Vector(Root ? Root->GetRelativeScale3D() : FVector::OneVector);
-			if (bScales && !Shaped.IsEmpty())
+			if (bScales && !Its.IsEmpty())
 			{
 				Out += FString::Printf(TEXT("UnrealMadeAt { scale = %s }; "), *Scale); // Its shapes were sized by its root's scale
 			}
-			return Out + FString::Printf(TEXT("Transform { localScale = %s }; }\n"), *Scale);
+			Out += FString::Printf(TEXT("Transform { localScale = %s }; "), *Scale);
+			for (const FPurrBodies::FWheel& Wheel : Wheels)
+			{
+				Out += Wheel.Text + TEXT(" ");
+			}
+			return Out + TEXT("}\n");
 		}
 
 		// `USimulatedComponent`, `UHealth { Hp = 3 }` of an Actor's simulated components
-		TArray<FString> Parts(const TArray<const USimulatedComponent*>& Its, const FString& Whose)
+		void Parts(const TArray<const USimulatedComponent*>& Its, const FString& Whose, const AActor* Made, TArray<FString>& Out, TArray<FString>* Own)
 		{
-			TArray<FString> Out;
 			TMap<const UClass*, const USimulatedComponent*> By;
 			for (const USimulatedComponent* Part : Its)
 			{
@@ -257,12 +347,10 @@ namespace
 					if (!By.Contains(Class))
 					{
 						By.Add(Class, Part);
-						const FString Name = Purr::CodeName(*Class);
-						Out.Add(Name + Fields(Class, Name, Part));
+						Component(Class, Part, Made ? Made->FindComponentByClass(Part->GetClass()) : nullptr, Out, Own);
 					}
 				}
 			}
-			return Out;
 		}
 
 		static TArray<const UClass*> ChainOf(const UClass* Of)
@@ -277,19 +365,42 @@ namespace
 
 		FString Spawn(const ASimulatedActor* Actor)
 		{
-			FString Out = TEXT("Spawn(");
+			FShaped* Known = Shaped.Find(Actor);
+			if (!Known)
+			{
+				Known = &Shaped.Add(Actor);
+				if (Bodies)
+				{
+					Known->Bodies = Bodies->Of(Actor, Known->Wheels);
+				}
+			}
+			Writing = Actor;
+			Wheels = Known->Wheels;
+			TArray<FString> Has, Own;
+			TArray<FString>* Apart = Wheels.Num() ? &Own : nullptr;
 			for (const UClass* Class : ChainOf(Actor->GetClass()))
 			{
-				const FString Name = Purr::CodeName(*Class);
-				Out += Name + Fields(Class, Name, Actor) + TEXT(", ");
+				Component(Class, Actor, nullptr, Has, Apart);
 			}
 			TArray<const USimulatedComponent*> Its;
 			Actor->ForEachComponent<USimulatedComponent>(false, [&Its](const USimulatedComponent* Part) { Its.Add(Part); });
-			for (const FString& One : Parts(Its, Actor->GetActorNameOrLabel()))
+			Parts(Its, Actor->GetActorNameOrLabel(), nullptr, Has, Apart);
+			Has.Append(Known->Bodies);
+			FString Out = TEXT("Spawn(");
+			if (Apart) // Its wheels are there before it hears that it spawned, in a prefab of them and of what names them
 			{
-				Out += One + TEXT(", ");
+				FString Car;
+				for (const FString& One : Own)
+				{
+					Car += One + TEXT("; ");
+				}
+				for (const FPurrBodies::FWheel& Wheel : Wheels)
+				{
+					Car += Wheel.Text + TEXT(" ");
+				}
+				Out += FString::Printf(TEXT("PurrWheels%d, "), Cars.AddUnique(Car));
 			}
-			for (const FString& One : Bodies ? Bodies->Of(Actor) : TArray<FString>())
+			for (const FString& One : Has)
 			{
 				Out += One + TEXT(", ");
 			}
@@ -515,6 +626,10 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 		Classes.Add(FString::Printf(TEXT("prefab\t%s\t%s"), *Writer.Prefab(Class), *Class->GetPathName()));
 	}
 	Declared.Sort();
+	for (int32 i = 0; i < Writer.Cars.Num(); i++)
+	{
+		Out += FString::Printf(TEXT("prefab PurrWheels%d { %s}\n"), i, *Writer.Cars[i]);
+	}
 	return Out + FString::Join(Declared, TEXT("")) + Bodies.Parts();
 }
 
@@ -676,8 +791,18 @@ bool FPurrBuildRun::Start(const FString& InPurr, UWorld* InLevel, const FString&
 	}
 	const FString Folders = FString::Printf(TEXT("\"%s\""), *FPurrBuild::SourceFolder()) + (Blueprints.HasAny() ? FString::Printf(TEXT(" \"%s\""), *Drawn) : FString());
 	const FString Library = IPluginManager::Get().FindPlugin(TEXT("Purr"))->GetBaseDir() / TEXT("Source/Purr/Simulated"); // What is simulated C++ of the plugin's own
-	bRuns = Program.Start(Purr, FString::Printf(TEXT("unreal %s -o \"%s\" --title \"%s\" --library \"%s\" --gravity %g%s"), *Folders, *From, FApp::GetProjectName(), *FPaths::ConvertRelativePathToFull(Library), InLevel->GetGravityZ(),
-		FPurrBodies::Any(InLevel) ? TEXT(" --physics") : TEXT("")));
+	const UPurrSettings& Game = *GetDefault<UPurrSettings>(); // Held to what purr takes, as DefaultGame.ini may say anything
+	FString Flags = FString::Printf(TEXT(" --tick-rate %d --max-players %d"), FMath::Clamp(Game.TickRate, 1, 1000), FMath::Clamp(Game.MaxPlayers, 1, 65536));
+	if (Game.bHostMigration && Game.HostingMode == EPurrHostingMode::PlayerHosted)
+	{
+		Flags += TEXT(" --host-migration");
+	}
+	if (Game.MaxRewind > 0)
+	{
+		Flags += FString::Printf(TEXT(" --max-rewind %f"), Game.MaxRewind);
+	}
+	bRuns = Program.Start(Purr, FString::Printf(TEXT("unreal %s -o \"%s\" --title \"%s\" --library \"%s\" --gravity %g%s%s"), *Folders, *From, FApp::GetProjectName(), *FPaths::ConvertRelativePathToFull(Library), InLevel->GetGravityZ(),
+		FPurrBodies::Any(InLevel) ? TEXT(" --physics") : TEXT(""), *Flags));
 	return bRuns;
 }
 

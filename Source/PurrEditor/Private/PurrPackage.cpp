@@ -93,8 +93,13 @@ namespace
 	{
 		const UPurrSettings* Settings = GetDefault<UPurrSettings>();
 		const FString Project = Settings->ProjectKey.TrimStartAndEnd();
-		if (Settings->HostingMode != EPurrHostingMode::Consensus || Project.IsEmpty()) // With no project, Open says so in Play as here
+		if (Settings->HostingMode != EPurrHostingMode::Consensus)
 		{
+			return;
+		}
+		if (Project.IsEmpty())
+		{
+			UE_LOG(LogPurr, Warning, TEXT("The match of %s has no PurrNet project, so Open and Join will be refused in this packaged game: rooms without one work in the editor only. Set Project Settings > Plugins > PurrNet Cheetah > Project Key to a free project's public key from purrnet.dev and package again. If the game doesn't use Consensus, set Hosting Mode there to Player Hosted."), *Name);
 			return;
 		}
 		const FString Why = FPurrConsensus::RegisterPackaged(Project, Built, System);

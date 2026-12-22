@@ -24,13 +24,29 @@ class PURR_API UPurrSettings : public UDeveloperSettings
 public:
 	virtual FName GetCategoryName() const override { return TEXT("Plugins"); }
 
-	/** The public key of the purrnet.dev project this game's matches are counted for. Empty: PurrLay's shared test relay, which isn't for production. */
+	/** Ticks a second. Match::DeltaTime() is one tick. The next Play or package has it, and every machine in a match needs a build with the same. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "1", ClampMax = "1000", UIMin = "10", UIMax = "120"))
+	int32 TickRate = 60;
+
+	/** The most players in a match. Network traffic grows with the square of it. Players need builds with the same value to play together. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "1", ClampMax = "65536", UIMin = "1", UIMax = "64"))
+	int32 MaxPlayers = 4;
+
+	/** When the host leaves, another player's machine takes the match over. It can only restore what that player could see, so leave it off in a game that hides state from players. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (EditCondition = "HostingMode == EPurrHostingMode::PlayerHosted"))
+	bool bHostMigration = false;
+
+	/** How far back Match::Rewind can look, for lag compensation. 0 keeps no history. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "0", UIMax = "1", Units = "s"))
+	float MaxRewind = 0;
+
+	/** The public key of the purrnet.dev project this game's matches are counted for. Empty: rooms for testing alone, which a packaged game's Consensus matches can't open. */
 	UPROPERTY(Config, EditAnywhere, Category = "Online")
 	FString ProjectKey;
 
-	/** Who runs the matches this game opens. Consensus needs a Project Key, and takes the builds registered with that project: Play and packaging register them with the account signed in to Tools > PurrNet > PurrNet Packages. */
+	/** Who runs the matches this game opens. Consensus works without a Project Key while you play in the editor. A packaged game needs one, and its build registered with that project: Play and packaging register them with the account signed in to Tools > PurrNet > PurrNet Packages. */
 	UPROPERTY(Config, EditAnywhere, Category = "Online")
-	EPurrHostingMode HostingMode = EPurrHostingMode::PlayerHosted;
+	EPurrHostingMode HostingMode = EPurrHostingMode::Consensus;
 
 	/** Where a Consensus match runs, by the name PurrLay gives the region, such as france. Empty: the region that answers this player first. */
 	UPROPERTY(Config, EditAnywhere, Category = "Online", meta = (EditCondition = "HostingMode == EPurrHostingMode::Consensus"))

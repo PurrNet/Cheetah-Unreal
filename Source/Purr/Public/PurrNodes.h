@@ -15,17 +15,45 @@ class PURR_API UPurrMatchNodes : public UBlueprintFunctionLibrary
 	GENERATED_BODY()
 
 public:
-	/** A tick's length, in seconds. */
+	/** A tick's length, in seconds, by the match's time scale: what moves by it slows down and pauses with the match. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
 	static float MatchDeltaTime() { return Match::DeltaTime(); }
 
-	/** Seconds since the match began. */
+	/** Seconds since the match began, by its time scale: it stands still while the match is paused. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
 	static float MatchTime() { return Match::Time(); }
 
-	/** Ticks since the match began. */
+	/** Ticks since the match began. A time scale doesn't change them. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
 	static int32 MatchTick() { return Match::Tick(); }
+
+	/** How fast the match goes, on every machine: 0 pauses it, 1 is its normal speed, and a number between slows it down. Set Global Time Dilation stays this machine's. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
+	static void MatchSetTimeScale(float Scale = 1) { Match::SetTimeScale(Scale); }
+
+	/** What Match Set Time Scale last set, 1 until it does. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
+	static float MatchTimeScale() { return Match::TimeScale(); }
+
+	/** The physics step's length, in seconds, which the time scale doesn't change. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
+	static float MatchFixedDeltaTime() { return Match::FixedDeltaTime(); }
+
+	/** Seconds the physics has gone through. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
+	static float MatchFixedTime() { return Match::FixedTime(); }
+
+	/** A tick's length, in seconds, whatever the time scale: for a menu's timer in a paused match. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
+	static float MatchUnscaledDeltaTime() { return Match::UnscaledDeltaTime(); }
+
+	/** Seconds since the match began, whatever the time scale was. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
+	static float MatchUnscaledTime() { return Match::UnscaledTime(); }
+
+	/** Ends the match for everyone, at this tick's end. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
+	static void MatchFinish() { Match::Finish(); }
 
 	/** A whole number from Min to Max, both included, the same on every machine. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")

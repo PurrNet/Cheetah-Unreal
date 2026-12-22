@@ -15,7 +15,4 @@ public:
 
 	/** Registers the match purr built in Built for a packaged game on System (Windows, Linux, Mac). Waits. Empty, or why it couldn't be. */
 	static FString RegisterPackaged(const FString& Project, const FString& Built, const FString& System);
-
-	/** A project with nothing simulated yet, and no Hosting Mode saved, starts with Consensus. */
-	static void StartNew();
 };

@@ -6,6 +6,7 @@
 #include "PurrMatch.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
+#include "PurrWheel.h"
 
 void Purr::OnlySimulated(const TCHAR* What)
 {
@@ -34,9 +35,29 @@ void Purr::PackActor(FArgument& To, const USimulatedComponent* Part)
 	PackActor(To, ActorOf(Part));
 }
 
+void Purr::PackActor(FArgument& To, const UPurrWheelComponent* Wheel)
+{
+	const uint64 Key[2] = { Wheel ? Wheel->Birth : 0, Wheel ? Wheel->Lineage : 0 };
+	To.Add(Key);
+}
+
+void Purr::PackObject(FArgument& To, const UObject* Object)
+{
+	if (const UPurrWheelComponent* Wheel = Cast<UPurrWheelComponent>(Object))
+	{
+		PackActor(To, Wheel);
+	}
+	else PackActor(To, ActorOf(Object));
+}
+
 bool Purr::IsSimulated(const UClass* Class)
 {
 	return Class && (Class->IsChildOf(ASimulatedActor::StaticClass()) || Class->IsChildOf(USimulatedComponent::StaticClass()));
+}
+
+bool Purr::IsPointedAt(const UClass* Class)
+{
+	return IsSimulated(Class) || (Class && Class->IsChildOf(UPurrWheelComponent::StaticClass()));
 }
 
 const ASimulatedActor* Purr::ActorOf(const UObject* Object)
@@ -142,9 +163,9 @@ bool Purr::PackValue(FArgument& To, const FProperty& Type, const void* Value, bo
 	else if (const FFloatProperty* Float = CastField<FFloatProperty>(&Type)) To.Add(Float->GetPropertyValue(Value));
 	else if (const FDoubleProperty* Double = CastField<FDoubleProperty>(&Type)) To.Add(Double->GetPropertyValue(Value));
 	else if (const FStrProperty* Text = CastField<FStrProperty>(&Type)) PackText(To, Text->GetPropertyValue(Value));
-	else if (const FObjectProperty* Object = CastField<FObjectProperty>(&Type); Object && IsSimulated(Object->PropertyClass))
+	else if (const FObjectProperty* Object = CastField<FObjectProperty>(&Type); Object && IsPointedAt(Object->PropertyClass))
 	{
-		PackActor(To, ActorOf(Object->GetObjectPropertyValue(Value)));
+		PackObject(To, Object->GetObjectPropertyValue(Value));
 	}
 	else if (const FStructProperty* Struct = CastField<FStructProperty>(&Type))
 	{

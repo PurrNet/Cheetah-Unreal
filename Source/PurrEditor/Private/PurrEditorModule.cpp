@@ -185,7 +185,6 @@ private:
 
 	void Begin()
 	{
-		FPurrConsensus::StartNew();
 		// Whoever chose a purr of their own needs no other
 		if (!GetDefault<UPurrEditorSettings>()->PurrPath.FilePath.IsEmpty() || !FPlatformMisc::GetEnvironmentVariable(TEXT("PURR")).IsEmpty())
 		{

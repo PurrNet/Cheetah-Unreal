@@ -33,6 +33,7 @@
 #include "PurrGraphForms.h"
 #include "PurrNames.h"
 #include "PurrNodes.h"
+#include "PurrWheel.h"
 #include "Simulated.h"
 
 using S = UEdGraphSchema_K2;
@@ -122,6 +123,10 @@ FString FPurrGraphWriter::TypeName(const FEdGraphPinType& Type)
 		{
 			const FString Name = Purr::CodeName(*const_cast<UClass*>(Class)->GetAuthoritativeClass());
 			Is = Kind == S::PC_Object ? Name + TEXT("*") : TEXT("TSubclassOf<") + Name + TEXT(">");
+		}
+		else if (Purr::IsPointedAt(Class) && Kind == S::PC_Object)
+		{
+			Is = TEXT("UPurrWheelComponent*"); // Whatever class of the project's gives it its settings
 		}
 	}
 	if (Is.IsEmpty() || ((Type.IsSet() || Type.IsMap()) && !CanKey(Type)))
@@ -320,6 +325,10 @@ FString FPurrGraphWriter::Variable(const UEdGraphNode* Node)
 		return Name;
 	}
 	const UClass* Of = Is->GetVariableSourceClass();
+	if (Of && Of->IsChildOf(UPurrWheelComponent::StaticClass()))
+	{
+		return Fail(Node, FString::Printf(TEXT("%s is what Details gives a wheel, which the match made it with. Read what it is now with the wheel's own Get node, like Get Wheel Radius, and change it with its Set node."), *Is->GetVarNameString()));
+	}
 	if (!Purr::IsSimulated(Of))
 	{
 		return Fail(Node, FString::Printf(TEXT("%s is %s's, which the match doesn't have. A simulated graph uses the variables of simulated Actors and their simulated components."), *Is->GetVarNameString(), *GetNameSafe(Of)));
@@ -577,7 +586,7 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 	}
 	const bool bLibrary = Of == UKismetMathLibrary::StaticClass() || Of == UKismetStringLibrary::StaticClass() || Of == UKismetSystemLibrary::StaticClass()
 		|| Of == UKismetArrayLibrary::StaticClass() || IsMapOrSet(Of) || Of == UPurrMatchNodes::StaticClass() || Of == UPurrInputNodes::StaticClass();
-	const bool bBody = Of == UPurrBodyComponent::StaticClass();
+	const bool bBody = Of == UPurrBodyComponent::StaticClass() || Of == UPurrWheelComponent::StaticClass();
 	const bool bActor = Of == ASimulatedActor::StaticClass() || (Of->IsChildOf(AActor::StaticClass()) && !Of->IsChildOf(ASimulatedActor::StaticClass()));
 	const bool bPart = Of == UActorComponent::StaticClass() && Name == TEXT("GetOwner");
 	const bool bOwn = !bActor && Of != USimulatedComponent::StaticClass() && Purr::IsSimulated(Of);
@@ -585,11 +594,35 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 	{
 		const UEdGraphPin* Pin = Node->FindPin(TEXT("ComponentClass"));
 		const UClass* Class = Pin && Pin->LinkedTo.IsEmpty() ? Cast<UClass>(Pin->DefaultObject) : nullptr;
-		if (!Class || (!Class->IsChildOf(UPurrBodyComponent::StaticClass()) && !Purr::IsSimulated(Class)))
+		if (!Class || (!Class->IsChildOf(UPurrBodyComponent::StaticClass()) && Class != UPurrWheelComponent::StaticClass() && !Purr::IsSimulated(Class)))
 		{
-			return Fail(Node, TEXT("Choose a simulated component's class in 'Component Class', or Purr Body: the match has no other components."));
+			return Fail(Node, TEXT("Choose a simulated component's class in 'Component Class', or Purr Body or Purr Wheel: the match has no other components."));
 		}
-		return On(Node) + TEXT("FindComponentByClass<") + (Purr::IsSimulated(Class) ? NameOf(Class) : FString(TEXT("UPurrBodyComponent"))) + TEXT(">()");
+		return On(Node) + TEXT("FindComponentByClass<") + (Purr::IsSimulated(Class) ? NameOf(Class) : FString(Class == UPurrWheelComponent::StaticClass() ? TEXT("UPurrWheelComponent") : TEXT("UPurrBodyComponent"))) + TEXT(">()");
+	}
+	if (bActor && Name == TEXT("K2_GetComponentsByClass"))
+	{
+		const UEdGraphPin* Pin = Node->FindPin(TEXT("ComponentClass"));
+		const UEdGraphPin* Gives = Node->GetReturnValuePin();
+		if (!Pin || !Gives || Pin->LinkedTo.Num() || Pin->DefaultObject != UPurrWheelComponent::StaticClass())
+		{
+			return Fail(Node, TEXT("Choose Purr Wheel in 'Component Class': an Actor of the match has several of those, and one of any other. Get Component by Class gives that one."));
+		}
+		const FString Found = Keep(Gives);
+		Put(Node, On(Node) + TEXT("GetComponents(") + Found + TEXT(");"));
+		if (Node->IsNodePure())
+		{
+			Kept.Remove(Gives); // Asked again where it's read again
+		}
+		return Found;
+	}
+	const UEdGraphPin* Target = Past(Node->FindPin(S::PN_Self, EGPD_Input));
+	const UClass* Aims = Target ? Cast<UClass>(Target->PinType.PinSubCategoryObject.Get()) : nullptr;
+	if (Aims && Aims->IsChildOf(UPurrWheelComponent::StaticClass()) && !bBody && !bPart)
+	{
+		if (Name == TEXT("K2_GetComponentLocation")) return On(Node) + TEXT("GetComponentLocation()");
+		if (Name == TEXT("K2_GetComponentRotation")) return On(Node) + TEXT("GetComponentRotation()");
+		return Fail(Node, TEXT("The match moves a wheel by itself, on its suspension. Read where it is with Get World Location and Get World Rotation, move where it rests with Set Rest Location, and turn it on and off with Set Wheel Enabled."));
 	}
 	const TCHAR* Sign = bLibrary ? Purr::OperatorOf(Name.ToString()) : nullptr;
 	const TCHAR* Form = bLibrary ? Purr::LibraryForm(Name) : bActor ? Purr::ActorForm(Name) : bPart ? TEXT("GetOwner()") : nullptr;
@@ -616,6 +649,7 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 		return Fail(Node, Of == UPurrInputNodes::StaticClass() ? TEXT("This machine sets its player's input: put Set Input in Event Tick, or after an input event. A simulated graph reads it from the Simulated Tick node that has the struct's name.")
 			: Said.Contains(TEXT("SpawnActor")) ? TEXT("Spawn with Match Spawn, so every machine has it.")
 			: Said.Contains(TEXT("Timer")) ? TEXT("The match has no timers. Use Delay, and for one that repeats wire what comes after it back to it.")
+			: Said.Contains(TEXT("TimeDilation")) || Said == TEXT("SetGamePaused") ? TEXT("That's this machine's alone. Use Match Set Time Scale, which slows the match down on every machine: 0 pauses it and 1 is its normal speed.")
 			: Said.StartsWith(TEXT("Random")) ? TEXT("Each machine would roll its own. Use Match Random Integer or Match Random Float.")
 			: bLibrary ? TEXT("The match has no such function yet. Work it out with the simpler math nodes.")
 			: TEXT("A simulated graph can't call it: only this machine would. Set a variable here, and do this in Event Tick by what the variable says."));

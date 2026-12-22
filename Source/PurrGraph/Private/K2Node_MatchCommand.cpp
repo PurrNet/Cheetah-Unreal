@@ -52,7 +52,7 @@ static bool TakesStruct(const UScriptStruct* Struct)
 		}
 		else if (const FObjectProperty* Object = CastField<FObjectProperty>(*It))
 		{
-			if (!Purr::IsSimulated(Object->PropertyClass)) return false;
+			if (!Purr::IsPointedAt(Object->PropertyClass)) return false;
 		}
 		else if (!It->IsA<FNumericProperty>() && !It->IsA<FBoolProperty>() && !It->IsA<FEnumProperty>())
 		{
@@ -79,7 +79,7 @@ bool UK2Node_MatchCommand::Takes(const FEdGraphPinType& Type)
 	if (Kind == S::PC_Object)
 	{
 		const UClass* Class = Cast<UClass>(Of);
-		return Purr::IsSimulated(Class);
+		return Purr::IsPointedAt(Class);
 	}
 	return Kind == S::PC_Boolean || Kind == S::PC_Int || Kind == S::PC_Int64 || Kind == S::PC_Real || Kind == S::PC_Float || Kind == S::PC_Double
 		|| Kind == S::PC_String || Kind == S::PC_Byte || Kind == S::PC_Enum;

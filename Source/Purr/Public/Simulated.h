@@ -11,6 +11,7 @@
 
 class ASimulatedActor;
 class UInputAction;
+class UPurrWheelComponent;
 
 namespace Purr
 {
@@ -29,6 +30,12 @@ namespace Purr
 #define SIMULATE(...)
 /** When the match says it: ON(Spawned), ON(Damage) for a USTRUCT FDamage that derives from FMatchEvent. */
 #define ON(...)
+/**
+ * When a UPROPERTY of the class changed, after everything else in the tick: ON_CHANGED(Hp) void Weaken(int32 Was). It takes
+ * nothing, what it was, or that and what it is: (int32 Was, int32 Now). This machine's own way to hear it:
+ * ON_CHANGED(Hp, Local, Verified) UFUNCTION() void ShowHp(int32 Was).
+ */
+#define ON_CHANGED(...)
 /** What a player asks of the match, and who may: COMMAND(WithOwnership), the Actor's owner; COMMAND(WithSender), whoever its first parameter says. */
 #define COMMAND(...)
 /**
@@ -216,6 +223,9 @@ namespace Purr
 
 	PURR_API void PackActor(FArgument& To, const ASimulatedActor* Actor);
 	PURR_API void PackActor(FArgument& To, const USimulatedComponent* Part);
+	PURR_API void PackActor(FArgument& To, const UPurrWheelComponent* Wheel); // An entity of its own
+	/** Whichever of those it is. Nothing, for what the match doesn't have. */
+	PURR_API void PackObject(FArgument& To, const UObject* Object);
 	PURR_API void PackText(FArgument& To, const FString& Text);
 	/** A USTRUCT's fields, which the match lays out as it has them. False for a field it can't take, with an error said where bSay. */
 	PURR_API bool PackStruct(FArgument& To, const UScriptStruct& Struct, const void* Value, bool bSay = true);
@@ -293,6 +303,8 @@ namespace Purr
 
 	/** Whether the match has a class: a simulated Actor's, or a simulated component's. */
 	PURR_API bool IsSimulated(const UClass* Class);
+	/** Whether a value of the match's can point at one of a class: a simulated Actor, a simulated component, a wheel. */
+	PURR_API bool IsPointedAt(const UClass* Class);
 	/** The Actor whose entity this is: itself, or a component's owner. Nothing for what the match doesn't have. */
 	PURR_API const ASimulatedActor* ActorOf(const UObject* Object);
 
@@ -331,6 +343,9 @@ namespace Purr
 		OnlySimulated(What);
 		return T();
 	}
+
+	/** Whether this tick has the physics step, which under a time scale not each does: what the plugin's own simulated classes ask. */
+	inline bool StepsNow() { return Outside<bool>(TEXT("Purr::StepsNow")); }
 }
 
 /**
@@ -409,6 +424,7 @@ private:
 	void SendDrawnCommand(FName Command);
 
 	friend class FPurrMirror;
+	friend class UPurrWheelComponent;
 	friend void Purr::PackActor(Purr::FArgument& To, const ASimulatedActor* Actor);
 	friend void Purr::SendNamed(const ASimulatedActor& To, const FString& Name, TConstArrayView<Purr::FArgument> Arguments);
 	uint64 Birth = 0, Lineage = 0; // The entity it shows
@@ -505,12 +521,35 @@ public:
 /** The match, for simulated code. */
 namespace Match
 {
-	/** A tick's length, in seconds. */
+	/** A tick's length, in seconds, by the match's time scale: what moves by it slows down and pauses with the match. */
 	inline float DeltaTime() { return Purr::Outside<float>(TEXT("Match::DeltaTime")); }
-	/** Seconds since the match began. */
+	/** Seconds since the match began, by its time scale: it stands still while the match is paused. */
 	inline float Time() { return Purr::Outside<float>(TEXT("Match::Time")); }
-	/** Ticks since the match began. */
+	/** Ticks since the match began. A time scale doesn't change them. */
 	inline int32 Tick() { return Purr::Outside<int32>(TEXT("Match::Tick")); }
+
+	/**
+	 * How fast the match goes, on every machine: 0 pauses it, 1 is its normal speed, and a number between slows it down. It's the
+	 * match's own, sent and rolled back with it, and Unreal's Set Global Time Dilation stays this machine's.
+	 */
+	inline void SetTimeScale(float Scale) { Purr::OnlySimulated(TEXT("Match::SetTimeScale")); }
+	/** What SetTimeScale last set, 1 until it does. */
+	inline float TimeScale() { return Purr::Outside<float>(TEXT("Match::TimeScale")); }
+	/** The physics step's length, in seconds, which the time scale doesn't change: a slow match has fewer steps. */
+	inline float FixedDeltaTime() { return Purr::Outside<float>(TEXT("Match::FixedDeltaTime")); }
+	/** Seconds the physics has gone through. */
+	inline float FixedTime() { return Purr::Outside<float>(TEXT("Match::FixedTime")); }
+	/** A tick's length, in seconds, whatever the time scale: for a menu's timer in a paused match. */
+	inline float UnscaledDeltaTime() { return Purr::Outside<float>(TEXT("Match::UnscaledDeltaTime")); }
+	/** Seconds since the match began, whatever the time scale was. */
+	inline float UnscaledTime() { return Purr::Outside<float>(TEXT("Match::UnscaledTime")); }
+	/** The tick's own length, as UnscaledDeltaTime. */
+	inline float Dt() { return Purr::Outside<float>(TEXT("Match::Dt")); }
+	/** The ticks' own seconds, as UnscaledTime. */
+	inline float T() { return Purr::Outside<float>(TEXT("Match::T")); }
+
+	/** Ends the match for everyone, at this tick's end. Each machine's session says that it finished. */
+	inline void Finish() { Purr::OnlySimulated(TEXT("Match::Finish")); }
 
 	/** co_await Match::Wait(1.5f): goes on that many seconds of the match later, and a tick later at the soonest. */
 	inline FMatchTask Wait(float Seconds) { return Purr::Outside<FMatchTask>(TEXT("Match::Wait")); }
@@ -607,11 +646,12 @@ namespace Match
 	template <typename T>
 	T* Spawn(const TSubclassOf<T>& Class, const FVector& Location, const FRotator& Rotation) { return Spawn<T>(FTransform(Rotation, Location)); }
 
-	/** Every Actor of a class: for (AHero* Hero : Match::FindAll<AHero>()). Or every component of one. */
+	/** Every Actor of a class: for (AHero* Hero : Match::FindAll<AHero>()). Or every component of one, or every UPurrWheelComponent. */
 	template <typename T>
 	TArray<T*> FindAll()
 	{
-		static_assert(std::is_base_of_v<ASimulatedActor, T> || std::is_base_of_v<USimulatedComponent, T>, "Match::FindAll takes a class that derives from ASimulatedActor or USimulatedComponent");
+		static_assert(std::is_same_v<UPurrWheelComponent, T> || std::is_base_of_v<ASimulatedActor, T> || std::is_base_of_v<USimulatedComponent, T>,
+			"Match::FindAll takes a class that derives from ASimulatedActor or USimulatedComponent, or UPurrWheelComponent");
 		return Purr::Outside<TArray<T*>>(TEXT("Match::FindAll"));
 	}
 

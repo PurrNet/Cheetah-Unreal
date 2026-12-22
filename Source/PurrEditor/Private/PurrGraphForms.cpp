@@ -84,6 +84,9 @@ const TCHAR* Purr::LibraryForm(FName Function)
 		{ "Set_Contains", TEXT("({0}).Contains({1})") },
 		// The match's own (PurrNodes.h)
 		{ "MatchDeltaTime", TEXT("Match::DeltaTime()") }, { "MatchTime", TEXT("Match::Time()") }, { "MatchTick", TEXT("Match::Tick()") },
+		{ "MatchSetTimeScale", TEXT("Match::SetTimeScale({0})") }, { "MatchTimeScale", TEXT("Match::TimeScale()") }, { "MatchFinish", TEXT("Match::Finish()") },
+		{ "MatchFixedDeltaTime", TEXT("Match::FixedDeltaTime()") }, { "MatchFixedTime", TEXT("Match::FixedTime()") },
+		{ "MatchUnscaledDeltaTime", TEXT("Match::UnscaledDeltaTime()") }, { "MatchUnscaledTime", TEXT("Match::UnscaledTime()") },
 		{ "MatchRandomInteger", TEXT("Match::RandRange({0}, {1})") }, { "MatchRandomFloat", TEXT("Match::FRandRange({0}, {1})") },
 		{ "MatchSpawn", TEXT("Match::Spawn({0}, {1}, {2})") }, { "MatchKeep", TEXT("Match::Keep({0})") }, { "MatchIsKeyDown", TEXT("Input::IsKeyDown({0})") },
 		{ "MatchWasKeyJustPressed", TEXT("Input::WasKeyJustPressed({0})") }, { "MatchWasKeyJustReleased", TEXT("Input::WasKeyJustReleased({0})") },

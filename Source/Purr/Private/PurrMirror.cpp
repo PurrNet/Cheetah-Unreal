@@ -7,6 +7,7 @@
 #include "Misc/ScopeExit.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
+#include "PurrWheel.h"
 #include "Simulated.h"
 #include "UObject/UObjectIterator.h"
 
@@ -53,6 +54,38 @@ namespace
 		}
 		FMemory::Memcpy(&Out, From, sizeof(T));
 		return true;
+	}
+
+	// The value a component has at an entity's row, null where it has none there. Next: where to look first. Entities of the
+	// same components are in one order in each, so it's mostly there
+	const uint8* ValueAt(const purr_unreal_rows& Rows, uint32 Row, uint32& Next)
+	{
+		for (uint32 i = 0; i < Rows.count; i++)
+		{
+			const uint32 At = (Next + i) % Rows.count;
+			if (RowAt(Rows, At) == Row)
+			{
+				Next = At + 1;
+				return Rows.values + SIZE_T(At) * Rows.stride;
+			}
+		}
+		return nullptr;
+	}
+
+	UPurrWheelComponent* WheelNamed(const AActor* Car, uint64 Which)
+	{
+		if (Car)
+		{
+			TInlineComponentArray<UPurrWheelComponent*> Its(Car);
+			for (UPurrWheelComponent* One : Its)
+			{
+				if (Purr::WheelKey(*One) == Which)
+				{
+					return One;
+				}
+			}
+		}
+		return nullptr;
 	}
 }
 
@@ -172,7 +205,13 @@ void FPurrMirror::Replaced(const TMap<UObject*, UObject*>& By)
 	for (auto& Pair : Actors)
 	{
 		Change(Pair.Value.Actor);
+		if (ASimulatedActor* Is = Pair.Value.Actor.Get())
+		{
+			Is->Birth = Pair.Key.Birth; // No UPROPERTY, so Unreal copied none to the new one
+			Is->Lineage = Pair.Key.Lineage;
+		}
 	}
+	Wheels.Reset(); // Found again by their names
 }
 
 void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* InMatch)
@@ -215,6 +254,7 @@ void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* I
 			}
 		}
 	}
+	LearnWheels();
 	LearnCommands(Lines);
 	Classes.StableSort([](const FClass& A, const FClass& B) { return DepthOf(A.Class) < DepthOf(B.Class); });
 	for (const FClass& Class : Classes)
@@ -229,9 +269,20 @@ void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* I
 			}
 			UFunction* Function = Class.Class->FindFunctionByName(*Words[2], EIncludeSuperFlag::ExcludeSuper);
 			const uint32 Event = InApi.type(InMatch, TCHAR_TO_UTF8(*Words[3]));
-			if (Function && Event != PURR_UNREAL_NONE)
+			bool bSame = Function && Event != PURR_UNREAL_NONE;
+			TArray<FStep> Takes;
+			if (bSame && Words[3].StartsWith(TEXT("Changed<")))
 			{
-				Handlers.Add({ Class.Class, Function, Event, Words[4] == TEXT("Verified"), Words[5] == TEXT("Owned") });
+				for (TFieldIterator<FProperty> It(Function); bSame && It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+				{
+					FStep Step = { *It, {} };
+					bSame = Takes.Num() < 2 && InApi.field(InMatch, Event, Takes.Num() ? "value" : "old", &Step.Field);
+					Takes.Add(Step);
+				}
+			}
+			if (bSame)
+			{
+				Handlers.Add({ Class.Class, Function, Event, Words[4] == TEXT("Verified"), Words[5] == TEXT("Owned"), MoveTemp(Takes) });
 			}
 			else if (!bReplaced) // Else the match built of it is on its way
 			{
@@ -268,6 +319,86 @@ void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* I
 			{
 				UE_LOG(LogPurr, Error, TEXT("%s::%s can't be played: Unreal's build and the match's differ. Build the project in your IDE, and press Play again."), *Name, *Words[2]);
 			}
+		}
+	}
+}
+
+void FPurrMirror::LearnWheels()
+{
+	WheelSteps.Reset();
+	MarkSteps.Reset();
+	WheelType = Api->type(Match, "Box3D.Wheel");
+	MarkType = Api->type(Match, "UPurrWheelComponent"); // None where the match has no physics
+	purr_unreal_field Which;
+	if (WheelType == PURR_UNREAL_NONE || MarkType == PURR_UNREAL_NONE || !Api->field(Match, MarkType, "Which", &Which) || Which.size != sizeof(uint64))
+	{
+		MarkType = PURR_UNREAL_NONE;
+		return;
+	}
+	WhichAt = Which.offset;
+	const auto Add = [this](TArray<FWheelStep>& To, uint32 Type, const char* Name, SIZE_T At, SIZE_T Size)
+	{
+		purr_unreal_field Field;
+		if (ensureMsgf(Api->field(Match, Type, Name, &Field) && Field.size >= Size, TEXT("The match has no %s of a wheel's"), UTF8_TO_TCHAR(Name)))
+		{
+			To.Add({ Field.offset, uint32(At), uint32(Size) });
+		}
+	};
+#define WHEEL(Name, Member) Add(WheelSteps, WheelType, Name, STRUCT_OFFSET(Purr::FWheelState, Member), sizeof(Purr::FWheelState::Member))
+	WHEEL("center", Center);
+	WHEEL("radius", Radius);
+	WHEEL("mass", Mass);
+	WHEEL("dampingRate", DampingRate);
+	WHEEL("suspensionDistance", SuspensionDistance);
+	WHEEL("forceAppPointDistance", ForceHeight);
+	WHEEL("spring", Spring);
+	WHEEL("damper", Damper);
+	WHEEL("targetPosition", TargetPosition);
+	WHEEL("forwardFriction", ForwardFriction);
+	WHEEL("sidewaysFriction", SidewaysFriction);
+	WHEEL("category", Category);
+	WHEEL("mask", Mask);
+	WHEEL("enabled", bEnabled);
+	WHEEL("expansionLimited", bExpansionLimited);
+	WHEEL("grounded", bGrounded);
+	WHEEL("motorTorque", MotorTorque);
+	WHEEL("brakeTorque", BrakeTorque);
+	WHEEL("steerAngle", SteerAngle);
+	WHEEL("turned", Turned); // Its angle, which a WheelTurn has first
+	WHEEL("spin", Spin);
+	WHEEL("compression", Compression);
+	WHEEL("sprungMass", SprungMass);
+	WHEEL("point", Point);
+	WHEEL("normal", Normal);
+	WHEEL("forward", Forward);
+	WHEEL("force", Force);
+	WHEEL("forwardSlip", ForwardSlip);
+	WHEEL("sidewaysSlip", SidewaysSlip);
+	WHEEL("ground", Ground);
+#undef WHEEL
+	static_assert(sizeof(FPurrWheelFriction) == 5 * sizeof(float), "FPurrWheelFriction is Box3D.WheelFriction's five, in its order");
+	Add(MarkSteps, MarkType, "Turn", STRUCT_OFFSET(Purr::FWheelState, Turn), sizeof(Purr::FWheelState::Turn));
+	Add(MarkSteps, MarkType, "Scale", STRUCT_OFFSET(Purr::FWheelState, Scale), sizeof(Purr::FWheelState::Scale));
+	Add(MarkSteps, MarkType, "Size", STRUCT_OFFSET(Purr::FWheelState, Size), sizeof(Purr::FWheelState::Size));
+}
+
+void FPurrMirror::ReadWheel(Purr::FWheelState& To, const uint8* From, const TArray<FWheelStep>& Steps)
+{
+	for (const FWheelStep& Step : Steps)
+	{
+		FMemory::Memcpy(reinterpret_cast<uint8*>(&To) + Step.To, From + Step.From, Step.Size);
+	}
+}
+
+// Once their Actors have them
+void FPurrMirror::Point(const TArray<FLate>& At)
+{
+	for (const FLate& One : At)
+	{
+		UPurrWheelComponent* Wheel = WheelNamed(One.Car.Get(), One.Which);
+		if (Wheel && Wheel->IsA(One.Property->PropertyClass))
+		{
+			One.Property->SetObjectPropertyValue(One.To, Wheel);
 		}
 	}
 }
@@ -467,6 +598,7 @@ void FPurrMirror::Copy(const FProperty* Property, void* To, const uint8* From, u
 			return;
 		}
 		Api->bytes(Match, From, &Bytes, &Length);
+		const TGuardValue<TArray<FLate>*> Moves(Late, nullptr); // What it has, as it grows
 		const auto Read = [this](const FProperty* Part, void* Into, const uint8* At, uint32 Takes) { Copy(Part, Into, At, Takes, 0); };
 		if (const FMapProperty* Map = CastField<FMapProperty>(Property))
 		{
@@ -493,7 +625,22 @@ void FPurrMirror::Copy(const FProperty* Property, void* To, const uint8* From, u
 		{
 			Entity.Birth = Key[0];
 			Entity.Lineage = Key[1];
-			Object->SetObjectPropertyValue(To, AsOne(Find(Entity), Object->PropertyClass));
+			if (!Object->PropertyClass->IsChildOf(UPurrWheelComponent::StaticClass()))
+			{
+				Object->SetObjectPropertyValue(To, AsOne(Find(Entity), Object->PropertyClass));
+				return;
+			}
+			const FTrackedWheel* Is = Wheels.Find(Entity);
+			UPurrWheelComponent* Wheel = Is ? Is->Wheel.Get() : nullptr;
+			if (Is && !Wheel)
+			{
+				if (Late)
+				{
+					Late->Add({ Object, To, Is->Car, Is->Which });
+				}
+				return;
+			}
+			Object->SetObjectPropertyValue(To, Wheel && Wheel->IsA(Object->PropertyClass) ? Wheel : nullptr);
 		}
 	}
 	else if (const FStructProperty* Struct = CastField<FStructProperty>(Property))
@@ -634,8 +781,10 @@ bool FPurrMirror::Write(const FProperty* Property, const void* From, uint8* To, 
 	}
 	if (const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(Property))
 	{
-		const ASimulatedActor* Actor = Purr::ActorOf(Object->GetObjectPropertyValue(From));
-		const uint64 Key[2] = { Actor ? Actor->Birth : 0, Actor ? Actor->Lineage : 0 };
+		const UObject* Is = Object->GetObjectPropertyValue(From);
+		const ASimulatedActor* Actor = Purr::ActorOf(Is);
+		const UPurrWheelComponent* Wheel = Cast<UPurrWheelComponent>(Is);
+		const uint64 Key[2] = { Actor ? Actor->Birth : Wheel ? Wheel->Birth : 0, Actor ? Actor->Lineage : Wheel ? Wheel->Lineage : 0 };
 		return Size == sizeof Key && FMemory::Memcpy(To, Key, sizeof Key);
 	}
 	if (const FStructProperty* Struct = CastField<FStructProperty>(Property))
@@ -760,6 +909,21 @@ bool FPurrMirror::Give(const purr_unreal_api& InApi, const purr_unreal_match* In
 	return true;
 }
 
+// A function's parameters, each filled from where the event has it. None where the event hasn't them all
+TSharedPtr<FStructOnScope> FPurrMirror::Hand(UFunction* Function, const TArray<FStep>& Takes, const purr_unreal_event& Event)
+{
+	TSharedPtr<FStructOnScope> Given = MakeShared<FStructOnScope>(Function);
+	for (const FStep& Step : Takes)
+	{
+		if (Step.Field.offset + Step.Field.size > Event.size)
+		{
+			return nullptr;
+		}
+		Copy(Step.Property, Step.Property->ContainerPtrToValuePtr<void>(Given->GetStructMemory()), Event.value + Step.Field.offset, Step.Field.size, Step.Field.element_size, Step.Field.key_size);
+	}
+	return Given;
+}
+
 // The events of this frame, as calls of who hears them
 void FPurrMirror::Hear(purr_unreal_match* From, TArray<FCall>& Calls)
 {
@@ -777,7 +941,15 @@ void FPurrMirror::Hear(purr_unreal_match* From, TArray<FCall>& Calls)
 				continue;
 			}
 			TSharedPtr<FStructOnScope> Given;
-			if (const FProperty* Takes = Heard.Function->PropertyLink; Takes && Takes->HasAnyPropertyFlags(CPF_Parm))
+			if (Heard.Takes.Num())
+			{
+				Given = Hand(Heard.Function, Heard.Takes, Event);
+				if (!Given)
+				{
+					continue;
+				}
+			}
+			else if (const FProperty* Takes = Heard.Function->PropertyLink; Takes && Takes->HasAnyPropertyFlags(CPF_Parm))
 			{
 				Given = MakeShared<FStructOnScope>(Heard.Function);
 				void* At = Takes->ContainerPtrToValuePtr<void>(Given->GetStructMemory());
@@ -818,22 +990,9 @@ void FPurrMirror::Hear(purr_unreal_match* From, TArray<FCall>& Calls)
 			{
 				continue;
 			}
-			TSharedPtr<FStructOnScope> Given;
-			bool bWhole = true;
-			if (Shown.Takes.Num())
-			{
-				Given = MakeShared<FStructOnScope>(Shown.Function);
-				for (const FStep& Step : Shown.Takes)
-				{
-					bWhole = bWhole && Step.Field.offset + Step.Field.size <= Event.size;
-					if (bWhole)
-					{
-						Copy(Step.Property, Step.Property->ContainerPtrToValuePtr<void>(Given->GetStructMemory()), Event.value + Step.Field.offset, Step.Field.size, Step.Field.element_size, Step.Field.key_size);
-					}
-				}
-			}
+			TSharedPtr<FStructOnScope> Given = Shown.Takes.Num() ? Hand(Shown.Function, Shown.Takes, Event) : nullptr;
 			uint64 Key[2];
-			if (!bWhole || !Take(Event.value + Shown.Self.offset, Shown.Self.size, Key))
+			if ((Shown.Takes.Num() && !Given) || !Take(Event.value + Shown.Self.offset, Shown.Self.size, Key))
 			{
 				continue;
 			}
@@ -1020,6 +1179,75 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		Stream.Value.Reset();
 	}
 
+	// Each wheel's component, before what points at one. A new Actor's are put in their places as it finishes spawning, when
+	// its Blueprint has made them
+	struct FRolls
+	{
+		UPurrWheelComponent* Wheel;
+		Purr::FWheelState Is;
+	};
+	struct FArrives
+	{
+		uint64 Which;
+		FPurrEntity Entity;
+		Purr::FWheelState Is;
+	};
+	TArray<FRolls> Rolls;
+	TMap<ASimulatedActor*, TArray<FArrives>> Arrives;
+	purr_unreal_rows Marks;
+	if (!Active.IsEmpty() && MarkType != PURR_UNREAL_NONE && Api->rows(Match, MarkType, &Marks) && Marks.values && Api->rows(Match, WheelType, &Section) && Section.values)
+	{
+		uint32 Next = 0;
+		Rolls.Reserve(int32(Marks.count));
+		for (uint32 k = 0; k < Marks.count; k++)
+		{
+			const uint32 Row = RowAt(Marks, k);
+			purr_unreal_entity Entity;
+			ASimulatedActor* Car = Api->entity(Match, Row, &Entity) && !Entity.local && Entity.parent != PURR_UNREAL_NONE ? ActorAt(Entity.parent) : nullptr;
+			const uint8* Mark = Marks.values + SIZE_T(k) * Marks.stride;
+			const uint8* Value = Car ? ValueAt(Section, Row, Next) : nullptr;
+			if (!Value)
+			{
+				continue; // Its Actor is on its way, with its level
+			}
+			Purr::FWheelState Is;
+			ReadWheel(Is, Mark, MarkSteps);
+			ReadWheel(Is, Value, WheelSteps);
+			const FPurrEntity Key{ Entity.birth, Entity.lineage };
+			FTrackedWheel& Known = Wheels.FindOrAdd(Key);
+			Known.bSeen = true;
+			UPurrWheelComponent* Wheel = Known.Wheel.Get();
+			if (!Wheel)
+			{
+				Known.Car = Car;
+				FMemory::Memcpy(&Known.Which, Mark + WhichAt, sizeof Known.Which);
+				Wheel = WheelNamed(Car, Known.Which);
+				if (Wheel)
+				{
+					Known.Wheel = Wheel;
+					Wheel->Birth = Key.Birth;
+					Wheel->Lineage = Key.Lineage;
+				}
+			}
+			if (Active[SlotOf[Entity.parent]].bNew)
+			{
+				Arrives.FindOrAdd(Car).Add({ Known.Which, Key, Is });
+			}
+			else if (Wheel)
+			{
+				Rolls.Add({ Wheel, Is });
+			}
+		}
+	}
+	for (auto It = Wheels.CreateIterator(); It; ++It)
+	{
+		if (!It->Value.bSeen)
+		{
+			It.RemoveCurrent();
+		}
+		else It->Value.bSeen = false;
+	}
+
 	struct FEarly
 	{
 		UClass* Class;
@@ -1027,6 +1255,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		TSharedPtr<FStructOnScope> Values;
 	};
 	TMap<ASimulatedActor*, TArray<FEarly>> Early;
+	TMap<ASimulatedActor*, TArray<FLate>> Points;
 	for (const FClass& Class : Classes)
 	{
 		if (Active.IsEmpty() || Class.Steps.IsEmpty() || !Api->rows(Match, Class.Type, &Section) || !Section.values)
@@ -1052,6 +1281,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 				Of = Values->GetStructMemory();
 				Early.FindOrAdd(Actor).Add({ Class.Class, MoveTemp(Which), Values });
 			}
+			Late = Active[SlotOf[Row]].bNew && Arrives.Num() ? &Points.FindOrAdd(Actor) : nullptr;
 			for (const FStep& Step : Class.Steps)
 			{
 				if (Of && Step.Field.offset + Step.Field.size <= Section.stride)
@@ -1074,6 +1304,10 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 			}
 		}
 	}
+	for (const FRolls& One : Rolls)
+	{
+		One.Wheel->Show(One.Is);
+	}
 	purr_unreal_field Player;
 	const uint32 Owner = Api->type(Match, "Owner");
 	if (!Active.IsEmpty() && Owner != PURR_UNREAL_NONE && Api->field(Match, Owner, "player", &Player) && Api->rows(Match, Owner, &Section))
@@ -1088,7 +1322,10 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	}
 	for (const FActorRow& Entry : Active) SlotOf[Entry.Row] = INDEX_NONE;
 	TArray<FCall> Calls;
+	TArray<FLate> Given; // Of what those are handed
+	Late = &Given;
 	Hear(InMatch, Calls); // By those that go too: what destroyed them may be what they hear
+	Late = nullptr;
 	for (auto It = Actors.CreateIterator(); It; ++It)
 	{
 		// Losing a class alone did not destroy the entity. Check identity only for missing Actors.
@@ -1105,10 +1342,26 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	// From here the game's own code runs, which reads every Actor as the match has it and may stop the match
 	for (ASimulatedActor* Actor : New)
 	{
-		if (TArray<FEarly>* Values = Early.Find(Actor))
+		TArray<FEarly> Values;
+		TArray<FArrives> Its;
+		TArray<FLate> Pointed;
+		Early.RemoveAndCopyValue(Actor, Values);
+		Arrives.RemoveAndCopyValue(Actor, Its);
+		Points.RemoveAndCopyValue(Actor, Pointed);
+		if (Values.Num() || Its.Num() || Pointed.Num())
 		{
-			Actor->Arrive = [Actor, Values = MoveTemp(*Values)]
+			Actor->Arrive = [Actor, Values = MoveTemp(Values), Its = MoveTemp(Its), Pointed = MoveTemp(Pointed)]
 			{
+				for (const FArrives& One : Its)
+				{
+					if (UPurrWheelComponent* Wheel = WheelNamed(Actor, One.Which))
+					{
+						Wheel->Birth = One.Entity.Birth;
+						Wheel->Lineage = One.Entity.Lineage;
+						Wheel->Show(One.Is);
+					}
+				}
+				Point(Pointed);
 				for (const FEarly& One : Values)
 				{
 					UObject* Part = AsOne(Actor, One.Class);
@@ -1122,6 +1375,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		Actor->FinishSpawning(Actor->GetActorTransform(), true, nullptr, ESpawnActorScaleMethod::OverrideRootScale);
 		Still(Actor);
 	}
+	Point(Given);
 	for (const FCall& Call : Calls)
 	{
 		if (UObject* By = Call.bStatic ? Call.Class->GetDefaultObject() : AsOne(Call.Actor.Get(), Call.Class))

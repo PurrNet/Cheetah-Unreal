@@ -30,6 +30,7 @@ public:
 	TArray<uint32> Chars;
 	uint32 High = 0; // The first half of a character past U+FFFF, waiting for its second
 
+	virtual ~FTyping() = default;
 	virtual bool ProcessMessage(HWND Window, uint32 Message, WPARAM Unit, LPARAM Flags, int32& OutResult) override
 	{
 		if (Message != WM_CHAR) return false;

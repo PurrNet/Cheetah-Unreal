@@ -242,6 +242,8 @@ public:
 
 	/** The Actor that shows an entity of a simulated class. Null where none does. */
 	ASimulatedActor* GetActor(const FPurrEntity& Entity) const;
+	/** ...or the one a part of whose body the entity is: a second shape of it, or a wheel. */
+	ASimulatedActor* GetActorWith(const FPurrEntity& Entity) const;
 
 	/** Sends a command, as ASimulatedActor::SendCommand does, by the name it has in Purr. False, and Why says what's wrong. */
 	bool Command(const FPurrEntity& Entity, const FString& Name, TConstArrayView<Purr::FArgument> Arguments, FString& Why);

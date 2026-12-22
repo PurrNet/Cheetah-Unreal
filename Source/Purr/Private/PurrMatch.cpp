@@ -100,7 +100,8 @@ bool UPurrMatch::Start(const FString& Folder)
 	Opening.Reset();
 	Disconnects = StatusNow().disconnects;
 	Registering.Reset();
-	Native().consensus_registers(Match, bool(Register));
+	// With no project there is nothing to register: any run of the editor's program has rooms, -game as well
+	Native().consensus_registers(Match, bool(Register) || (WITH_EDITOR && GetDefault<UPurrSettings>()->ProjectKey.TrimStartAndEnd().IsEmpty()));
 	if (KeepSeconds > 0)
 	{
 		KeepTicks(KeepSeconds);
@@ -866,6 +867,16 @@ bool UPurrMatch::Command(const FPurrEntity& Entity, const FString& Name, TConstA
 ASimulatedActor* UPurrMatch::GetActor(const FPurrEntity& Entity) const
 {
 	return Mirror ? Mirror->Find(Entity) : nullptr;
+}
+
+ASimulatedActor* UPurrMatch::GetActorWith(const FPurrEntity& Entity) const
+{
+	if (ASimulatedActor* Is = GetActor(Entity))
+	{
+		return Is;
+	}
+	uint64 Of[2];
+	return Read(Entity, "Box3D.Part", "of", Of) ? GetActor(FPurrEntity{ Of[0], Of[1] }) : nullptr;
 }
 
 void UPurrMatch::Show(const FPurrEntity& Entity, AActor* Actor)

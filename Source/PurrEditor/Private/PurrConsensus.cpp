@@ -1,8 +1,6 @@
 #include "PurrConsensus.h"
 
-#include "AssetRegistry/IAssetRegistry.h"
 #include "Dom/JsonObject.h"
-#include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "HttpManager.h"
@@ -10,15 +8,10 @@
 #include "Interfaces/IHttpRequest.h"
 #include "Interfaces/IHttpResponse.h"
 #include "Interfaces/IPluginManager.h"
-#include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "PurrBuild.h"
-#include "PurrSettings.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
-#include "Simulated.h"
-#include "UObject/UObjectIterator.h"
 
 namespace
 {
@@ -76,53 +69,6 @@ namespace
 		return FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Answer), Is) && Is && Is->TryGetStringField(TEXT("build"), Its)
 			&& Is->TryGetNumberField(TEXT("maxPlayers"), Most) && Its == Build && Most == Players;
 	}
-
-	void StartWithConsensus()
-	{
-		const FName Own = UPurrSettings::StaticClass()->GetOutermost()->GetFName();
-		for (TObjectIterator<UClass> It; It; ++It)
-		{
-			if (Purr::IsSimulated(*It) && It->GetOutermost()->GetFName() != Own)
-			{
-				return;
-			}
-		}
-		TSet<FTopLevelAssetPath> Blueprints; // Any not loaded, too
-		IAssetRegistry::GetChecked().GetDerivedClassNames({ ASimulatedActor::StaticClass()->GetClassPathName(), USimulatedComponent::StaticClass()->GetClassPathName() }, {}, Blueprints);
-		for (const FTopLevelAssetPath& Blueprint : Blueprints)
-		{
-			if (Blueprint.GetPackageName() != Own)
-			{
-				return;
-			}
-		}
-		TArray<FString> Written;
-		IFileManager::Get().FindFilesRecursive(Written, *FPurrBuild::SourceFolder(), TEXT("*.purr"), true, false);
-		if (!Written.IsEmpty())
-		{
-			return;
-		}
-		UPurrSettings* Settings = GetMutableDefault<UPurrSettings>();
-		Settings->HostingMode = EPurrHostingMode::Consensus;
-		Settings->UpdateSinglePropertyInConfigFile(UPurrSettings::StaticClass()->FindPropertyByName(GET_MEMBER_NAME_CHECKED(UPurrSettings, HostingMode)), Settings->GetDefaultConfigFilename());
-	}
-}
-
-// Saved at once: with its first simulated class, the project would read as one from before the setting
-void FPurrConsensus::StartNew()
-{
-	FString Had;
-	if (GConfig->GetString(*UPurrSettings::StaticClass()->GetPathName(), GET_MEMBER_NAME_STRING_CHECKED(UPurrSettings, HostingMode), Had, GGameIni))
-	{
-		return;
-	}
-	IAssetRegistry& Registry = IAssetRegistry::GetChecked();
-	if (Registry.IsLoadingAssets())
-	{
-		Registry.OnFilesLoaded().AddStatic(&StartWithConsensus);
-		return;
-	}
-	StartWithConsensus();
 }
 
 void FPurrConsensus::Register(const FString& Project, const FString& Build, int32 Players, const FString& Platform, const FString& Publisher, TFunction<void(const FString&)> Then)

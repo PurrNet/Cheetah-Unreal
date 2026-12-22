@@ -18,6 +18,7 @@
 #include "PurrCharacterMovement.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
+#include "PurrWheel.h"
 #include "Simulated.h"
 
 namespace
@@ -40,6 +41,25 @@ namespace
 	const TCHAR* Said(bool bIs)
 	{
 		return bIs ? TEXT("true") : TEXT("false");
+	}
+
+	FString Friction(const FPurrWheelFriction& Is)
+	{
+		return FString::Printf(TEXT("Box3D.WheelFriction { extremumSlip = %s, extremumValue = %s, asymptoteSlip = %s, asymptoteValue = %s, stiffness = %s }"), *Number(Is.ExtremumSlip),
+			*Number(Is.ExtremumValue), *Number(Is.AsymptoteSlip), *Number(Is.AsymptoteValue), *Number(Is.Stiffness));
+	}
+
+	// The wheel a component goes up and down with
+	const UPurrWheelComponent* WheelOver(const USceneComponent* Of)
+	{
+		for (const USceneComponent* One = Of->GetAttachParent(); One; One = One->GetAttachParent())
+		{
+			if (const UPurrWheelComponent* Wheel = Cast<UPurrWheelComponent>(One))
+			{
+				return Wheel->GetOwner() == Of->GetOwner() ? Wheel : nullptr;
+			}
+		}
+		return nullptr;
 	}
 
 	// The channels that are what an object is, and not what a trace asks for
@@ -126,13 +146,19 @@ namespace
 }
 
 FPurrBodies::FPurrBodies() = default;
-FPurrBodies::~FPurrBodies() = default;
+FPurrBodies::~FPurrBodies()
+{
+	if (AActor* Last = Sample.Get())
+	{
+		Last->Destroy();
+	}
+}
 
 bool FPurrBodies::Any(UWorld* Level)
 {
 	for (TActorIterator<ASimulatedActor> Actor(Level); Actor; ++Actor)
 	{
-		if (Actor->FindComponentByClass<UPurrBodyComponent>())
+		if (Actor->FindComponentByClass<UPurrBodyComponent>() || Actor->FindComponentByClass<UPurrWheelComponent>())
 		{
 			return true;
 		}
@@ -261,18 +287,65 @@ void FPurrBodies::Put(const TArray<FShape>& Shapes, TArray<FString>& Out)
 	}
 }
 
-TArray<FString> FPurrBodies::Of(const AActor* Actor)
+// Its wheels, in the order of their names. Category: what their body is, to what they stand on
+void FPurrBodies::Roll(const AActor* Actor, bool bBody, int64 Category, TArray<FWheel>& Out)
 {
+	TInlineComponentArray<UPurrWheelComponent*> Wheels(Actor);
+	Wheels.Sort([](const UPurrWheelComponent& A, const UPurrWheelComponent& B) { return A.GetFName().LexicalLess(B.GetFName()); });
+	if (Wheels.Num() && !Actor->FindComponentByClass<UPurrBodyComponent>())
+	{
+		UE_LOG(LogPurr, Error, TEXT("%s has a Purr Wheel, %s, and no Purr Body, so its wheels hold nothing up. Add a Purr Body to the Actor, beside its wheels."), *Actor->GetActorNameOrLabel(), *Wheels[0]->GetName());
+	}
+	for (const UPurrWheelComponent* Wheel : Wheels)
+	{
+		if (Wheel == Actor->GetRootComponent())
+		{
+			UE_LOG(LogPurr, Error, TEXT("%s is the root of %s, which the match moves as the Actor and not as a wheel, so it leaves it out. Give the Actor another root, its body's collision or mesh, and attach the wheel to that."),
+				*Wheel->GetName(), *Actor->GetActorNameOrLabel());
+			continue;
+		}
+		if (const UPurrWheelComponent* Over = WheelOver(Wheel))
+		{
+			UE_LOG(LogPurr, Error, TEXT("%s's wheel %s is attached under another, %s, whose turns would carry it off its place. Attach it to the Actor's root."), *Actor->GetActorNameOrLabel(), *Wheel->GetName(), *Over->GetName());
+		}
+		if (!bBody)
+		{
+			continue; // A part of no body is gone at the match's first step
+		}
+		const Purr::FWheelState Is = Wheel->Made();
+		FWheel One;
+		One.Is = Wheel;
+		One.Name = FString::Printf(TEXT("PurrWheel%d"), Out.Num());
+		// Box3D's wheel has its suspension along its y and rolls along its z: the Actor's z and x
+		One.Text = FString::Printf(TEXT("entity %s { Box3D.Part { of = this.root }; Box3D.Wheel { center = %s, rotation = quaternion(0.5, 0.5, 0.5, 0.5), radius = %s, mass = %s, dampingRate = %s, suspensionDistance = %s, "),
+			*One.Name, *Vector(FVector(Is.Center)), *Number(Is.Radius), *Number(Is.Mass), *Number(Is.DampingRate), *Number(Is.SuspensionDistance))
+			+ FString::Printf(TEXT("forceAppPointDistance = %s, spring = %s, damper = %s, targetPosition = %s, forwardFriction = %s, sidewaysFriction = %s, "), *Number(Is.ForceHeight), *Number(Is.Spring),
+			*Number(Is.Damper), *Number(Is.TargetPosition), *Friction(Is.ForwardFriction), *Friction(Is.SidewaysFriction))
+			// 5 m a second, as Unity's has it: below it a wheel takes smaller steps
+			+ FString::Printf(TEXT("substepSpeed = 500, category = %lld, mask = %lld, enabled = %s, expansionLimited = %s }; "), Category, Is.Mask, Said(Is.bEnabled), Said(Is.bExpansionLimited))
+			+ FString::Printf(TEXT("UPurrWheelComponent { Which = %llu, Turn = %s, Scale = %s, Size = %s }; }"), Purr::WheelKey(*Wheel), *Turn(FQuat(Is.Turn)), *Number(Is.Scale), *Vector(FVector(Is.Size)));
+		Out.Add(One);
+	}
+}
+
+TArray<FString> FPurrBodies::Of(const AActor* Actor, TArray<FWheel>& Wheels)
+{
+	Wheels.Reset();
 	const FTransform In(Actor->GetActorQuat(), Actor->GetActorLocation());
 	TArray<FShape> Found;
 	TInlineComponentArray<UPrimitiveComponent*> Components(Actor);
 	for (const UPrimitiveComponent* One : Components)
 	{
-		Shapes(One, One->GetComponentTransform(), In, Found, false);
+		if (!WheelOver(One)) // A wheel meets the ground by itself: what goes up and down with it is only seen
+		{
+			Shapes(One, One->GetComponentTransform(), In, Found, false);
+		}
 	}
 	const UPurrBodyComponent* Is = Actor->FindComponentByClass<UPurrBodyComponent>();
 	TArray<FString> Out;
-	if (!Is && Found.IsEmpty() && !Actor->FindComponentByClass<UPurrCharacterMovement>())
+	const bool bBody = Is || Found.Num() || Actor->FindComponentByClass<UPurrCharacterMovement>();
+	Roll(Actor, bBody, Found.Num() ? Found[0].Category : int64(1) << ECC_WorldDynamic, Wheels);
+	if (!bBody)
 	{
 		return Out;
 	}
@@ -303,8 +376,12 @@ TArray<FString> FPurrBodies::Of(const AActor* Actor)
 	return Out;
 }
 
-TArray<FString> FPurrBodies::Of(const UClass* Class)
+const AActor* FPurrBodies::Make(const UClass* Class)
 {
+	if (AActor* Last = Sample.Get())
+	{
+		Last->Destroy();
+	}
 	if (!Scene)
 	{
 		Scene = MakeUnique<FPreviewScene>(FPreviewScene::ConstructionValues().SetCreateDefaultLighting(false).SetCreatePhysicsScene(false).SetTransactional(false).AllowAudioPlayback(false));
@@ -313,17 +390,12 @@ TArray<FString> FPurrBodies::Of(const UClass* Class)
 	How.ObjectFlags = RF_Transient;
 	How.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	AActor* One = Scene->GetWorld()->SpawnActor<AActor>(const_cast<UClass*>(Class), FTransform::Identity, How);
-	if (!One)
-	{
-		return {};
-	}
-	TArray<FString> Out = Of(One);
-	if (const UPhysicsConstraintComponent* Holds = One->FindComponentByClass<UPhysicsConstraintComponent>())
+	Sample = One;
+	if (const UPhysicsConstraintComponent* Holds = !One ? nullptr : One->FindComponentByClass<UPhysicsConstraintComponent>())
 	{
 		UE_LOG(LogPurr, Warning, TEXT("%s's %s holds it only where the level has it: the match makes no joint for one that code spawns yet."), *Purr::CodeName(*Class), *Holds->GetName());
 	}
-	One->Destroy();
-	return Out;
+	return One;
 }
 
 FString FPurrBodies::Scenery(UWorld* Level)

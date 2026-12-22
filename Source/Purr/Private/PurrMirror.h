@@ -7,6 +7,9 @@
 #include "purr_unreal.h"
 
 class ASimulatedActor;
+class FObjectPropertyBase;
+class UPurrWheelComponent;
+namespace Purr { struct FWheelState; }
 
 /**
  * The match's simulated Actors as Unreal's: one spawned for each entity of a simulated class (or the level's own, for
@@ -47,12 +50,13 @@ private:
 		TArray<FStep> Steps;
 	};
 
-	struct FHeard // A UFUNCTION that hears an event on this machine: ON(Damage, Local)
+	struct FHeard // A UFUNCTION that hears an event on this machine: ON(Damage, Local), ON_CHANGED(Hp, Local)
 	{
 		UClass* Class;
 		UFunction* Function;
 		uint32 Event;
 		bool bVerified, bOwned;
+		TArray<FStep> Takes; // What a field was, then what it is, where it hears one change. Else it takes the event itself
 	};
 	struct FShown // A UFUNCTION simulated code calls, which this machine plays: VIEW_CALL()
 	{
@@ -72,13 +76,36 @@ private:
 		bool bStatic = false; // A static VIEW_CALL, which no Actor plays: the class does
 	};
 
+	struct FTrackedWheel // An entity of its own, which its Actor's component of a name shows (notes/unreal/wheels.md)
+	{
+		TWeakObjectPtr<UPurrWheelComponent> Wheel; // None until its Actor's Blueprint has made it
+		TWeakObjectPtr<ASimulatedActor> Car;
+		uint64 Which = 0;
+		bool bSeen = false;
+	};
+	struct FWheelStep // A value of a row, and where Purr::FWheelState has it
+	{
+		uint32 From, To, Size;
+	};
+	struct FLate // A pointer to a wheel its Actor's Blueprint is about to make
+	{
+		const FObjectPropertyBase* Property;
+		void* To;
+		TWeakObjectPtr<ASimulatedActor> Car;
+		uint64 Which;
+	};
+
 	void Learn(const purr_unreal_api& Api, const purr_unreal_match* Match);
+	void LearnWheels();
+	static void ReadWheel(Purr::FWheelState& To, const uint8* From, const TArray<FWheelStep>& Steps);
+	static void Point(const TArray<FLate>& At);
 	void Replaced(const TMap<UObject*, UObject*>& By);
 	void LearnCommands(TConstArrayView<FString> Lines) const;
 	TArray<FStep> StepsOf(const UStruct* Type, uint32 Id) const;
 	bool Write(const FProperty* Property, const void* From, uint8* To, uint32 Size, uint32 ElementSize, TArray<TArray<uint8>>& Entries, uint32 KeySize = 0);
 	void Copy(const FProperty* Property, void* To, const uint8* From, uint32 Size, uint32 ElementSize, uint32 KeySize = 0);
 	void Hear(purr_unreal_match* From, TArray<FCall>& Calls);
+	TSharedPtr<FStructOnScope> Hand(UFunction* Function, const TArray<FStep>& Takes, const purr_unreal_event& Event);
 	const TArray<FStep>& StepsOfStruct(const UScriptStruct* Struct);
 
 	const purr_unreal_api* Api = nullptr;      // While Update runs
@@ -102,5 +129,10 @@ private:
 		bool bSeen = false;
 	};
 	TMap<FPurrEntity, FTrackedActor> Actors;
+	TMap<FPurrEntity, FTrackedWheel> Wheels;
+	uint32 WheelType = PURR_UNREAL_NONE, MarkType = PURR_UNREAL_NONE; // Box3D.Wheel, and which of its Actor's it is
+	uint32 WhichAt = 0;
+	TArray<FWheelStep> WheelSteps, MarkSteps;
+	TArray<FLate>* Late = nullptr;             // Where Copy says them, of what stays where it is
 	TArray<int32> SlotOf; // Packet row to this frame's compact Actor list. Clear only the entries used.
 };
