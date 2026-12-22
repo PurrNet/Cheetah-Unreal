@@ -140,9 +140,9 @@ void UK2Node_MatchCommand::ValidateNodeDuringCompilation(FCompilerResultsLog& Me
 		}
 		return;
 	}
-	if (bLocal && (!bDev || bWithOwnership || (Event->FunctionFlags & FUNC_Net) || FindPinChecked(PN_Sender)->LinkedTo.Num()))
+	if (bLocal && (!bDev || bWithOwnership || bSecret || (Event->FunctionFlags & FUNC_Net) || FindPinChecked(PN_Sender)->LinkedTo.Num()))
 	{
-		MessageLog.Error(*LOCTEXT("LocalFlags", "On @@ enable Dev, turn off With Ownership and event replication, and disconnect Sender. Local commands run on this machine.").ToString(), this);
+		MessageLog.Error(*LOCTEXT("LocalFlags", "On @@ enable Dev, turn off With Ownership, Secret and event replication, and disconnect Sender. Local commands run on this machine.").ToString(), this);
 	}
 	for (const UEdGraphPin* Pin : Event->Pins)
 	{

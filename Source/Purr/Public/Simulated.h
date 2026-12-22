@@ -36,7 +36,9 @@ namespace Purr
  * ON_CHANGED(Hp, Local, Verified) UFUNCTION() void ShowHp(int32 Was).
  */
 #define ON_CHANGED(...)
-/** What a player asks of the match, and who may: COMMAND(WithOwnership), the Actor's owner; COMMAND(WithSender), whoever its first parameter says. */
+/** What a player asks of the match, and who may: COMMAND(WithOwnership), the Actor's owner; COMMAND(WithSender), whoever its first parameter says.
+ * COMMAND(WithOwnership, Secret) keeps it on the server: no other player gets what it was sent with, even one who sees the Actor. They get
+ * its results, of what they can see. In a game that hides nothing Secret changes nothing. */
 #define COMMAND(...)
 /**
  * A method of this machine's that simulated code calls: VIEW_CALL() UFUNCTION() void PlayHit(int32 Amount). The call is sent with the tick, and each

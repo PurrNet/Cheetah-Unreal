@@ -687,7 +687,8 @@ TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Command(const UK2Node_MatchCom
 	}
 	TArray<FLine> All = Whole(Node, FString());
 	const FString Given = Params(Event);
-	All[0] = { FString::Printf(TEXT("COMMAND(WithSender%s%s) void %s(FPlayerID CommandSender%s)"), Node->bWithOwnership ? TEXT(", WithOwnership") : TEXT(""), Node->bDev ? TEXT(", Dev") : TEXT(""),
+	All[0] = { FString::Printf(TEXT("COMMAND(WithSender%s%s%s) void %s(FPlayerID CommandSender%s)"), Node->bWithOwnership ? TEXT(", WithOwnership") : TEXT(""),
+		Node->bSecret ? TEXT(", Secret") : TEXT(""), Node->bDev ? TEXT(", Dev") : TEXT(""),
 		*Purr::CodeName(Event->CustomFunctionName.ToString()), *(Given.IsEmpty() ? Given : TEXT(", ") + Given)), Event };
 	return All;
 }

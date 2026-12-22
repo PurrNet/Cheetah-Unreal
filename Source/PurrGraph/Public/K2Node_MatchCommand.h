@@ -20,6 +20,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Match")
 	bool bWithOwnership = false;
 
+	/**
+	 * Keep it on the server. No other player gets what it was sent with, even one who sees the Actor. They get its results, of what they
+	 * can see. In a game that hides nothing it changes nothing.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Match")
+	bool bSecret = false;
+
 	/** Include this command only in development matches and list it in the console. */
 	UPROPERTY(EditAnywhere, Category = "Match")
 	bool bDev = false;
