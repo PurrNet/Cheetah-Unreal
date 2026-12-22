@@ -4,20 +4,20 @@
     {
       "host": "windows-x64",
       "name": "purr-windows-x64.zip",
-      "bytes": 82556380,
-      "sha256": "16a4818fec17733ba7b387ef26348907ad0276c86ef83c63a12de4779f8511fc"
+      "bytes": 82558144,
+      "sha256": "cf47e83004ce62d70e0439454f5818c55f6bad0edc0889c44c384bfad55eab08"
     },
     {
       "host": "macos-arm64",
       "name": "purr-macos-arm64.zip",
-      "bytes": 71502411,
-      "sha256": "690b506781d16e50c779bd177b4a9fb967ff3603acf6ba142022713bd4d3cbfd"
+      "bytes": 71501433,
+      "sha256": "67030419708bd8929171bdfc8dfa0fd53419daa4bd49d0183b8e8f92d9c2cf1c"
     },
     {
       "host": "linux-x64",
       "name": "purr-linux-x64.zip",
-      "bytes": 71573750,
-      "sha256": "07fb8fd814109da8adcca7a5e467b0bf763e68162a25672eeff6768664909815"
+      "bytes": 71579547,
+      "sha256": "6046500413f6915da5afb9eb34dec3c6ad580eb42378630d93e86c5256f913ed"
     }
   ]
 }
