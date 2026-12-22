@@ -112,9 +112,18 @@ Match->Open();               // lets others in: show them Match->GetRoom()
 Match->Join(TEXT("CODE"));   // on a friend's machine
 ```
 
-For rooms with no host, where whoever opened one can leave and the rest play on, set **Hosting Mode** to **Consensus** in
-**Project Settings > Plugins > PurrNet Cheetah**. Then sign in and link a project under
-**Tools > PurrNet > PurrNet Packages**.
+Rooms have no host: whoever opened one can leave and the rest play on. In the editor they work with nothing to set up.
+
+### Send a build to a friend
+
+Package the game (**Platforms > Windows > Package Project**), zip the folder and send it. Everybody needs that same build:
+open a room in yours and tell them its code. A packaged game's rooms need one of these, set before you package in
+**Project Settings > Plugins > PurrNet Cheetah**:
+
+- **To test today, with no account**, set **Hosting Mode** to **Player Hosted**. The match then runs on the machine that
+  opened the room and ends when that player leaves.
+- **For rooms with no host**, make a free project on [purrnet.dev](https://purrnet.dev), then sign in and link it under
+  **Tools > PurrNet > PurrNet Packages**. Packaging registers each build with it.
 
 ## Good to know
 
@@ -131,5 +140,3 @@ For rooms with no host, where whoever opened one can leave and the rest play on,
 - For a car, attach a **Purr Wheel** to its root where each wheel is, with the wheel's mesh under it. Then drive it from a
   `SIMULATE` method: `FrontLeft->SetSteerAngle(30);` and `RearLeft->SetDriveTorque(800);`.
 - What's wrong in your simulated code is in the Output Log, at the line of your C++.
-- Before you package the game, set your project's key in **Project Settings > Plugins > PurrNet Cheetah**. It's free on
-  purrnet.dev. Rooms without one work in the editor only.
