@@ -120,6 +120,25 @@ reads the host's.
 
 A menu button that changes the match sends a command instead: [Commands](commands.md).
 
+## What a cheater can send
+
+A player's machine sends its input, so a changed game can send any number. Every machine repairs what comes in before your
+code reads it:
+
+- **Never NaN or infinity**: each becomes 0.
+- **Sticks, triggers and keys stay in range**: each axis from -1 to 1, a trigger from 0 to 1.
+- **What has no range isn't cut**: how far the mouse moved, where it points, and the camera.
+
+The range is each axis's own. W and D held together are `(1, 1)`, which is longer than 1, so limit the length where
+diagonal movement shouldn't be faster. Check rules, like a cooldown or a price, in the match.
+
+**An Input Action is limited by its mappings.** One whose keys, in all your Mapping Contexts, are sticks, triggers, keys and
+buttons gives -1 to 1 an axis. One with the mouse or touch, with a modifier that makes it larger (a Scalar above 1), or set to add its
+keys up (Cumulative) can give any number, and so can one that only your code maps. The build reads this from your assets, so
+rebind while playing to keys of the same kind: a stick's action rebound to the mouse is cut at 1.
+
+**Your own input's fields have no range.** Limit each where you read it.
+
 ## Input Actions and keys
 
 Your simulated code reads **the same Input Actions as any Unreal character's**: mappings, modifiers, triggers and rebinding

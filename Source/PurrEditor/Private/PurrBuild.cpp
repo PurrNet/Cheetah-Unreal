@@ -12,6 +12,7 @@
 #include "Misc/Paths.h"
 #include "Misc/ScopedSlowTask.h"
 #include "PurrAnimBake.h"
+#include "PurrActionLimits.h"
 #include "PurrAnimator.h"
 #include "PurrBodies.h"
 #include "PurrJoints.h"
@@ -69,6 +70,7 @@ namespace
 		const TMap<const AActor*, FString>& Names; // The level's simulated Actors
 		FPurrBodies& Bodies;
 		FPurrAnimBake* Animators = nullptr;        // Where the match has any
+		FPurrActionLimits* Actions = nullptr;
 		TSet<const AActor*> Written;
 		TSet<const AActor*> Pointed;               // ...and then pointed at
 		TArray<const AActor*> Ahead;               // Asked for before it was written
@@ -709,7 +711,8 @@ FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Field
 	TMap<const AActor*, FString> Names;
 	const TUniquePtr<FPurrAnimBake> Animators = Fields.Contains(TEXT("animator")) ? MakeUnique<FPurrAnimBake>(Fields) : nullptr;
 	Bodies.Animators = Animators.Get();
-	FLevelWriter Writer = { Held, Names, Bodies, Animators.Get() };
+	FPurrActionLimits Actions(Fields);
+	FLevelWriter Writer = { Held, Names, Bodies, Animators.Get(), &Actions };
 	Writer.Lives = MoveTemp(Lives);
 	Writer.bPhysics = Fields.Contains(TEXT("physics"));
 	Bodies.bTouches = Fields.Contains(TEXT("touches"));
@@ -776,6 +779,7 @@ FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Field
 	{
 		const UClass* Class = Writer.Classes[i];
 		bBodies |= FPurrBodies::Any(Class);
+		Actions.Take(Class->GetDefaultObject());
 		Declared.Add(Writer.Declare(Class));
 		SayReplicated(Class, Text);
 		Text.Lines.Add(FString::Printf(TEXT("prefab\t%s\t%s"), *Writer.Prefab(Class), *Class->GetPathName()));
@@ -794,7 +798,7 @@ FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Field
 		Writer.Ships.Add(Physics);
 	}
 	Text.Needs = MoveTemp(Writer.Ships);
-	Text.Purr = Out + FString::Join(Declared, TEXT("")) + Bodies.Parts();
+	Text.Purr = Out + FString::Join(Declared, TEXT("")) + Bodies.Parts() + Actions.Text();
 	Text.Files = MoveTemp(Bodies.Files);
 	if (Animators)
 	{
@@ -860,6 +864,7 @@ FString Fill(FLevelWriter& Writer, UWorld* Level, const FString& Head, const TCH
 	for (TActorIterator<ASimulatedActor> Actor(Level); Actor; ++Actor)
 	{
 		Left.Add(*Actor);
+		Writer.Actions->Take(*Actor);
 	}
 	// The same level is the same text, so nothing is built again for it
 	Left.Sort([](const ASimulatedActor& A, const ASimulatedActor& B) { return A.GetName() < B.GetName(); });

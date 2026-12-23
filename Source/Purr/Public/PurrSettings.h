@@ -40,6 +40,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "0", UIMax = "1", Units = "s"))
 	float MaxRewind = 0;
 
+	/** Keeps Unreal's own collision on simulated Actors, beside the match's. Off, many of them cost Unreal far less to move, and your own line traces, overlaps and clicks don't hit them: the match's still do. A component can turn its own back on from BeginPlay, as a ragdoll does. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match")
+	bool bUnrealCollision = true;
+
 	/** The public key of the purrnet.dev project this game's matches are counted for. Empty: rooms for testing alone, which a packaged game's Consensus matches can't open. */
 	UPROPERTY(Config, EditAnywhere, Category = "Online")
 	FString ProjectKey;

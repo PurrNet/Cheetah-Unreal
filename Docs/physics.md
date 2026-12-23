@@ -342,6 +342,39 @@ Set **Project Settings > Plugins > PurrNet Cheetah > Max Rewind** to the seconds
 its Type Kinematic. `Past` has every trace and overlap `Match` has. In a Blueprint: **Match Rewind**, its Past wired to a
 **Match Line Trace By Channel**.
 
+## Unreal's own collision
+
+The match has collision of its own, made from your components'. Unreal's stays on your simulated Actors too, for what
+isn't the match's: your own `LineTraceSingleByChannel`, a component's `OnComponentBeginOverlap`, `OnClicked`, a ragdoll, an
+Unreal Character that isn't simulated.
+
+Unreal keeps it where each Actor goes, which is most of what moving one with a mesh costs. If your game asks only the match
+(`Match::LineTrace`, `ON(Touched)`, `Input::GetHitResultUnderCursor`), turn it off for all simulated Actors: **Project Settings >
+Plugins > PurrNet Cheetah > Unreal Collision**. Your own traces, overlaps and clicks then pass through them, and the match is as it
+was. To keep one Actor's, turn it on again in its `BeginPlay`:
+
+```cpp
+UCLASS()
+class AStatue : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Mesh;
+
+	AStatue()
+	{
+		Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Mesh"));
+		Mesh->SetupAttachment(RootComponent);
+	}
+
+	virtual void BeginPlay() override
+	{
+		Super::BeginPlay();
+		Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);      // this machine's clicks and traces meet it
+	}
+};
+```
+
 ## Where it behaves differently from Unreal
 
 - **Chaos doesn't move a simulated body**, so its materials' combine modes, its Raise Mass to Power and its sub-stepping

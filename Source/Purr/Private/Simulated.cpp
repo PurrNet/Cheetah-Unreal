@@ -1,11 +1,13 @@
 #include "Simulated.h"
 
+#include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/GameInstance.h"
 #include "Hash/CityHash.h"
 #include "PurrMatch.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
+#include "PurrSettings.h"
 #include "PurrWheel.h"
 
 void Purr::OnlySimulated(const TCHAR* What)
@@ -317,6 +319,37 @@ void ASimulatedActor::SetLifeSpan(float)
 	}
 }
 
+// The match has its own collision. With Unreal's off (Project Settings) what the class gives its components goes, and what
+// code gives one from BeginPlay on stays. The editor's Actors keep theirs: the match's shapes are made from it
+void ASimulatedActor::LeaveCollision()
+{
+	const UWorld* World = GetWorld();
+	if (GetDefault<UPurrSettings>()->bUnrealCollision || !World || !World->IsGameWorld())
+	{
+		return;
+	}
+	TInlineComponentArray<UPrimitiveComponent*> Parts(this);
+	for (UPrimitiveComponent* One : Parts)
+	{
+		One->BodyInstance.SetCollisionEnabled(ECollisionEnabled::NoCollision, false);
+		if (One->IsPhysicsStateCreated() && !One->bAlwaysCreatePhysicsState)
+		{
+			One->DestroyPhysicsState();
+		}
+	}
+}
+
+// Before any of them has a body in Unreal's physics
+void ASimulatedActor::PreRegisterAllComponents()
+{
+	Super::PreRegisterAllComponents();
+	if (!bRegistered) // One at rest (PurrUnseen.cpp) registers them again
+	{
+		bRegistered = true;
+		LeaveCollision();
+	}
+}
+
 void ASimulatedActor::PreInitializeComponents()
 {
 	if (Arrive)
@@ -324,6 +357,7 @@ void ASimulatedActor::PreInitializeComponents()
 		Arrive();
 		Arrive = nullptr;
 	}
+	LeaveCollision(); // Of a Blueprint's components, which are made and registered after the class's own
 	Super::PreInitializeComponents();
 }
 

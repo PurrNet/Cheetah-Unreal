@@ -13,3 +13,18 @@ the one every player uses.
 | Max rewind | How many seconds back physics queries can look, for lag compensation ([Physics](physics.md)). `0` keeps no collider history |
 | Host migration | When the host leaves, another player's machine takes the match over ([Where a match is played](network.md#when-the-host-leaves)). It can only restore what that player could see, so leave it off in a game that hides state from players ([Visibility](visibility.md)) |
 | Authenticator | Who may join ([Who may join a match](who-joins.md)). Without one, anyone can join |
+
+**Project Settings > Plugins > PurrNet Cheetah**. The next Play or package has a change:
+
+| Setting | What it is | Default |
+|---|---|---|
+| **Tick Rate** | Tick rate. `Match::DeltaTime()` is one tick | `60` |
+| **Max Players** | Max players | `4` |
+| **Host Migration** | Host migration. It works with **Hosting Mode** at **Player Hosted** | off |
+| **Max Rewind** | Max rewind, in seconds | `0` |
+| **Unreal Collision** | Simulated Actors keep Unreal's own collision, beside the match's. Turn it off for a crowd that moves ([Unreal's own collision](physics.md#unreals-own-collision)) | on |
+| **Authenticator** | Who may join: your `UMatchAuthenticator` class | anyone can join |
+| **Desync Check** | Runs each tick again to find what doesn't agree ([the desync check](testing.md#find-what-doesnt-agree-the-desync-check)) | off |
+
+**Unreal Collision** and **Desync Check** are each machine's own: players can differ in them. Clients keep up by rollback: a
+client guesses others' inputs and runs ticks again when a guess was wrong.

@@ -3,6 +3,8 @@
 #include "DirectoryWatcherModule.h"
 #include "Editor.h"
 #include "IDirectoryWatcher.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PurrBuild.h"
@@ -19,6 +21,18 @@ void FPurrReload::Begin(const FString& Level)
 	Built = Level;
 	const auto Touch = [this] { Changed = FPlatformTime::Seconds(); };
 	Compiled = GEditor->OnBlueprintCompiled().AddLambda(Touch);
+	// How far an action's value goes is by its keys (FPurrActionLimits), whose modifiers are in either
+	Mapped = FCoreUObjectDelegates::OnObjectPropertyChanged.AddLambda([Touch](UObject* Of, FPropertyChangedEvent&)
+	{
+		for (; Of; Of = Of->GetOuter())
+		{
+			if (Of->IsA<UInputAction>() || Of->IsA<UInputMappingContext>())
+			{
+				Touch();
+				return;
+			}
+		}
+	});
 	Watched = FPurrBuild::SourceFolder();
 	if (IDirectoryWatcher* Watcher = FModuleManager::LoadModuleChecked<FDirectoryWatcherModule>(TEXT("DirectoryWatcher")).Get(); Watcher && FPaths::DirectoryExists(Watched))
 	{
@@ -45,6 +59,8 @@ void FPurrReload::End()
 	Built.Reset();
 	bStale = false;
 	Changed = 0;
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(Mapped);
+	Mapped.Reset();
 	if (Compiled.IsValid() && GEditor)
 	{
 		GEditor->OnBlueprintCompiled().Remove(Compiled);

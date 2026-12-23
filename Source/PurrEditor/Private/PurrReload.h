@@ -6,7 +6,7 @@
 class FPurrBuildRun;
 class FPurrLevel;
 
-/** While Play runs a match, builds it again as the project's C++ is saved or a Blueprint compiled, and the match goes on in it. */
+/** While Play runs a match, builds it again as the project's C++ is saved, a Blueprint compiled or an Input Action mapped otherwise, and the match goes on in it. */
 class FPurrReload
 {
 public:
@@ -23,7 +23,7 @@ private:
 	bool Follow(float);
 
 	FTSTicker::FDelegateHandle Ticker;
-	FDelegateHandle Saved, Compiled;
+	FDelegateHandle Saved, Compiled, Mapped;
 	FString Watched, Built;
 	bool bStale = false; // The last build failed
 	double Changed = 0; // When something last was, until it's built. Files come a few at a time

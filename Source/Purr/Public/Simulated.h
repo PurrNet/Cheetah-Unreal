@@ -697,12 +697,15 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Cheetah", meta = (DisplayName = "On Player Left (Simulated)"))
 	void OnPlayerLeft(FPlayerID Player);
 
+	virtual void PreRegisterAllComponents() override;
 	virtual void PreInitializeComponents() override;
 
 protected:
 	virtual void RegisterActorTickFunctions(bool bRegister) override;
 
 private:
+	void LeaveCollision();
+
 	// What a Blueprint's event with a Match Command node is made of (K2Node_MatchCommand.cpp)
 	UFUNCTION(BlueprintCallable, CustomThunk, Category = "Cheetah", meta = (BlueprintInternalUseOnly = "true", CustomStructureParam = "Value"))
 	void AddToDrawnCommand(const int32& Value);
@@ -717,6 +720,7 @@ private:
 	uint64 Birth = 0, Lineage = 0; // The entity it shows
 	bool bMine = false;
 	bool bIdle = false; // It has no Tick (FPurrMirror::Quiet)
+	bool bRegistered = false; // Its components were registered once
 	bool bResting = false; // The level's, while this machine isn't shown it (PurrUnseen.cpp)
 	struct FPaused
 	{

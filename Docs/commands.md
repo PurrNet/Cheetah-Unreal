@@ -15,6 +15,9 @@ Every command says who may send it:
 
 A command with neither is refused.
 
+A number a player sends is never NaN or infinity, and otherwise it's whatever they sent: check it, as `Rename` checks its
+text below.
+
 In a Blueprint, a command is a Custom Event with a **Match Command** node right after it, where **With Sender** or
 **With Ownership** is ticked. Calling the event sends it.
 
