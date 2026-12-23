@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PURR_UNREAL_VERSION 19u
+#define PURR_UNREAL_VERSION 20u
 
 typedef struct purr_unreal_match purr_unreal_match;
 
@@ -26,6 +26,8 @@ typedef struct purr_unreal_status {
     uint16_t match; // The match this machine is in or last was, counted: another once one is started, joined or taken over
     char room[256];    // "" for none
     char message[256]; // Why the last match ended, where something was said
+    uint32_t delay_ticks, purr_pad;     // Ticks this machine's input waits before it's used
+    uint64_t sent_bytes, received_bytes; // Over networks so far
 } purr_unreal_status;
 
 typedef struct purr_unreal_entity {
@@ -190,6 +192,8 @@ typedef struct purr_unreal_api {
     const char *(*last_error)(const purr_unreal_match *match);
     void (*status)(const purr_unreal_match *match, purr_unreal_status *out);
     void (*log)(purr_unreal_match *match, purr_unreal_said said, void *user);
+    // The players in the match the last frame showed, by number, the lowest first: how many, and the first `room` of them
+    uint32_t (*players)(const purr_unreal_match *match, uint32_t *numbers, uint32_t room);
 
     // What the last frame showed. A row is an entity's place in it, until the next frame
     uint32_t (*entity_count)(const purr_unreal_match *match);
@@ -263,6 +267,11 @@ typedef struct purr_unreal_api {
 
     // Each tick made again, and one that comes out otherwise logged as an error (notes/desync.md). Off at first
     void (*desync_check)(purr_unreal_match *match, bool on);
+
+    // Where the match's time goes, as purr/embed.h has it: timed while it's on, off at first. The bytes are laid out as
+    // purr_embed_profile_of says, hold until the next call, and are NULL before the first frame
+    void (*profile)(purr_unreal_match *match, bool on);
+    const uint8_t *(*profile_of)(purr_unreal_match *match, uint32_t *size);
 
     // Who may join, where the game has a check of its own, as purr/embed.h has it ("Who the players are"): on, both are
     // asked for after each frame. A proof's bytes hold until the next call. An answer with no account turns the player

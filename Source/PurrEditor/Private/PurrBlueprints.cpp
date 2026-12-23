@@ -36,6 +36,9 @@ namespace
 	// The nodes that show an error or a warning of the last build's, for the next to take back
 	TArray<TWeakObjectPtr<UEdGraphNode>> Marked;
 
+	// Each file's lines as they were last written, by the node each is of (NodeAt)
+	TMap<FString, TArray<TWeakObjectPtr<const UEdGraphNode>>> LastWritten;
+
 	UBlueprint* BlueprintOf(const UClass* Class)
 	{
 		return Purr::IsSimulated(Class) || FPurrBlueprints::IsLibrary(Class) ? Cast<UBlueprint>(Class->ClassGeneratedBy) : nullptr;
@@ -604,6 +607,17 @@ bool FPurrBlueprints::Write(UWorld* Level, const FString& Folder)
 			bFailed = true;
 			UE_LOG(LogPurr, Error, TEXT("Can't write %s. Check that the disk has room and the folder isn't read-only."), *(Folder / Name));
 		}
+		TArray<TWeakObjectPtr<const UEdGraphNode>>& Lines = LastWritten.Add(Name);
+		for (const FFrom& Line : Written[Name])
+		{
+			Lines.Add(Line.Node);
+		}
 	}
 	return !bFailed;
+}
+
+const UEdGraphNode* FPurrBlueprints::NodeAt(const FString& File, int32 Line)
+{
+	const TArray<TWeakObjectPtr<const UEdGraphNode>>* Lines = LastWritten.Find(File);
+	return Lines && Lines->IsValidIndex(Line - 1) ? (*Lines)[Line - 1].Get() : nullptr;
 }

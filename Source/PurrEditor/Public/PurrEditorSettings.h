@@ -22,4 +22,8 @@ public:
 	/** How much of a match the Time Travel window can go back through. 0 keeps none of it. */
 	UPROPERTY(Config, EditAnywhere, Category = "Time Travel", meta = (ClampMin = 0, ClampMax = 120, Units = "s"))
 	float KeepSeconds = 10;
+
+	/** The Profiler window's Record button, as it was left. */
+	UPROPERTY(Config)
+	bool bRecordProfile = true;
 };

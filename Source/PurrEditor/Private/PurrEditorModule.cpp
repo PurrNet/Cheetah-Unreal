@@ -17,6 +17,9 @@
 #include "PurrShared.h"
 #include "PurrToolchain.h"
 #include "PurrMatch.h"
+#include "SPurrProfiler.h"
+#include "SPurrSchedule.h"
+#include "SPurrStatus.h"
 #include "SPurrTravel.h"
 #include "ToolMenus.h"
 #include "Framework/Application/SlateApplication.h"
@@ -47,10 +50,10 @@ public:
 		}
 		if (!IsRunningCommandlet() && FSlateApplication::IsInitialized())
 		{
-			FGlobalTabmanager::Get()->RegisterNomadTabSpawner(SPurrTravel::Tab, FOnSpawnTab::CreateLambda([](const FSpawnTabArgs&)
-			{
-				return SNew(SDockTab).TabRole(NomadTab)[SNew(SPurrTravel)];
-			})).SetDisplayName(LOCTEXT("TimeTravel", "Cheetah Time Travel")).SetMenuType(ETabSpawnerMenuType::Hidden);
+			Window<SPurrStatus>(LOCTEXT("Match", "Cheetah Match"));
+			Window<SPurrTravel>(LOCTEXT("TimeTravel", "Cheetah Time Travel"));
+			Window<SPurrProfiler>(LOCTEXT("Profiler", "Cheetah Profiler"));
+			Window<SPurrSchedule>(LOCTEXT("Schedule", "Cheetah Schedule"));
 			UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FPurrEditorModule::Menus));
 		}
 	}
@@ -64,7 +67,10 @@ public:
 		UToolMenus::UnregisterOwner(this);
 		if (FSlateApplication::IsInitialized())
 		{
-			FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(SPurrTravel::Tab);
+			for (const FName& Tab : { SPurrStatus::Tab, SPurrTravel::Tab, SPurrProfiler::Tab, SPurrSchedule::Tab })
+			{
+				FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(Tab);
+			}
 		}
 		FCoreUObjectDelegates::OnObjectPropertyChanged.RemoveAll(this);
 		FEditorDelegates::PreBeginPIE.RemoveAll(this);
@@ -81,13 +87,27 @@ public:
 	}
 
 private:
+	template <typename T>
+	static void Window(const FText& Name)
+	{
+		FGlobalTabmanager::Get()->RegisterNomadTabSpawner(T::Tab, FOnSpawnTab::CreateLambda([](const FSpawnTabArgs&)
+		{
+			return SNew(SDockTab).TabRole(NomadTab)[SNew(T)];
+		})).SetDisplayName(Name).SetMenuType(ETabSpawnerMenuType::Hidden);
+	}
+
 	void Menus()
 	{
 		const FToolMenuOwnerScoped Owner(this);
 		FToolMenuSection& Section = UToolMenus::Get()->ExtendMenu("LevelEditor.MainMenu.Tools")->FindOrAddSection("PurrNet", LOCTEXT("PurrNet", "PurrNet"));
-		Section.AddMenuEntry("TimeTravel", LOCTEXT("TimeTravel", "Cheetah Time Travel"),
-			LOCTEXT("TimeTravelTip", "Pause the match, step it, go back through its last seconds and record it"), FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.Clock"),
-			FUIAction(FExecuteAction::CreateLambda([] { FGlobalTabmanager::Get()->TryInvokeTab(SPurrTravel::Tab); })));
+		const auto Opens = [&Section](const FName Entry, const FText& Name, const FText& Tip, const FName Icon, const FName Tab)
+		{
+			Section.AddMenuEntry(Entry, Name, Tip, FSlateIcon(FAppStyle::GetAppStyleSetName(), Icon), FUIAction(FExecuteAction::CreateLambda([Tab] { FGlobalTabmanager::Get()->TryInvokeTab(Tab); })));
+		};
+		Opens("Match", LOCTEXT("Match", "Cheetah Match"), LOCTEXT("MatchTip", "Host or join a match, and see who is in it and what it sends"), "Icons.Info", SPurrStatus::Tab);
+		Opens("TimeTravel",LOCTEXT("TimeTravel", "Cheetah Time Travel"), LOCTEXT("TimeTravelTip", "Pause the match, step it, go back through its last seconds and record it"), "Icons.Recent", SPurrTravel::Tab);
+		Opens("Profiler", LOCTEXT("Profiler", "Cheetah Profiler"), LOCTEXT("ProfilerTip", "See how long each system and view of the match takes"), "AssetEditor.ToggleStats", SPurrProfiler::Tab);
+		Opens("Schedule", LOCTEXT("Schedule", "Cheetah Schedule"), LOCTEXT("ScheduleTip", "See the order the match's systems run in each tick, and why"), "Icons.BulletPoint", SPurrSchedule::Tab);
 		Section.AddSubMenu("DedicatedServer", LOCTEXT("DedicatedServer", "Build Dedicated Server"),
 			LOCTEXT("DedicatedServerTip", "Build this level's match as a server program of its own, with no Unreal in it"),
 			FNewToolMenuDelegate::CreateLambda([](UToolMenu* Menu)

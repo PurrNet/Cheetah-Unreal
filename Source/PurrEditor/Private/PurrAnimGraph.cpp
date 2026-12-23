@@ -1,3 +1,4 @@
+#include "PurrAnimGraph.h"
 #include "PurrAnimReader.h"
 
 #include "AnimGraphNode_ApplyAdditive.h"

@@ -27,6 +27,8 @@ public:
 	static bool IsLibrary(const UClass* Class);
 	/** Says it of a node, in its Blueprint too. */
 	static void SayOf(const UEdGraphNode* Node, const FString& Why, bool bError);
+	/** The node a line was last written of, by the file's name. Null where it was none's, or this editor didn't write it. */
+	static const UEdGraphNode* NodeAt(const FString& File, int32 Line);
 
 private:
 	friend struct FPurrGraphWriter;

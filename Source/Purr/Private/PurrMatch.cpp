@@ -21,6 +21,7 @@
 #include "PurrMirror.h"
 #include "PurrModule.h"
 #include "PurrSettings.h"
+#include "Serialization/MemoryReader.h"
 #include "Simulated.h"
 
 namespace
@@ -77,6 +78,9 @@ bool UPurrMatch::Start(const FString& Folder)
 		Given->Again();
 	}
 	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	bProfiling = false;
+	ProfiledFrames = 0;
+	ProfiledFrameMs = ProfiledShowMs = 0;
 	Mirror = MakeShared<FPurrMirror>(World, Place);
 	MatchFolder = Place;
 	StartedIn = World;
@@ -566,7 +570,15 @@ void UPurrMatch::Advance(float DeltaSeconds)
 		ReadLevels(); // A build that couldn't go on with the last one's match
 		SayOpening(Api);
 	}
+	if (bProfiling != bProfiled)
+	{
+		bProfiling = bProfiled;
+		Api.profile(Match, bProfiling);
+	}
+	const bool bTimed = bProfiling; // No clock is read otherwise
+	const double Began = bTimed ? FPlatformTime::Seconds() : 0;
 	const bool bRead = Api.frame(Match, DeltaSeconds, float(Screen.X), float(Screen.Y), &Devices);
+	const double Shows = bTimed ? FPlatformTime::Seconds() : 0;
 #if !UE_BUILD_SHIPPING
 	// A live edit can add, rename or remove commands. Keep Unreal's completion list in sync.
 	if (const uint64 CurrentBuild = Api.build(Match); CurrentBuild && CurrentBuild != ConsoleBuild)
@@ -605,10 +617,16 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	}
 
 	// While a level opens, its Actors wait for it
-	if (const TSharedPtr<FPurrMirror> Shows = Mirror; !FollowLevel(Api)) // What its Actors do may stop the match
+	if (const TSharedPtr<FPurrMirror> Its = Mirror; !FollowLevel(Api)) // What its Actors do may stop the match
 	{
 		FollowStreams(Api); // ...and a streamed level's wait for it
-		Shows->Update(Api, Match, [this](uint32 Row, FTransform& Place) { return PlaceOfRow(Row, Place); });
+		Its->Update(Api, Match, [this](uint32 Row, FTransform& Place) { return PlaceOfRow(Row, Place); });
+	}
+	if (bTimed)
+	{
+		ProfiledFrames++;
+		ProfiledFrameMs += (Shows - Began) * 1000;
+		ProfiledShowMs += (FPlatformTime::Seconds() - Shows) * 1000;
 	}
 
 	if (Match)
@@ -745,6 +763,50 @@ void UPurrMatch::FollowStreams(const purr_unreal_api& Api)
 }
 
 float UPurrMatch::KeepSeconds = 0;
+bool UPurrMatch::bProfiled = false;
+
+// purr/embed.h lays it out, by purr_embed_profile_of
+bool UPurrMatch::ReadProfile(FPurrProfile& Out) const
+{
+	uint32 Size = 0;
+	const uint8* Bytes = Match && ProfiledFrames ? Native().profile_of(Match, &Size) : nullptr;
+	if (!Bytes)
+	{
+		return false;
+	}
+	FMemoryReaderView Ar(TConstArrayView<uint8>(Bytes, int32(Size)));
+	uint32 Version = 0, Systems = 0, Views = 0;
+	Out = FPurrProfile();
+	Ar << Version << Out.Ticks << Out.SystemsMs << Out.AfterMs << Systems << Views;
+	const auto Text = [&Ar, Bytes](FString& To)
+	{
+		uint16 Count = 0;
+		Ar << Count;
+		const int64 At = Ar.Tell();
+		if (Ar.IsError() || At + Count > Ar.TotalSize())
+		{
+			Ar.SetError();
+			return;
+		}
+		To = FString::ConstructFromPtrSize(reinterpret_cast<const UTF8CHAR*>(Bytes + At), Count);
+		Ar.Seek(At + Count);
+	};
+	for (uint32 i = 0; Version == 1 && i < Systems + Views && !Ar.IsError(); i++)
+	{
+		FPurrProfileRow& Row = (i < Systems ? Out.Systems : Out.Views).AddDefaulted_GetRef();
+		uint32 Line = 0, Column = 0;
+		Ar << Row.Revision << Row.Runs << Row.Ms << Row.LastMs << Line << Column;
+		Row.Line = int32(Line);
+		Text(Row.Name);
+		Text(Row.File);
+	}
+	Ar << Out.TicksAgain << Out.AgainMs;
+	Out.At = FPlatformTime::Seconds();
+	Out.Frames = ProfiledFrames;
+	Out.FrameMs = ProfiledFrameMs;
+	Out.ShowMs = ProfiledShowMs;
+	return Version == 1 && !Ar.IsError();
+}
 
 void UPurrMatch::KeepTicks(float Seconds)
 {
@@ -1019,6 +1081,34 @@ purr_unreal_status UPurrMatch::StatusNow() const
 		Native().status(Match, &Status);
 	}
 	return Status;
+}
+
+FPurrStatus UPurrMatch::ReadStatus() const
+{
+	const purr_unreal_status Now = StatusNow();
+	FPurrStatus Out;
+	Out.State = EPurrSessionState(Now.state);
+	Out.bServer = Now.server != 0;
+	Out.bOpen = Now.open != 0;
+	Out.Consensus = Now.consensus;
+	Out.Match = Now.match;
+	Out.Player = int32(Now.player);
+	Out.PingMs = int32(Now.ping_ms);
+	Out.Tick = int32(Now.predicted_tick);
+	Out.Confirmed = int32(Now.verified_tick);
+	Out.DelayTicks = int32(Now.delay_ticks);
+	Out.Again = Now.again_ticks;
+	Out.Desyncs = Now.resyncs;
+	Out.Sent = Now.sent_bytes;
+	Out.Received = Now.received_bytes;
+	Out.Room = UTF8_TO_TCHAR(Now.room);
+	Out.Message = UTF8_TO_TCHAR(Now.message);
+	if (Match)
+	{
+		Out.Players.SetNumZeroed(int32(Native().players(Match, nullptr, 0)));
+		Native().players(Match, reinterpret_cast<uint32_t*>(Out.Players.GetData()), uint32(Out.Players.Num()));
+	}
+	return Out;
 }
 
 int32 UPurrMatch::GetTick() const

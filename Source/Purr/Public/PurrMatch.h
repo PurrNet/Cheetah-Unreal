@@ -113,6 +113,41 @@ struct FPurrTravel
 	bool IsPaused() const { return State == EState::Paused || (State == EState::Replay && !bPlaying); }
 };
 
+/** Where this machine is with its match, and what the match counts. */
+struct FPurrStatus
+{
+	EPurrSessionState State = EPurrSessionState::Offline;
+	bool bServer = false, bOpen = false; // This machine runs it, and others can join it
+	uint8 Consensus = 0;                 // 1 while a Consensus room opens, 2 in one
+	uint16 Match = 0;                    // Which: another once one is started, joined or taken over
+	int32 Player = 0, PingMs = 0, Tick = 0, Confirmed = 0, DelayTicks = 0;
+	uint32 Again = 0, Desyncs = 0;       // Ticks run again after a correction, and worlds sent again, in this match so far
+	uint64 Sent = 0, Received = 0;       // Bytes
+	FString Room, Message;               // The message: why the last match ended, or why there is no room
+	TArray<int32> Players;               // Who is in it, the lowest number first
+};
+
+/** A system of the tick, or a view of the frame, as the match timed it. */
+struct FPurrProfileRow
+{
+	FString Name, File; // As purr has them
+	int32 Line = 0;
+	uint64 Revision = 0; // Another once the row is another declaration's, after a reload
+	uint64 Runs = 0;
+	double Ms = 0, LastMs = 0; // All its runs together, and the last
+};
+
+/** Where a match's time went, each number added up from its start: a reader takes two and subtracts. */
+struct FPurrProfile
+{
+	double At = 0; // FPlatformTime::Seconds() as it was read
+	uint32 Ticks = 0, TicksAgain = 0;             // The second are those among them run again after a correction
+	double SystemsMs = 0, AfterMs = 0, AgainMs = 0; // After: adds, removes, handlers and tasks, which follow a tick's systems
+	uint32 Frames = 0;               // Of Unreal's, while it's timed
+	double FrameMs = 0, ShowMs = 0;  // What those spent in the match, and then on the Actors that show it
+	TArray<FPurrProfileRow> Systems, Views;
+};
+
 /**
  * The match this game instance runs: started from the build purr made of the project's simulated code, stepped every
  * frame, its entities' places put on the Actors that show them.
@@ -308,6 +343,13 @@ public:
 	/** How long every match keeps its ticks from its start. The editor sets it. */
 	static float KeepSeconds;
 
+	/** Whether matches time their systems and views: the editor's Profiler window sets it (notes/unreal/profiler-window.md). */
+	static bool bProfiled;
+	/** What was timed since the match started. False where nothing was. */
+	bool ReadProfile(FPurrProfile& Out) const;
+	/** For the editor's Match window (notes/unreal/match-window.md). */
+	FPurrStatus ReadStatus() const;
+
 	/**
 	 * Registers a build with the project a Consensus room is of, for a match whose room waits for it: the editor's to set,
 	 * null in a packaged game. Build is its simulation's ID, and Then takes why it couldn't be, or nothing.
@@ -343,6 +385,9 @@ public:
 	void Answer(uint64 Player, const FString& Account, const FString& Message);
 
 private:
+	bool bProfiling = false; // This match was told to
+	uint32 ProfiledFrames = 0;
+	double ProfiledFrameMs = 0, ProfiledShowMs = 0;
 	uint64 ViewFrame = 0;
 	bool ColumnBytes(const ANSICHAR* Component, const ANSICHAR* Field, uint32 Size, const uint8*& Data, int32& Count, uint32& Stride) const;
 	void Authenticate();
