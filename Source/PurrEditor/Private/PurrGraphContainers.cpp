@@ -21,8 +21,9 @@ bool FPurrGraphWriter::CanKey(const FEdGraphPinType& Type)
 {
 	const FName Kind = Type.PinCategory;
 	const UScriptStruct* Struct = Cast<UScriptStruct>(Type.PinSubCategoryObject.Get());
+	const FString Name = Kind == S::PC_Struct && Struct ? Struct->GetStructCPPName() : FString();
 	return Kind == S::PC_Int || Kind == S::PC_Int64 || Kind == S::PC_Byte || Kind == S::PC_Enum || Kind == S::PC_String || Kind == S::PC_Object
-		|| (Kind == S::PC_Struct && Struct && Struct->GetStructCPPName() == TEXT("FPlayerID"));
+		|| Name == TEXT("FPlayerID") || Name == TEXT("FIntPoint") || Name == TEXT("FIntVector");
 }
 
 // What a loop goes through. A Make node's has no type of its own there, so a local says it

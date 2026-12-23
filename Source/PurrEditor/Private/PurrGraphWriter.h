@@ -8,6 +8,7 @@ class UEdGraphPin;
 class UK2Node_CallFunction;
 class UK2Node_MatchCommand;
 class UK2Node_MatchEvent;
+class UK2Node_MatchViewCall;
 class UK2Node_StateMachine;
 
 /** One simulated graph of a Blueprint as a C++ method: each node that runs is a line, each value it takes an expression. */
@@ -21,6 +22,8 @@ struct FPurrGraphWriter
 	TArray<FLine> Event(const UEdGraphNode* Node, const FString& Head, const FString& Tail = {});
 	/** An event with a Match Command node after it. */
 	TArray<FLine> Command(const UK2Node_MatchCommand* Node);
+	/** An event with a Match View Call node after it, which this machine runs in Unreal: its declaration alone. */
+	TArray<FLine> Shown(const UK2Node_MatchViewCall* Node);
 	/** One this machine runs in Unreal: its declaration alone. */
 	TArray<FLine> Heard(const UK2Node_MatchEvent* Node, const FString& Head);
 	/** Over: the C++ native event it overrides, which C++ names Name_Implementation, or null. */
@@ -47,6 +50,11 @@ private:
 	void Run(const UEdGraphPin* Exec, const FStops& Stops);
 	void RunBlock(const UEdGraphNode* Node, const UEdGraphPin* Exec, const FStops& Stops);
 	void RunCall(const UK2Node_CallFunction* Call);
+	void RunTrace(const UK2Node_CallFunction* Call);
+	void RunAsked(const UK2Node_CallFunction* Node, const TCHAR* Form);
+	FString Asked(const UK2Node_CallFunction* Node);
+	bool Chosen(const UEdGraphPin* Channel, FString& Out);
+	FString Sized(const UK2Node_CallFunction* Call);
 	void RunOpenLevel(const UK2Node_CallFunction* Node, bool bSoft);
 	void RunStream(const UK2Node_CallFunction* Node);
 	static FString LevelOn(const UEdGraphPin* Level, bool bSoft);

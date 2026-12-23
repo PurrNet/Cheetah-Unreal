@@ -16,6 +16,8 @@ public:
 	~FPurrInput();
 	void Read(const purr_unreal_api& Api, const APlayerController* Player, purr_unreal_input& Out);
 
+	/** This machine's camera, and what simulated code asks of its screen, given to the match. Before each frame of it. */
+	void ReadScreen(const purr_unreal_api& Api, purr_unreal_match* Match, const APlayerController* Player, const FVector2D& Screen);
 	/** The player's Enhanced Input actions that simulated code reads, given to the match. Before each frame of it. */
 	void ReadActions(const purr_unreal_api& Api, purr_unreal_match* Match, const APlayerController* Player, UWorld* World);
 	/** After a frame, with the tick it came to. */
@@ -34,8 +36,22 @@ private:
 		bool bHeld = false;  // At any time since the last tick, so none is lost
 		bool bWarned = false;
 	};
+	void Renew(const purr_unreal_api& Api, const purr_unreal_match* Match); // Another build has its fields elsewhere
 	void Learn(const purr_unreal_api& Api, const purr_unreal_match* Match);
 	const UInputAction* AssetOf(FAction& Action, UWorld* World);
+
+	struct FSentCamera // The Purr's PurrCameraSent, which every input carries (notes/player-camera.md)
+	{
+		int32 Position[3] = {}; // In tenths of a millimeter
+		int32 Angles[3] = {};   // Down, right and left, in 1/16777216 of a turn, unwrapped so a turn past 360 degrees is a small change
+		int32 FieldOfView = 0;  // Up and down, in hundredths of a degree
+		int32 Aspect = 0;       // In 1/10000
+		int32 Near = 0, Far = 0, Size = 0; // In millimeters; half its height, where it has no perspective
+		uint8 bOrthographic = 0, Pad[3] = {};
+	};
+	FSentCamera Camera; // The last there was
+	uint32 CameraType = PURR_UNREAL_NONE;
+	uint32 ScreenType = PURR_UNREAL_NONE, Mouse = PURR_UNREAL_NONE, Pointing = PURR_UNREAL_NONE, Size = PURR_UNREAL_NONE, Control = PURR_UNREAL_NONE; // UnrealScreen's fields
 
 	TArray<FAction> Actions;
 	uint64 Build = 0;

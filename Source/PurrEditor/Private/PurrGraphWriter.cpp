@@ -15,15 +15,20 @@
 #include "K2Node_FunctionResult.h"
 #include "K2Node_IfThenElse.h"
 #include "K2Node_MacroInstance.h"
+#include "K2Node_MakeArray.h"
 #include "K2Node_MapForEach.h"
 #include "K2Node_SetForEach.h"
 #include "K2Node_MatchCommand.h"
 #include "K2Node_MatchEvent.h"
+#include "K2Node_MatchViewCall.h"
 #include "K2Node_StateMachine.h"
 #include "K2Node_SwitchEnum.h"
 #include "K2Node_VariableSet.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet2/BlueprintEditorUtils.h"
+#include "PurrGraphForms.h"
 #include "PurrNames.h"
+#include "PurrNodes.h"
 #include "UObject/SoftObjectPath.h"
 #include "Simulated.h"
 
@@ -304,6 +309,102 @@ const UEdGraphPin* FPurrGraphWriter::RunMacro(const UEdGraphNode* Node, const FS
 	return Next(FindOut(Node, TEXT("Completed")));
 }
 
+// What a node of a shape says of its size, as the call has it after where it is
+FString FPurrGraphWriter::Sized(const UK2Node_CallFunction* Node)
+{
+	FString Out;
+	for (const TCHAR* Size : { TEXT("Radius"), TEXT("HalfHeight"), TEXT("Extent"), TEXT("HalfSize"), TEXT("Orientation") })
+	{
+		Out += Node->FindPin(FName(Size)) ? TEXT(", ") + In(Node, Size) : FString();
+	}
+	return Out;
+}
+
+// What a trace or an overlap asks: the match as it is, or the past wired to it
+FString FPurrGraphWriter::Asked(const UK2Node_CallFunction* Node)
+{
+	const UEdGraphPin* Rewound = Node->FindPinChecked(TEXT("Past"));
+	return Past(Rewound) ? In(Rewound) + TEXT(".") : FString(TEXT("Match::"));
+}
+
+// The channel chosen on a node, false after an error
+bool FPurrGraphWriter::Chosen(const UEdGraphPin* Channel, FString& Out)
+{
+	if (Channel->LinkedTo.Num())
+	{
+		Fail(Channel->GetOwningNode(), TEXT("Choose the Channel on the node: the match's build reads it."));
+		return false;
+	}
+	Out = Channel->DefaultValue.IsEmpty() ? FString(TEXT("ECC_Visibility")) : Channel->DefaultValue;
+	return true;
+}
+
+// What asks the player's screen, or for the past: its outputs are the call's own
+void FPurrGraphWriter::RunAsked(const UK2Node_CallFunction* Node, const TCHAR* Form)
+{
+	FString Call = Form;
+	for (const UEdGraphPin* Pin : Node->Pins)
+	{
+		const FString Hole = TEXT("{") + Pin->PinName.ToString() + TEXT("}");
+		if (IsExec(Pin) || Pin->ParentPin || !Call.Contains(Hole))
+		{
+			continue;
+		}
+		FString With;
+		if (Pin->PinName != TEXT("Channel"))
+		{
+			With = Pin->Direction == EGPD_Output ? Keep(Pin) : In(Pin);
+		}
+		else if (!Chosen(Pin, With))
+		{
+			return;
+		}
+		Call.ReplaceInline(*Hole, *With);
+	}
+	const UEdGraphPin* Return = Node->FindPin(S::PN_ReturnValue, EGPD_Output);
+	Put(Node, (Return ? Keep(Return) + TEXT(" = ") : FString()) + Call + TEXT(";"));
+}
+
+// Match Line Trace By Channel, Match Multi Box Trace For Objects and the rest: the call of the same name, which the match's
+// build reads the channel or the kinds of object of
+void FPurrGraphWriter::RunTrace(const UK2Node_CallFunction* Node)
+{
+	const UEdGraphPin* Ignore = Node->FindPinChecked(TEXT("Ignore"));
+	const UEdGraphPin* Hit = Node->FindPin(TEXT("Hits"), EGPD_Output);
+	const UEdGraphPin* Channel = Node->FindPin(TEXT("Channel"));
+	const UEdGraphPin* Kinds = Node->FindPin(TEXT("ObjectTypes"));
+	FString Objects, Which;
+	if (Channel && !Chosen(Channel, Which))
+	{
+		return;
+	}
+	if (Kinds)
+	{
+		const UEdGraphPin* From = Past(Kinds);
+		const UK2Node_MakeArray* Array = From ? Cast<UK2Node_MakeArray>(From->GetOwningNode()) : nullptr;
+		for (const UEdGraphPin* One : Array ? Array->Pins : TArray<UEdGraphPin*>())
+		{
+			const int64 Value = One->Direction != EGPD_Input || One->LinkedTo.Num() ? INDEX_NONE : StaticEnum<EObjectTypeQuery>()->GetValueByNameString(One->DefaultValue);
+			const ECollisionChannel Is = Value == INDEX_NONE ? ECC_MAX : UEngineTypes::ConvertToCollisionChannel(EObjectTypeQuery(Value));
+			if (One->Direction == EGPD_Input && Is >= ECC_OverlapAll_Deprecated)
+			{
+				Objects.Empty();
+				break;
+			}
+			Objects += One->Direction == EGPD_Input ? (Objects.IsEmpty() ? TEXT("") : TEXT(" | ")) + FString::Printf(TEXT("ECC_TO_BITFIELD(%s)"), *StaticEnum<ECollisionChannel>()->GetNameStringByValue(Is)) : FString();
+		}
+		if (Objects.IsEmpty())
+		{
+			Fail(Node, TEXT("Wire a Make Array to Object Types and choose the kinds of object on it, with no wires to them: the match's build reads them."));
+			return;
+		}
+	}
+	const FString By = Past(Ignore) ? In(Ignore) : FString(TEXT("this"));
+	const FString Into = Keep(Hit ? Hit : Node->FindPinChecked(TEXT("Hit")));
+	Put(Node, Keep(Given(Node)) + TEXT(" = ") + Asked(Node) + Node->FunctionReference.GetMemberName().ToString().RightChop(5) + TEXT("(") + Into + TEXT(", ") + In(Node, TEXT("Start")) + TEXT(", ") + In(Node, TEXT("End")) + Sized(Node)
+		+ (Kinds ? TEXT(", ") + Objects : FString()) + TEXT(", ") + By + (Channel ? TEXT(", ") + Which : FString()) + TEXT(");"));
+}
+
 void FPurrGraphWriter::RunCall(const UK2Node_CallFunction* Node)
 {
 	const FName Name = Node->FunctionReference.GetMemberName();
@@ -323,27 +424,20 @@ void FPurrGraphWriter::RunCall(const UK2Node_CallFunction* Node)
 		Put(Node, TEXT("UE_LOG(LogTemp, Display, TEXT(\"%s\"), *(") + In(Node, TEXT("InString")) + TEXT("));"));
 		return;
 	}
-	if (Name == TEXT("MatchLineTrace") || Name == TEXT("MatchSphereTrace"))
+	if (const UFunction* Function = Node->GetTargetFunction(); Function && Function->GetOwnerClass() == UPurrMatchNodes::StaticClass() && (Function->FindPropertyByName(TEXT("Hit")) || Function->FindPropertyByName(TEXT("Hits"))))
 	{
-		const UEdGraphPin* Channel = Node->FindPinChecked(TEXT("Channel"));
-		const UEdGraphPin* Ignore = Node->FindPinChecked(TEXT("Ignore"));
-		const bool bBall = Name == TEXT("MatchSphereTrace");
-		if (Channel->LinkedTo.Num())
-		{
-			Fail(Node, TEXT("Choose the Channel on the node: the match's build reads it."));
-		}
-		const FString Wide = bBall ? TEXT(", ") + In(Node, TEXT("Radius")) : FString();
-		const FString By = Past(Ignore) ? In(Ignore) : FString(TEXT("this"));
-		const FString Hit = Keep(Node->FindPinChecked(TEXT("Hit")));
-		Put(Node, Keep(Gives) + TEXT(" = Match::") + (bBall ? TEXT("SphereTrace(") : TEXT("LineTrace(")) + Hit + TEXT(", ") + In(Node, TEXT("Start")) + TEXT(", ") + In(Node, TEXT("End")) + Wide
-			+ TEXT(", ") + By + TEXT(", ") + (Channel->DefaultValue.IsEmpty() ? FString(TEXT("ECC_Visibility")) : Channel->DefaultValue) + TEXT(");"));
+		RunTrace(Node);
 		return;
 	}
-	if (Name == TEXT("MatchSphereOverlapActors") || Name == TEXT("MatchBoxOverlapActors"))
+	if (const UFunction* Function = Node->GetTargetFunction(); Function && Purr::AskedForm(Name) && (Function->GetOwnerClass() == UPurrInputNodes::StaticClass() || Function->GetOwnerClass() == UPurrMatchNodes::StaticClass()))
+	{
+		RunAsked(Node, Purr::AskedForm(Name));
+		return;
+	}
+	if (Name == TEXT("MatchSphereOverlapActors") || Name == TEXT("MatchBoxOverlapActors") || Name == TEXT("MatchCapsuleOverlapActors"))
 	{
 		const UEdGraphPin* Class = Node->FindPinChecked(TEXT("Class"));
 		const UEdGraphPin* Ignore = Node->FindPinChecked(TEXT("Ignore"));
-		const bool bBall = Name == TEXT("MatchSphereOverlapActors");
 		if (Class->LinkedTo.Num() || !Class->DefaultObject)
 		{
 			Fail(Node, TEXT("Choose the Class to look for on the node, with no wire to it: the match's build reads it."));
@@ -351,8 +445,7 @@ void FPurrGraphWriter::RunCall(const UK2Node_CallFunction* Node)
 		}
 		const FString By = Past(Ignore) ? In(Ignore) : FString(TEXT("this"));
 		const FString Found = Keep(Node->FindPinChecked(TEXT("Found")));
-		Put(Node, Keep(Gives) + TEXT(" = Match::") + (bBall ? TEXT("SphereOverlapActors(") : TEXT("BoxOverlapActors(")) + Found + TEXT(", ") + In(Node, TEXT("Location")) + TEXT(", ")
-			+ In(Node, bBall ? TEXT("Radius") : TEXT("Extent")) + TEXT(", ") + By + TEXT(");"));
+		Put(Node, Keep(Gives) + TEXT(" = ") + Asked(Node) + Name.ToString().RightChop(5) + TEXT("(") + Found + TEXT(", ") + In(Node, TEXT("Location")) + Sized(Node) + TEXT(", ") + By + TEXT(");"));
 		return;
 	}
 	if (const UFunction* Function = Node->GetTargetFunction(); Function && Function->GetOwnerClass() == UGameplayStatics::StaticClass()
@@ -591,6 +684,11 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 			Fail(Node, TEXT("It makes the Custom Event it's wired to a command, so it goes right after one, with nothing between."));
 			break;
 		}
+		else if (Cast<UK2Node_MatchViewCall>(Node))
+		{
+			Fail(Node, TEXT("It makes the Custom Event it's wired to a view call, so it goes right after one, with nothing between. Here, call that event."));
+			break;
+		}
 		else if (const UK2Node_StateMachine* Machine = Cast<UK2Node_StateMachine>(Node))
 		{
 			RunMachine(Machine);
@@ -668,6 +766,13 @@ TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Event(const UEdGraphNode* Node
 TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Heard(const UK2Node_MatchEvent* Node, const FString& Head)
 {
 	return { { Head + TEXT("(") + Params(Node) + TEXT(");"), Node } };
+}
+
+TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Shown(const UK2Node_MatchViewCall* Node)
+{
+	const UK2Node_CustomEvent* Event = Node->GetViewCall();
+	return { { FString::Printf(TEXT("VIEW_CALL(%s) UFUNCTION() void %s(%s);"), Node->bVerified ? TEXT("Verified") : TEXT(""),
+		*Purr::CodeName(Event->CustomFunctionName.ToString()), *Params(Event)), Event } };
 }
 
 TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Command(const UK2Node_MatchCommand* Node)

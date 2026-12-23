@@ -37,11 +37,15 @@ public:
 	bool IsBuilt() const { return bBuilt; }
 
 private:
-	bool WriteLevel() const;
+	/** The match's own classes out of the project's C++ and Blueprints. */
+	bool Lower();
+	bool WriteLevel();
 
 	FPurrBlueprints Blueprints;
 	FPurrProgram Program;
 	TWeakObjectPtr<UWorld> Level;
 	FString Purr, From, To, How, Server;
+	FString Lowers;       // What purr is asked for them
+	TSet<FString> Asked;  // ...with the plugin's own that levels alone have
 	bool bRuns = false, bLast = false, bBuilt = false;
 };

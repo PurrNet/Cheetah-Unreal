@@ -104,9 +104,24 @@ private:
 	TArray<FStep> StepsOf(const UStruct* Type, uint32 Id) const;
 	bool Write(const FProperty* Property, const void* From, uint8* To, uint32 Size, uint32 ElementSize, TArray<TArray<uint8>>& Entries, uint32 KeySize = 0);
 	void Copy(const FProperty* Property, void* To, const uint8* From, uint32 Size, uint32 ElementSize, uint32 KeySize = 0);
+	ASimulatedActor* PointsAt(const FPurrEntity& Entity) const;
 	void Hear(purr_unreal_match* From, TArray<FCall>& Calls);
 	TSharedPtr<FStructOnScope> Hand(UFunction* Function, const TArray<FStep>& Takes, const purr_unreal_event& Event);
 	const TArray<FStep>& StepsOfStruct(const UScriptStruct* Struct);
+
+	// What this machine isn't shown (PurrUnseen.cpp)
+	struct FHides // A component some players may not be shown, and the Actors this machine last had one of
+	{
+		UClass* Class;
+		uint32 Type;
+		TArray<const FProperty*> Has;
+		TSet<FPurrEntity> Of;
+	};
+	void LearnHides(TConstArrayView<FString> Lines);
+	void LookForHidden(TConstArrayView<FPurrEntity> Fresh);
+	/** The components of a new Actor's that this machine isn't shown, marked as it gets them. */
+	TArray<UClass*> LackedBy(const FPurrEntity& Entity) const;
+	static void Rest(ASimulatedActor* Actor, bool bRest);
 
 	const purr_unreal_api* Api = nullptr;      // While Update runs
 	const purr_unreal_match* Match = nullptr;
@@ -119,6 +134,7 @@ private:
 	TArray<FHeard> Handlers;                   // As the build lists them, a base's first
 	TArray<FShown> ViewCalls;
 	TMap<const UScriptStruct*, TArray<FStep>> Structs;
+	TMap<FString, FString> Owned;              // Our types that are a package's in the match, and "Type.Property": by its names
 	TMap<uint64, TWeakObjectPtr<ASimulatedActor>> Level; // Those no entity has claimed yet
 	// Each streamed level Unreal shows, by its number, and its Actors no entity has claimed yet. One it doesn't show
 	// keeps its scene's Actors waiting
@@ -127,12 +143,21 @@ private:
 	{
 		TWeakObjectPtr<ASimulatedActor> Actor;
 		bool bSeen = false;
+		int32 From = Spawned; // The streamed level that has it, or one of these
+		uint64 Key = 0;       // Its own there
 	};
+	enum : int32 { Spawned = -2, Placed = -1 };
 	TMap<FPurrEntity, FTrackedActor> Actors;
 	TMap<FPurrEntity, FTrackedWheel> Wheels;
 	uint32 WheelType = PURR_UNREAL_NONE, MarkType = PURR_UNREAL_NONE; // Box3D.Wheel, and which of its Actor's it is
 	uint32 WhichAt = 0;
 	TArray<FWheelStep> WheelSteps, MarkSteps;
 	TArray<FLate>* Late = nullptr;             // Where Copy says them, of what stays where it is
+	const TFunctionRef<bool(const FPurrEntity&)>* Live = nullptr; // While values are written: which entities the match still has
+	bool bHides = false;                // Simulated code hides something, so a level's Actor with no entity may have one yet
+	bool bLookAgain = false;
+	uint32 DestroyedEvent = 0;
+	TArray<FHides> Hides;
+	TSet<FPurrEntity> Destroyed;        // In this frame, by what the match says
 	TArray<int32> SlotOf; // Packet row to this frame's compact Actor list. Clear only the entries used.
 };

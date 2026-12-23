@@ -27,11 +27,31 @@ static bool IsOfPlayer(EMatchHeard Hears)
 	return Hears == EMatchHeard::PlayerJoined || Hears == EMatchHeard::PlayerLeft;
 }
 
+static bool IsOfSight(EMatchHeard Hears)
+{
+	return Hears == EMatchHeard::Shown || Hears == EMatchHeard::Hidden;
+}
+
+// One that has what no machine is given: who is shown something. Only the match hears it
+static bool IsMatchsAlone(const UScriptStruct* Struct)
+{
+	for (TFieldIterator<FProperty> It(Struct); It; ++It)
+	{
+		const FArrayProperty* Array = CastField<FArrayProperty>(*It);
+		const FStructProperty* Its = CastField<FStructProperty>(Array ? Array->Inner : *It);
+		if (Its && (Its->Struct == FAudience::StaticStruct() || Its->Struct == FVisibilityGroup::StaticStruct() || IsMatchsAlone(Its->Struct)))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool UK2Node_MatchEvent::CanWatch(const FProperty* Property)
 {
 	if (const FStructProperty* Struct = CastField<FStructProperty>(Property))
 	{
-		if (Struct->Struct == FMatchTask::StaticStruct())
+		if (Struct->Struct == FMatchTask::StaticStruct() || Struct->Struct == FAudience::StaticStruct() || Struct->Struct == FVisibilityGroup::StaticStruct())
 		{
 			return false;
 		}
@@ -68,7 +88,7 @@ FString UK2Node_MatchEvent::EventName() const
 	{
 		return Purr::CodeName(Field.GetMemberName().ToString());
 	}
-	return Hears == EMatchHeard::PlayerJoined ? FString(TEXT("PlayerJoined")) : Hears == EMatchHeard::PlayerLeft ? FString(TEXT("PlayerLeft")) : GetNameSafe(Event);
+	return Hears == EMatchHeard::PlayerJoined || Hears == EMatchHeard::PlayerLeft || IsOfSight(Hears) ? StaticEnum<EMatchHeard>()->GetNameStringByValue(int64(Hears)) : GetNameSafe(Event);
 }
 
 FName UK2Node_MatchEvent::MethodName() const
@@ -121,6 +141,11 @@ FText UK2Node_MatchEvent::GetTooltipText() const
 		return bLocal ? LOCTEXT("ChangedHereTip", "Runs on this machine when the match changed the variable: for a health bar, a sound or an effect. It changes nothing in the match.")
 			: LOCTEXT("ChangedInMatchTip", "Runs in the match in the tick that changed the variable, after everything else in it, the same on every machine.");
 	}
+	if (IsOfSight(Hears))
+	{
+		return Hears == EMatchHeard::Shown ? LOCTEXT("ShownTip", "Runs on this machine when the Actor comes to be on it: by a spawn, by joining its match, or as Match Set Visibility shows it to this player.")
+			: LOCTEXT("HiddenTip", "Runs on this machine as Match Set Visibility stops showing the Actor to this player, just before it goes. The match still has it.");
+	}
 	return bLocal ? LOCTEXT("HeardHereTip", "Runs on this machine when the match says the event: for a sound, an effect or the HUD. It changes nothing in the match.")
 		: LOCTEXT("HeardInMatchTip", "Runs in the match when the event is sent, the same on every machine.");
 }
@@ -171,7 +196,7 @@ void UK2Node_MatchEvent::ValidateNodeDuringCompilation(FCompilerResultsLog& Mess
 void UK2Node_MatchEvent::ExpandNode(FKismetCompilerContext& CompilerContext, UEdGraph* SourceGraph)
 {
 	Super::ExpandNode(CompilerContext, SourceGraph);
-	if (!bLocal || Pins.Num() < 2) // The match's to run, never Unreal's
+	if (!bLocal || (Pins.Num() < 2 && !IsOfSight(Hears))) // The match's to run, never Unreal's
 	{
 		BreakAllNodeLinks();
 		return;
@@ -290,6 +315,8 @@ void UK2Node_MatchEvent::GetMenuActions(FBlueprintActionDatabaseRegistrar& Actio
 	// The match's own are events of ASimulatedActor
 	Add(EMatchHeard::PlayerJoined, nullptr, true);
 	Add(EMatchHeard::PlayerLeft, nullptr, true);
+	Add(EMatchHeard::Shown, nullptr, true);
+	Add(EMatchHeard::Hidden, nullptr, true);
 	for (TObjectIterator<UClass> It; It; ++It)
 	{
 		if (It->HasAnyClassFlags(CLASS_Native) && Purr::IsSimulated(*It))
@@ -302,7 +329,10 @@ void UK2Node_MatchEvent::GetMenuActions(FBlueprintActionDatabaseRegistrar& Actio
 		if (*It != FMatchEvent::StaticStruct() && It->IsChildOf(FMatchEvent::StaticStruct()) && S::IsAllowableBlueprintVariableType(*It))
 		{
 			Add(EMatchHeard::Event, *It, false);
-			Add(EMatchHeard::Event, *It, true);
+			if (!IsMatchsAlone(*It))
+			{
+				Add(EMatchHeard::Event, *It, true);
+			}
 		}
 		if (*It != FMatchInput::StaticStruct() && It->IsChildOf(FMatchInput::StaticStruct()) && S::IsAllowableBlueprintVariableType(*It))
 		{

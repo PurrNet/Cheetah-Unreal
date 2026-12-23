@@ -23,8 +23,9 @@ public:
 	/**
 	 * A level's simulated Actors as the Purr that starts its match, and the classes it spawns as prefabs. Fields: what
 	 * `purr unreal` wrote of what the match holds. Classes: gets a line for each prefab's class, as FPurrMirror reads them.
+	 * Own: the plugin's own components that they have.
 	 */
-	static FString LevelText(UWorld* Level, const TArray<FString>& Fields, TArray<FString>& Classes);
+	static FString LevelText(UWorld* Level, const TArray<FString>& Fields, TArray<FString>& Classes, TSet<FString>& Own);
 
 	/** The folder of the project's C++, read whole. */
 	static FString SourceFolder();

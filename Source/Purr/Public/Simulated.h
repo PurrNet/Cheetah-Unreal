@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CollisionQueryParams.h"
 #include "Engine/HitResult.h"
 #include "GameFramework/Actor.h"
 #include "InputCoreTypes.h"
@@ -17,6 +18,14 @@ namespace Purr
 {
 	/** Says that a call is only for simulated code. */
 	PURR_API void OnlySimulated(const TCHAR* What);
+
+	/** ...and that what it gives is nothing. Never inlined: the compiler would see a 0 there and refuse `Way / Match::DeltaTime()` as a divide by it (C4723). */
+	template <typename T>
+	FORCENOINLINE T Outside(const TCHAR* What)
+	{
+		OnlySimulated(What);
+		return T();
+	}
 }
 
 // What simulated C++ is written with. `purr` reads a project's marked methods and what they call, and the match runs
@@ -133,6 +142,227 @@ struct std::coroutine_traits<FMatchTask, P...>
 	using promise_type = Purr::FTaskPromise;
 };
 
+/**
+ * Which players are shown something of the match: FAudience::Only(OwnerId). Visibility::Set gives it to an Actor, one of its
+ * components or a group. The rest are never sent what it's of. Simulated code's to make and read; keep one in a UPROPERTY.
+ */
+USTRUCT(BlueprintType)
+struct FAudience
+{
+	GENERATED_BODY()
+
+	/** Every player, those who join later too. */
+	static FAudience All() { return FAudience(); }
+	static FAudience None() { return FAudience(); }
+	static FAudience Only(FPlayerID Player) { return FAudience(); }
+	static FAudience From(const TArray<FPlayerID>& Players) { return FAudience(); }
+
+	void Add(FPlayerID Player) { Purr::OnlySimulated(TEXT("FAudience::Add")); }
+	void Remove(FPlayerID Player) { Purr::OnlySimulated(TEXT("FAudience::Remove")); }
+	PURR_API bool Contains(FPlayerID Player) const;
+	PURR_API bool operator==(const FAudience& Other) const;
+	bool operator!=(const FAudience& Other) const { return !(*this == Other); }
+};
+
+/** An audience several Actors share, by Visibility::CreateGroup: who joins or leaves it is shown or hidden all of them. Keep it in a UPROPERTY. */
+USTRUCT(BlueprintType)
+struct FVisibilityGroup
+{
+	GENERATED_BODY()
+};
+
+/**
+ * What a player sees, as their machine said with its input: FPlayerCamera::Of(Player), in simulated code. An Actor keeps
+ * what it needs of one (its Location, a way to look), not the whole.
+ */
+USTRUCT(BlueprintType)
+struct FPlayerCamera
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Cheetah") FVector Location = FVector::ZeroVector;
+	UPROPERTY(BlueprintReadOnly, Category = "Cheetah") FRotator Rotation = FRotator::ZeroRotator;
+	/** Across, in degrees. */
+	UPROPERTY(BlueprintReadOnly, Category = "Cheetah") float FOV = 0;
+	/** Its width over its height. */
+	UPROPERTY(BlueprintReadOnly, Category = "Cheetah") float AspectRatio = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Cheetah") float NearClipPlane = 0;
+	/** Of one with perspective, which has none in Unreal, as far as can be said: 2000 km. */
+	UPROPERTY(BlueprintReadOnly, Category = "Cheetah") float FarClipPlane = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Cheetah") bool bOrthographic = false;
+	/** What one with no perspective sees across. */
+	UPROPERTY(BlueprintReadOnly, Category = "Cheetah") float OrthoWidth = 0;
+
+	static FPlayerCamera Of(FPlayerID Player) { return Purr::Outside<FPlayerCamera>(TEXT("FPlayerCamera::Of")); }
+};
+
+/**
+ * The match's collision as a player saw it: FMatchRewind Past; if (Match::Rewind(Past) && Past.LineTrace(Hit, From, To, this)) ...
+ * Its traces and overlaps are Match's own. What has a Purr Body with Rewind ticked is where it was, and the rest where it
+ * is now.
+ */
+USTRUCT(BlueprintType)
+struct FMatchRewind
+{
+	GENERATED_BODY()
+
+	bool LineTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTrace")); }
+	bool SphereTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTrace")); }
+	bool BoxTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTrace")); }
+	bool CapsuleTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTrace")); }
+	bool LineTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTraceMulti")); }
+	bool SphereTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTraceMulti")); }
+	bool BoxTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTraceMulti")); }
+	bool CapsuleTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTraceMulti")); }
+	bool LineTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTraceForObjects")); }
+	bool SphereTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTraceForObjects")); }
+	bool BoxTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTraceForObjects")); }
+	bool CapsuleTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTraceForObjects")); }
+	bool LineTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTraceMultiForObjects")); }
+	bool SphereTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTraceMultiForObjects")); }
+	bool BoxTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTraceMultiForObjects")); }
+	bool CapsuleTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTraceMultiForObjects")); }
+	template <typename T> bool SphereOverlapActors(TArray<T>& Found, const FVector& Location, float Radius, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereOverlapActors")); }
+	template <typename T> bool BoxOverlapActors(TArray<T>& Found, const FVector& Location, const FVector& Extent, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxOverlapActors")); }
+	template <typename T> bool CapsuleOverlapActors(TArray<T>& Found, const FVector& Location, float Radius, float HalfHeight, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleOverlapActors")); }
+};
+
+/** What FMatchNavMesh::FindPath found. */
+UENUM(BlueprintType)
+enum class EPathStatus : uint8
+{
+	/** From the start to the end. */
+	Complete,
+	/** The end can't be reached: the path is to the nearest point to it that can. */
+	Partial,
+	/** There's no ground to walk on, or a point that isn't a number. */
+	Invalid
+};
+
+/**
+ * A mesh made in simulated code, the same to the bit on every machine: Ground.AddGrid(FVector::ZeroVector, FVector2D(1600, 1600), FIntPoint(8, 8), Heights).
+ * Body->SetMesh(Ground) makes it what the match stands on, and FMatchNavMesh::FromMesh(Ground) what its AI walks over. Keep it in a UPROPERTY, and
+ * Tick draws it from its Vertices, its GetTriangles(), Normals and UVs.
+ */
+USTRUCT(BlueprintType)
+struct FMatchMesh
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheetah") TArray<FVector> Vertices;
+	/** Its triangles, three a triangle, as the match has them: each faces the way of the cross product of its first side and its second. GetTriangles() is Unreal's order. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheetah") TArray<int32> Indices;
+	/** One a vertex, or none. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheetah") TArray<FVector> Normals;
+	/** One a vertex, or none: along U, and in W, 1 or -1, which way V goes. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheetah") TArray<FVector4> Tangents;
+	/** One a vertex, or none. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheetah") TArray<FVector2D> UVs;
+
+	int32 TriangleCount() const { return Indices.Num() / 3; }
+	/** Whether every index is a vertex's, every point a number, and every list is one a vertex or empty. */
+	PURR_API bool IsValid() const;
+	/** The smallest box around it. Its IsValid is 0 for a mesh with no vertex. */
+	FBox GetBounds() const { return FBox(Vertices); }
+	/** Its Indices in the order Unreal draws them, for a Procedural Mesh Component's Triangles. This machine's code only. */
+	PURR_API TArray<int32> GetTriangles() const;
+
+	void Clear() { Purr::OnlySimulated(TEXT("FMatchMesh::Clear")); }
+	/** False, and nothing is added, for a size below 0. So are the shapes below, and past 1,024 of what they're cut into. */
+	bool AddBox(const FVector& Center, const FVector& Size) { return Purr::Outside<bool>(TEXT("FMatchMesh::AddBox")); }
+	/** Flat ground cut into Cells each way, or a hill where Heights has one for each corner, (X + 1) * (Y + 1) of them, a row along X, then the next along Y. */
+	bool AddGrid(const FVector& Center, const FVector2D& Size, const FIntPoint& Cells, const TArray<float>& Heights = TArray<float>()) { return Purr::Outside<bool>(TEXT("FMatchMesh::AddGrid")); }
+	bool AddSphere(const FVector& Center, float Radius, int32 Segments, int32 Rings) { return Purr::Outside<bool>(TEXT("FMatchMesh::AddSphere")); }
+	/** Upright, along Z. */
+	bool AddCylinder(const FVector& Center, float Radius, float Height, int32 Segments) { return Purr::Outside<bool>(TEXT("FMatchMesh::AddCylinder")); }
+	void Append(const FMatchMesh& Other) { Purr::OnlySimulated(TEXT("FMatchMesh::Append")); }
+	/** Every vertex scaled, then turned, then moved. */
+	void Transform(const FVector& Offset, const FQuat& Rotation, const FVector& Scale = FVector(1)) { Purr::OnlySimulated(TEXT("FMatchMesh::Transform")); }
+	void Transform(const FVector& Offset, const FRotator& Rotation, const FVector& Scale = FVector(1)) { Purr::OnlySimulated(TEXT("FMatchMesh::Transform")); }
+	/** Vertices nearer than Tolerance, with the same normal and UV, made one. Gives how many went. */
+	int32 Weld(float Tolerance) { return Purr::Outside<int32>(TEXT("FMatchMesh::Weld")); }
+	/** Each triangle and normal turned over. */
+	void FlipWinding() { Purr::OnlySimulated(TEXT("FMatchMesh::FlipWinding")); }
+	void RecalculateNormals() { Purr::OnlySimulated(TEXT("FMatchMesh::RecalculateNormals")); }
+	/** From its UVs and Normals: false, and nothing changed, without both. */
+	bool RecalculateTangents() { return Purr::Outside<bool>(TEXT("FMatchMesh::RecalculateTangents")); }
+};
+
+/**
+ * What the match's AI walks over: Nav = FMatchNavMesh::FromMesh(Ground), then Nav.FindPath(From, To, Corners). Every machine gets the same path, to the
+ * bit. Keep it in a UPROPERTY. An AreaMask has a bit for each area it may walk, and -1 is every one.
+ */
+USTRUCT(BlueprintType)
+struct FMatchNavMesh
+{
+	GENERATED_BODY()
+
+	/** Each triangle's area, 0 to 31, or none for all 0. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheetah") TArray<int32> Areas;
+	/** What a meter costs in each area, 1 or more, or none for all 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheetah") TArray<float> Costs;
+
+	/** Its triangles are the mesh's, which face up. */
+	static FMatchNavMesh FromMesh(const FMatchMesh& Mesh) { return Purr::Outside<FMatchNavMesh>(TEXT("FMatchNavMesh::FromMesh")); }
+	int32 TriangleCount() const { return Purr::Outside<int32>(TEXT("FMatchNavMesh::TriangleCount")); }
+	/** Fills Corners with the points to walk to in turn, the start's and the end's included, each on the ground. */
+	EPathStatus FindPath(const FVector& From, const FVector& To, TArray<FVector>& Corners, int32 AreaMask = -1) const { return Purr::Outside<EPathStatus>(TEXT("FMatchNavMesh::FindPath")); }
+	/** The point of the ground nearest Point, and the triangle it's on, -1 for no ground. */
+	int32 Nearest(const FVector& Point, FVector& OnSurface, int32 AreaMask = -1) const { return Purr::Outside<int32>(TEXT("FMatchNavMesh::Nearest")); }
+	/** Whether the ground ends on the way from From straight to To. Hit is where, or To. */
+	bool Raycast(const FVector& From, const FVector& To, FVector& Hit, int32 AreaMask = -1) const { return Purr::Outside<bool>(TEXT("FMatchNavMesh::Raycast")); }
+};
+
+/**
+ * One chunk of an endless world, as it was when it was handed over (Chunks). Keep it in a UPROPERTY of the Actors it has
+ * in it, to know which to destroy as it goes.
+ */
+USTRUCT(BlueprintType)
+struct FMatchChunk
+{
+	GENERATED_BODY()
+
+	/** Which one it is: its least corner is at At * Size. */
+	UPROPERTY(BlueprintReadOnly, Category = "Chunks")
+	FIntVector At = FIntVector::ZeroValue;
+	/** Which of the worlds apart it's in. */
+	UPROPERTY(BlueprintReadOnly, Category = "Chunks")
+	int32 Dimension = 0;
+	/** The players near it. Chunks::Attach shows them an Actor. */
+	UPROPERTY(BlueprintReadOnly, Category = "Chunks")
+	FVisibilityGroup Group;
+	/** The same players, as they were then. */
+	UPROPERTY(BlueprintReadOnly, Category = "Chunks")
+	FAudience Audience;
+	/** A side of it, in centimeters. */
+	UPROPERTY(BlueprintReadOnly, Category = "Chunks")
+	float Size = 1600;
+
+	FVector Center() const { return (FVector(At) + 0.5) * Size; }
+	/** Its name in what is kept of it, "chunk:3,-1,0:0" for the one At 3, -1, 0 of dimension 0. */
+	FString Key() const { return FString::Printf(TEXT("chunk:%d,%d,%d:%d"), At.X, At.Y, At.Z, Dimension); }
+};
+
+/** ON(ChunkLoading): a player came near a chunk there wasn't. Fill it, the same from one time to the next. */
+USTRUCT(BlueprintType)
+struct FChunkLoading : public FMatchEvent
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Chunks")
+	FMatchChunk Chunk;
+};
+
+/** ON(ChunkUnloading): nobody has been near a chunk for Chunks::Linger ticks, and it goes the next tick. Destroy the Actors in it. */
+USTRUCT(BlueprintType)
+struct FChunkUnloading : public FMatchEvent
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Chunks")
+	FMatchChunk Chunk;
+};
+
 /** ON(Touched): this Actor's collision started touching another's, or one that overlaps was entered. */
 USTRUCT(BlueprintType)
 struct FTouched : public FMatchEvent
@@ -223,6 +453,8 @@ namespace Purr
 		}
 	};
 
+	/** Whether the match has a type of its own for a struct of Unreal's, as FVector, and not one of its fields. */
+	PURR_API bool IsMath(const UScriptStruct* Struct);
 	PURR_API void PackActor(FArgument& To, const ASimulatedActor* Actor);
 	PURR_API void PackActor(FArgument& To, const USimulatedComponent* Part);
 	PURR_API void PackActor(FArgument& To, const UPurrWheelComponent* Wheel); // An entity of its own
@@ -248,6 +480,8 @@ namespace Purr
 		else if constexpr (std::is_same_v<T, int32> || std::is_same_v<T, int64> || std::is_same_v<T, uint8> || std::is_same_v<T, float> || std::is_same_v<T, double>) To.Add(Value);
 		else if constexpr (std::is_same_v<T, FVector>) To.Add(FVector3f(Value));
 		else if constexpr (std::is_same_v<T, FVector2D>) To.Add(FVector2f(Value));
+		else if constexpr (std::is_same_v<T, FVector4>) To.Add(FVector4f(Value));
+		else if constexpr (std::is_same_v<T, FIntPoint> || std::is_same_v<T, FIntVector>) To.Add(Value);
 		else if constexpr (std::is_same_v<T, FQuat>) To.Add(FQuat4f(Value));
 		else if constexpr (std::is_same_v<T, FRotator>) To.Add(FVector3f(Value.Pitch, Value.Yaw, Value.Roll));
 		else if constexpr (std::is_same_v<T, FPlayerID>) To.Add(Value.Number);
@@ -338,14 +572,6 @@ namespace Purr
 	 */
 	PURR_API bool SetInput(const UScriptStruct& Struct, const void* Value, const UObject* In = nullptr);
 
-	/** Never inlined: the compiler would see a 0 there and refuse `Way / Match::DeltaTime()` as a divide by it (C4723). */
-	template <typename T>
-	FORCENOINLINE T Outside(const TCHAR* What)
-	{
-		OnlySimulated(What);
-		return T();
-	}
-
 	/** Whether this tick has the physics step, which under a time scale not each does: what the plugin's own simulated classes ask. */
 	inline bool StepsNow() { return Outside<bool>(TEXT("Purr::StepsNow")); }
 }
@@ -369,6 +595,15 @@ public:
 	/** Whether it's this machine's player's. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah")
 	bool IsOwner() const { return bMine; }
+
+	/** Its simulated component of a class, or nothing where it has none or this machine isn't shown it (Visibility::Set<UHand>): what a hand or a HUD asks before it draws one. */
+	template <typename T>
+	T* TryGetComponent() const
+	{
+		return Cast<T>(K2_TryGetComponent(T::StaticClass()));
+	}
+	UFUNCTION(BlueprintPure, Category = "Cheetah", meta = (DisplayName = "Try Get Component", DeterminesOutputType = "ComponentClass"))
+	USimulatedComponent* K2_TryGetComponent(TSubclassOf<USimulatedComponent> ComponentClass) const;
 
 	/** Gives it to a player. Simulated code only. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
@@ -431,6 +666,8 @@ private:
 	friend void Purr::SendNamed(const ASimulatedActor& To, const FString& Name, TConstArrayView<Purr::FArgument> Arguments);
 	uint64 Birth = 0, Lineage = 0; // The entity it shows
 	bool bMine = false;
+	bool bResting = false; // The level's, while this machine isn't shown it (PurrUnseen.cpp)
+	TArray<TWeakObjectPtr<AActor>> Paused; // ...and what of it ticked until then
 	TFunction<void()> Arrive; // Its Blueprint's components, as the match has them, once it has them and before any BeginPlay
 };
 
@@ -487,7 +724,70 @@ private:
 	DECLARE_FUNCTION(execAddToDrawnCommand);
 	UFUNCTION(BlueprintCallable, Category = "Cheetah", meta = (BlueprintInternalUseOnly = "true"))
 	void SendDrawnCommand(FName Command);
+
+	friend class FPurrMirror;
+	friend class ASimulatedActor;
+	bool bUnseen = false; // This machine isn't shown it, and it has its class's own values
 };
+
+/**
+ * Who is shown what, for simulated code. A player who isn't is never sent it, so no cheat reads it from their machine.
+ *
+ *   Visibility::Set(this, FAudience::Only(OwnerId));          // The whole Actor: the others have none of it
+ *   Visibility::Set<UHand>(this, FAudience::Only(OwnerId));   // One simulated component of it. TryGetComponent<UHand>() is null for the others
+ *   Clues = Visibility::CreateGroup(FAudience::None());       // One audience for many: FVisibilityGroup
+ *
+ * ON(Shown, Local) hears an Actor come to be on this machine, by a spawn, by joining its match or by being shown it, and
+ * ON(Hidden, Local) one that this machine is no longer shown.
+ */
+namespace Visibility
+{
+	inline void Set(const ASimulatedActor* Actor, const FAudience& Audience) { Purr::OnlySimulated(TEXT("Visibility::Set")); }
+	inline void Set(const ASimulatedActor* Actor, FVisibilityGroup Group) { Purr::OnlySimulated(TEXT("Visibility::Set")); }
+	/** Who a group is, from now on: every Actor in it is shown to them alone. */
+	inline void Set(FVisibilityGroup Group, const FAudience& Audience) { Purr::OnlySimulated(TEXT("Visibility::Set")); }
+	template <typename T, typename TWho>
+	void Set(const ASimulatedActor* Actor, const TWho& Who)
+	{
+		static_assert(std::is_base_of_v<USimulatedComponent, T>, "Visibility::Set<UHand>(this, ...) hides a USimulatedComponent of the Actor. The whole Actor is Visibility::Set(this, ...)");
+		static_assert(std::is_same_v<TWho, FAudience> || std::is_same_v<TWho, FVisibilityGroup>, "Say who sees it by an FAudience, as FAudience::Only(OwnerId), or an FVisibilityGroup");
+		Purr::OnlySimulated(TEXT("Visibility::Set"));
+	}
+	/** Whoever is shown the Actor is shown the component again. */
+	template <typename T>
+	void Reset(const ASimulatedActor* Actor)
+	{
+		static_assert(std::is_base_of_v<USimulatedComponent, T>, "Visibility::Reset<UHand>(this) shows a USimulatedComponent of the Actor again");
+		Purr::OnlySimulated(TEXT("Visibility::Reset"));
+	}
+	inline FVisibilityGroup CreateGroup(const FAudience& Audience) { return Purr::Outside<FVisibilityGroup>(TEXT("Visibility::CreateGroup")); }
+	/** No one is shown what is still in it, so give those Actors another first. */
+	inline void DestroyGroup(FVisibilityGroup Group) { Purr::OnlySimulated(TEXT("Visibility::DestroyGroup")); }
+}
+
+/**
+ * An endless world, for simulated code. A Purr Chunk Viewer component (PurrChunkViewer.h) on a player's Actor keeps the
+ * chunks around it loaded, and each player is sent the chunks near them alone:
+ *
+ *   ON(EarlySpawned)   void Begin() { Chunks::SetSize(1600); }
+ *   ON(ChunkLoading)   void Fill(const FChunkLoading& E) { Chunks::Attach(Match::Spawn<AIsland>(E.Chunk.Center()), E.Chunk); }
+ *   ON(ChunkUnloading) void Empty(const FChunkUnloading& E); // Destroys the Actors it attached to it
+ */
+namespace Chunks
+{
+	/** How big a chunk is, a side, in centimeters. Say it as the match begins: the chunks there already are stay where they were. */
+	inline void SetSize(float Centimeters) { Purr::OnlySimulated(TEXT("Chunks::SetSize")); }
+	/** 1600 until it's set. */
+	inline float Size() { return Purr::Outside<float>(TEXT("Chunks::Size")); }
+	/** How many ticks a chunk nobody is near is kept. */
+	inline void SetLinger(int32 Ticks) { Purr::OnlySimulated(TEXT("Chunks::SetLinger")); }
+	/** 60 until it's set. */
+	inline int32 Linger() { return Purr::Outside<int32>(TEXT("Chunks::Linger")); }
+	/** Which chunk a place is in, loaded or not. */
+	inline FIntVector ChunkAt(const FVector& Location) { return Purr::Outside<FIntVector>(TEXT("Chunks::ChunkAt")); }
+	/** Only the players near the chunk are shown the Actor, from now on. Attach it to the next as it goes from one to another. */
+	inline void Attach(const ASimulatedActor* Actor, const FMatchChunk& Chunk) { Purr::OnlySimulated(TEXT("Chunks::Attach")); }
+}
 
 /**
  * A state machine over an enum UPROPERTY of a simulated class: set the field to change state. Each state names its
@@ -518,6 +818,70 @@ public:
 	void Restart(T* Self) const { Purr::OnlySimulated(TEXT("TStateMachine::Restart")); }
 	/** Ticks since the state was entered: 0 in the tick it was. */
 	int32 TicksIn(const T* Self) const { return Purr::Outside<int32>(TEXT("TStateMachine::TicksIn")); }
+};
+
+/** How a behavior tree's leaf went this tick. */
+UENUM(BlueprintType)
+enum class EBehaviorStatus : uint8
+{
+	Running, // Not done: it's asked again next tick
+	Success,
+	Failure
+};
+
+/**
+ * A behavior tree of a simulated class: what its Actor tries each tick, in what order. A leaf is a method of the class's
+ * that takes nothing and returns an EBehaviorStatus. Where each Actor is in the tree is the match's.
+ *
+ *   static inline const TBehaviorTree<AGuard> Brain = TBehaviorTree<AGuard>::Selector(
+ *       &AGuard::HandleStunned,
+ *       TBehaviorTree<AGuard>::Sequence(&AGuard::See, &AGuard::Chase),
+ *       TBehaviorTree<AGuard>::Cooldown(10, &AGuard::Patrol));
+ *   SIMULATE() void Think() { Brain.Run(this); }
+ *
+ * A leaf that is Running is asked again next tick, and nothing before it is: Brain.Reset(this) starts from the root.
+ * Run and Reset work in simulated code only.
+ */
+template <typename T>
+class TBehaviorTree
+{
+public:
+	// Its own class's method or one of a class above it, which C++ can't tell yet where a static is declared: purr does
+	template <typename TOf>
+	TBehaviorTree(EBehaviorStatus (TOf::*Leaf)()) {}
+	template <typename TOf>
+	TBehaviorTree(EBehaviorStatus (TOf::*Leaf)() const) {}
+
+	/** Its children in turn while they succeed: Success once all have, Failure at the first that fails. */
+	template <typename... TChildren>
+	static TBehaviorTree Sequence(const TChildren&... Children) { return Of(TBehaviorTree(Children)...); }
+	/** Its children in turn while they fail: Success at the first that succeeds, Failure once all have failed. */
+	template <typename... TChildren>
+	static TBehaviorTree Selector(const TChildren&... Children) { return Of(TBehaviorTree(Children)...); }
+	/** Its child's Success is Failure, and its Failure Success. */
+	static TBehaviorTree Inverter(const TBehaviorTree& Child) { return {}; }
+	/** Success whatever its child gives. */
+	static TBehaviorTree Succeeder(const TBehaviorTree& Child) { return {}; }
+	/** Its child so many times, once a tick at most (0: for ever). Failure at its first. */
+	static TBehaviorTree Repeat(int32 Times, const TBehaviorTree& Child) { return {}; }
+	/** Its child, then Failure without running it for so many ticks after it finished. */
+	static TBehaviorTree Cooldown(int32 Ticks, const TBehaviorTree& Child) { return {}; }
+	/** Running for so many ticks, then Success. */
+	static TBehaviorTree Wait(int32 Ticks) { return {}; }
+
+	/** Runs this tick's leaves, and gives what the root did when it last finished. Called from the class's own methods with this. */
+	EBehaviorStatus Run(T* Self) const { return Purr::Outside<EBehaviorStatus>(TEXT("TBehaviorTree::Run")); }
+	/** The tree from its root again, at the next run. */
+	void Reset(T* Self) const { Purr::OnlySimulated(TEXT("TBehaviorTree::Reset")); }
+
+private:
+	TBehaviorTree() {}
+	template <typename... TChildren>
+	static TBehaviorTree Of(const TChildren&... Children)
+	{
+		static_assert(sizeof...(TChildren) > 0, "Sequence and Selector take a node or more");
+		return {};
+	}
 };
 
 /** The match, for simulated code. */
@@ -566,9 +930,12 @@ namespace Match
 	/** A direction, of length 1. */
 	inline FVector VRand() { return Purr::Outside<FVector>(TEXT("Match::VRand")); }
 
+	// Traces and overlaps, each by the name Unreal's own node has. Ignore is often `this`: the one Actor it passes by. A
+	// channel or a kind of object is written out where it's called (ECC_Pawn), as the match is built by it.
+
 	/**
-	 * The first of the match's collision from Start to End that blocks Channel, passing by Ignore: often `this`. Where it
-	 * met is in Hit's ImpactPoint, ImpactNormal, Location, Distance and Time, and GetActor() is nothing for scenery.
+	 * The first of the match's collision from Start to End that blocks Channel. Where it met is in Hit's ImpactPoint,
+	 * ImpactNormal, Location, Distance and Time, and GetActor() is nothing for scenery.
 	 */
 	inline bool LineTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
 	{
@@ -578,6 +945,85 @@ namespace Match
 	inline bool SphereTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
 	{
 		return Purr::Outside<bool>(TEXT("Match::SphereTrace"));
+	}
+	/** ...of a box that goes there, turned so. HalfSize is half its size. */
+	inline bool BoxTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	{
+		return Purr::Outside<bool>(TEXT("Match::BoxTrace"));
+	}
+	/** ...of an upright capsule that goes there. HalfHeight is with its round ends. */
+	inline bool CapsuleTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	{
+		return Purr::Outside<bool>(TEXT("Match::CapsuleTrace"));
+	}
+
+	/**
+	 * What overlaps Channel from Start to End, nearest first, up to the first that blocks it, which is last. Says whether
+	 * something blocked it: Hits may have what it only overlapped, its bBlockingHit false, when nothing did.
+	 */
+	inline bool LineTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	{
+		return Purr::Outside<bool>(TEXT("Match::LineTraceMulti"));
+	}
+	/** ...of a ball that goes there. */
+	inline bool SphereTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	{
+		return Purr::Outside<bool>(TEXT("Match::SphereTraceMulti"));
+	}
+	/** ...of a box that goes there, turned so. HalfSize is half its size. */
+	inline bool BoxTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	{
+		return Purr::Outside<bool>(TEXT("Match::BoxTraceMulti"));
+	}
+	/** ...of an upright capsule that goes there. HalfHeight is with its round ends. */
+	inline bool CapsuleTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	{
+		return Purr::Outside<bool>(TEXT("Match::CapsuleTraceMulti"));
+	}
+
+	/**
+	 * The first of these kinds of object from Start to End, whatever it answers to a channel: ECC_Pawn,
+	 * ECC_TO_BITFIELD(ECC_Pawn) | ECC_TO_BITFIELD(ECC_Vehicle), or FCollisionObjectQueryParams::AllDynamicObjects.
+	 */
+	inline bool LineTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	{
+		return Purr::Outside<bool>(TEXT("Match::LineTraceForObjects"));
+	}
+	/** ...of a ball that goes there. */
+	inline bool SphereTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	{
+		return Purr::Outside<bool>(TEXT("Match::SphereTraceForObjects"));
+	}
+	/** ...of a box that goes there, turned so. HalfSize is half its size. */
+	inline bool BoxTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	{
+		return Purr::Outside<bool>(TEXT("Match::BoxTraceForObjects"));
+	}
+	/** ...of an upright capsule that goes there. HalfHeight is with its round ends. */
+	inline bool CapsuleTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	{
+		return Purr::Outside<bool>(TEXT("Match::CapsuleTraceForObjects"));
+	}
+
+	/** Each of these kinds of object from Start to End, nearest first. */
+	inline bool LineTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	{
+		return Purr::Outside<bool>(TEXT("Match::LineTraceMultiForObjects"));
+	}
+	/** ...of a ball that goes there. */
+	inline bool SphereTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	{
+		return Purr::Outside<bool>(TEXT("Match::SphereTraceMultiForObjects"));
+	}
+	/** ...of a box that goes there, turned so. HalfSize is half its size. */
+	inline bool BoxTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	{
+		return Purr::Outside<bool>(TEXT("Match::BoxTraceMultiForObjects"));
+	}
+	/** ...of an upright capsule that goes there. HalfHeight is with its round ends. */
+	inline bool CapsuleTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	{
+		return Purr::Outside<bool>(TEXT("Match::CapsuleTraceMultiForObjects"));
 	}
 
 	/**
@@ -596,6 +1042,19 @@ namespace Match
 	{
 		return Purr::Outside<bool>(TEXT("Match::BoxOverlapActors"));
 	}
+	/** ...an upright capsule meets. HalfHeight is with its round ends. */
+	template <typename T>
+	bool CapsuleOverlapActors(TArray<T>& Found, const FVector& Location, float Radius, float HalfHeight, const AActor* Ignore = nullptr)
+	{
+		return Purr::Outside<bool>(TEXT("Match::CapsuleOverlapActors"));
+	}
+
+	/**
+	 * Past is the match's collision as the player who owns this Actor saw it when they gave this tick's input, so a shot is
+	 * fair to who fired it: if (Match::Rewind(Past) && Past.LineTrace(Hit, From, To, this)) ... False where that's further
+	 * back than Max Rewind (Project Settings > Plugins > PurrNet Cheetah), and for an Actor with no owner.
+	 */
+	inline bool Rewind(FMatchRewind& Past) { return Purr::Outside<bool>(TEXT("Match::Rewind")); }
 
 	/**
 	 * Takes this Actor along Motion as far as its capsule can go: it slides along walls, climbs steps up to MaxStepHeight
@@ -688,7 +1147,7 @@ namespace Session
 	}
 }
 
-/** The devices of the player whose Actor this is, for simulated code. */
+/** The devices, camera and screen of the player whose Actor this is, for simulated code. */
 namespace Input
 {
 	inline bool IsKeyDown(const FKey& Key) { return Purr::Outside<bool>(TEXT("Input::IsKeyDown")); }
@@ -707,4 +1166,22 @@ namespace Input
 	inline float Axis(const UInputAction* Action) { return Purr::Outside<float>(TEXT("Input::Axis")); }
 	inline FVector2D Axis2D(const UInputAction* Action) { return Purr::Outside<FVector2D>(TEXT("Input::Axis2D")); }
 	inline FVector Axis3D(const UInputAction* Action) { return Purr::Outside<FVector>(TEXT("Input::Axis3D")); }
+
+	// APlayerController's own, of the player's camera and pointer as their machine had them when it sent this tick's
+	// input. False, and zeros, where there is none: no pointer over the game, or a place behind the camera
+
+	/** Where the pointer is in the world: a place at the camera, and the way from there. */
+	inline bool DeprojectMousePositionToWorld(FVector& WorldLocation, FVector& WorldDirection) { return Purr::Outside<bool>(TEXT("Input::DeprojectMousePositionToWorld")); }
+	inline bool DeprojectScreenPositionToWorld(float ScreenX, float ScreenY, FVector& WorldLocation, FVector& WorldDirection) { return Purr::Outside<bool>(TEXT("Input::DeprojectScreenPositionToWorld")); }
+	inline bool ProjectWorldLocationToScreen(const FVector& WorldLocation, FVector2D& ScreenLocation) { return Purr::Outside<bool>(TEXT("Input::ProjectWorldLocationToScreen")); }
+	/** The first of the match's collision under the pointer that blocks Channel. The match has one collision for each Actor, so bTraceComplex is false. */
+	inline bool GetHitResultUnderCursor(ECollisionChannel Channel, bool bTraceComplex, FHitResult& Hit) { return Purr::Outside<bool>(TEXT("Input::GetHitResultUnderCursor")); }
+	inline bool GetHitResultAtScreenPosition(const FVector2D& ScreenPosition, ECollisionChannel Channel, bool bTraceComplex, FHitResult& Hit) { return Purr::Outside<bool>(TEXT("Input::GetHitResultAtScreenPosition")); }
+	inline bool GetMousePosition(float& LocationX, float& LocationY) { return Purr::Outside<bool>(TEXT("Input::GetMousePosition")); }
+	inline bool GetMousePosition(double& LocationX, double& LocationY) { return Purr::Outside<bool>(TEXT("Input::GetMousePosition")); }
+	inline void GetViewportSize(int32& SizeX, int32& SizeY) { Purr::OnlySimulated(TEXT("Input::GetViewportSize")); }
+	/** Where the camera is, and the way it looks. */
+	inline void GetPlayerViewPoint(FVector& Location, FRotator& Rotation) { Purr::OnlySimulated(TEXT("Input::GetPlayerViewPoint")); }
+	/** The Player Controller's: the way the player aims, whatever the camera does. */
+	inline FRotator GetControlRotation() { return Purr::Outside<FRotator>(TEXT("Input::GetControlRotation")); }
 }

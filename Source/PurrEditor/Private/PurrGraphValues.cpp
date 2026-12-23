@@ -177,6 +177,9 @@ FString FPurrGraphWriter::In(const UEdGraphPin* Pin)
 		if (Type == TEXT("FVector")) return FString::Printf(TEXT("FVector(%s, %s, %s)"), *Part(TEXT("X")), *Part(TEXT("Y")), *Part(TEXT("Z")));
 		if (Type == TEXT("FVector2D")) return FString::Printf(TEXT("FVector2D(%s, %s)"), *Part(TEXT("X")), *Part(TEXT("Y")));
 		if (Type == TEXT("FRotator")) return FString::Printf(TEXT("FRotator(%s, %s, %s)"), *Part(TEXT("Pitch")), *Part(TEXT("Yaw")), *Part(TEXT("Roll")));
+		if (Type == TEXT("FIntPoint")) return FString::Printf(TEXT("FIntPoint(%s, %s)"), *Part(TEXT("X")), *Part(TEXT("Y")));
+		if (Type == TEXT("FIntVector")) return FString::Printf(TEXT("FIntVector(%s, %s, %s)"), *Part(TEXT("X")), *Part(TEXT("Y")), *Part(TEXT("Z")));
+		if (Type == TEXT("FVector4")) return FString::Printf(TEXT("FVector4(%s, %s, %s, %s)"), *Part(TEXT("X")), *Part(TEXT("Y")), *Part(TEXT("Z")), *Part(TEXT("W")));
 		return Fail(Pin->GetOwningNode(), FString::Printf(TEXT("'%s' can't be split in a simulated graph. Right-click it and choose Recombine Struct Pin."), *Pin->GetDisplayName().ToString()));
 	}
 	return Literal(Pin->GetOwningNode(), Pin->PinType, Pin->DefaultValue, Pin->DefaultObject, Pin->GetDisplayName().ToString());
@@ -299,6 +302,17 @@ FString FPurrGraphWriter::Literal(const UEdGraphNode* Node, const FEdGraphPinTyp
 			Pair.InitFromString(Said);
 			return FString::Printf(TEXT("FVector2D(%s, %s)"), *Number(FString::SanitizeFloat(Pair.X)), *Number(FString::SanitizeFloat(Pair.Y)));
 		}
+		auto Named = [&Said](const TCHAR* Axis) // (X=1,Y=2)
+		{
+			FString Value;
+			return FParse::Value(*Said, Axis, Value) ? Value : FString(TEXT("0"));
+		};
+		if (Type == TEXT("FIntPoint") && Said.Contains(TEXT("="))) return FString::Printf(TEXT("FIntPoint(%s, %s)"), *Named(TEXT("X=")), *Named(TEXT("Y=")));
+		if (Type == TEXT("FIntVector") && Said.Contains(TEXT("="))) return FString::Printf(TEXT("FIntVector(%s, %s, %s)"), *Named(TEXT("X=")), *Named(TEXT("Y=")), *Named(TEXT("Z=")));
+		if (Type == TEXT("FVector4") && Said.Contains(TEXT("=")))
+		{
+			return FString::Printf(TEXT("FVector4(%s, %s, %s, %s)"), *Number(Named(TEXT("X="))), *Number(Named(TEXT("Y="))), *Number(Named(TEXT("Z="))), *Number(Named(TEXT("W="))));
+		}
 		if (Type == TEXT("FKey")) return TEXT("EKeys::") + (Said.IsEmpty() ? FString(TEXT("None")) : Said);
 		if (!Type.IsEmpty() && (Said.IsEmpty() || Said == TEXT("()"))) return Type + TEXT("()");
 	}
@@ -369,7 +383,7 @@ FString FPurrGraphWriter::Out(const UEdGraphPin* Pin)
 			return Keep(Pin);
 		}
 		const FName Name = Is->FunctionReference.GetMemberName();
-		if (Name == TEXT("BreakVector") || Name == TEXT("BreakVector2D"))
+		if (Name == TEXT("BreakVector") || Name == TEXT("BreakVector2D") || Name == TEXT("BreakVector4"))
 		{
 			return Wrapped(In(Node, TEXT("InVec"))) + TEXT(".") + Pin->PinName.ToString();
 		}
@@ -498,15 +512,16 @@ FString FPurrGraphWriter::Out(const UEdGraphPin* Pin)
 	}
 	if ((bStruct || Cast<UK2Node_MakeArray>(Node) || Cast<UK2Node_MakeSet>(Node)) && !Type.IsEmpty())
 	{
+		const bool bNamed = bStruct && !Purr::IsMath(Cast<UScriptStruct>(Pin->PinType.PinSubCategoryObject.Get())); // FIntPoint{1, 2} has no names in C++
 		FString Items;
 		for (const UEdGraphPin* One : Node->Pins)
 		{
 			if (One->Direction == EGPD_Input && !IsExec(One) && !One->ParentPin)
 			{
-				Items += (Items.IsEmpty() ? FString() : FString(TEXT(", "))) + (bStruct ? TEXT(".") + One->PinName.ToString() + TEXT(" = ") : FString()) + In(One);
+				Items += (Items.IsEmpty() ? FString() : FString(TEXT(", "))) + (bNamed ? TEXT(".") + One->PinName.ToString() + TEXT(" = ") : FString()) + In(One);
 			}
 		}
-		return Type + TEXT("{") + Items + TEXT("}");
+		return Type + (bStruct && !bNamed ? TEXT("(") + Items + TEXT(")") : TEXT("{") + Items + TEXT("}"));
 	}
 	if (Cast<UK2Node_BreakStruct>(Node))
 	{
@@ -650,6 +665,7 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 			: Said.Contains(TEXT("SpawnActor")) ? TEXT("Spawn with Match Spawn, so every machine has it.")
 			: Said.Contains(TEXT("Timer")) ? TEXT("The match has no timers. Use Delay, and for one that repeats wire what comes after it back to it.")
 			: Said.Contains(TEXT("TimeDilation")) || Said == TEXT("SetGamePaused") ? TEXT("That's this machine's alone. Use Match Set Time Scale, which slows the match down on every machine: 0 pauses it and 1 is its normal speed.")
+			: Said == TEXT("MatchMeshGetTriangles") ? TEXT("It's the order Unreal draws them in, for Event Tick and this machine's own events. In the match they're the mesh's Indices.")
 			: Said.StartsWith(TEXT("Random")) ? TEXT("Each machine would roll its own. Use Match Random Integer or Match Random Float.")
 			: bLibrary ? TEXT("The match has no such function yet. Work it out with the simpler math nodes.")
 			: TEXT("A simulated graph can't call it: only this machine would. Set a variable here, and do this in Event Tick by what the variable says."));
@@ -675,6 +691,16 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 		}
 		// What its form doesn't name isn't asked for, like bSweep
 		const bool bNamed = !Form || FString(Form).Contains(FString::Printf(TEXT("{%d}"), Takes.Num()));
+		if (Form && Pin && FString(Form).Contains(FString::Printf(TEXT("<{%d}>"), Takes.Num()))) // A class the build reads, as C++ has it in <>
+		{
+			const UClass* Class = Pin->LinkedTo.Num() ? nullptr : Cast<UClass>(Pin->DefaultObject);
+			if (!Class || !Purr::IsSimulated(Class))
+			{
+				return Fail(Node, FString::Printf(TEXT("Choose the simulated component's class in '%s' on the node, with no wire to it: the match's build reads it."), *Pin->GetDisplayName().ToString()));
+			}
+			Takes.Add(NameOf(Class));
+			continue;
+		}
 		const bool bThis = Pin && !Past(Pin) && Function->GetMetaData(FBlueprintMetadata::MD_DefaultToSelf) == It->GetName();
 		Takes.Add(bThis ? FString(TEXT("this")) : Pin && bNamed ? In(Pin) : FString());
 	}

@@ -1,5 +1,6 @@
 #include "K2Node_MatchCommand.h"
 
+#include "AfterEvent.h"
 #include "BlueprintActionDatabaseRegistrar.h"
 #include "BlueprintNodeSpawner.h"
 #include "EdGraphSchema_K2.h"
@@ -19,22 +20,12 @@ const FName UK2Node_MatchCommand::PN_Sender = TEXT("Sender");
 
 const UK2Node_CustomEvent* UK2Node_MatchCommand::GetCommand() const
 {
-	const UEdGraphPin* Pin = FindPin(S::PN_Execute);
-	const UEdGraphPin* From = Pin && Pin->LinkedTo.Num() == 1 ? FBlueprintEditorUtils::FindFirstCompilerRelevantLinkedPin(Pin->LinkedTo[0]) : nullptr;
-	return From ? Cast<UK2Node_CustomEvent>(From->GetOwningNode()) : nullptr;
+	return Purr::EventBefore(this);
 }
 
 const UK2Node_MatchCommand* UK2Node_MatchCommand::Of(const UEdGraphNode* Event)
 {
-	const UEdGraphPin* Then = Event ? Event->FindPin(S::PN_Then) : nullptr;
-	const UEdGraphPin* To = Then && Then->LinkedTo.Num() ? FBlueprintEditorUtils::FindFirstCompilerRelevantLinkedPin(Then->LinkedTo[0]) : nullptr;
-	return To ? Cast<UK2Node_MatchCommand>(To->GetOwningNode()) : nullptr;
-}
-
-static bool IsMathStruct(const UScriptStruct* Of)
-{
-	return Of == TBaseStructure<FVector>::Get() || Of == TBaseStructure<FVector2D>::Get() || Of == TBaseStructure<FRotator>::Get()
-		|| Of == TBaseStructure<FQuat>::Get() || Of == FPlayerID::StaticStruct();
+	return Cast<UK2Node_MatchCommand>(Purr::NodeAfter(Event));
 }
 
 // A project's USTRUCT that Purr::PackStruct lays out: numbers, bools, enums, vectors, simulated Actors and such structs
@@ -48,7 +39,7 @@ static bool TakesStruct(const UScriptStruct* Struct)
 	{
 		if (const FStructProperty* Inner = CastField<FStructProperty>(*It))
 		{
-			if (!IsMathStruct(Inner->Struct) && !TakesStruct(Inner->Struct)) return false;
+			if (!Purr::IsMath(Inner->Struct) && !TakesStruct(Inner->Struct)) return false;
 		}
 		else if (const FObjectProperty* Object = CastField<FObjectProperty>(*It))
 		{
@@ -74,7 +65,7 @@ bool UK2Node_MatchCommand::Takes(const FEdGraphPinType& Type)
 	if (Kind == S::PC_Struct)
 	{
 		const UScriptStruct* Struct = Cast<UScriptStruct>(Of);
-		return IsMathStruct(Struct) || TakesStruct(Struct);
+		return Purr::IsMath(Struct) || TakesStruct(Struct);
 	}
 	if (Kind == S::PC_Object)
 	{
@@ -122,14 +113,12 @@ FSlateIcon UK2Node_MatchCommand::GetIconAndTint(FLinearColor& OutColor) const
 
 bool UK2Node_MatchCommand::IsCompatibleWithGraph(const UEdGraph* Graph) const
 {
-	const UBlueprint* Blueprint = FBlueprintEditorUtils::FindBlueprintForGraph(Graph);
-	return Blueprint && Purr::IsSimulated(Blueprint->ParentClass)
-		&& Graph->GetSchema()->GetGraphType(Graph) == GT_Ubergraph && Super::IsCompatibleWithGraph(Graph);
+	return Purr::IsEventGraph(Graph) && Super::IsCompatibleWithGraph(Graph);
 }
 
-void UK2Node_MatchCommand::ValidateNodeDuringCompilation(FCompilerResultsLog& MessageLog) const
+void UK2Node_MatchCommand::EarlyValidation(FCompilerResultsLog& MessageLog) const
 {
-	Super::ValidateNodeDuringCompilation(MessageLog);
+	Super::EarlyValidation(MessageLog);
 	const UK2Node_CustomEvent* Event = GetCommand();
 	if (!Event)
 	{
@@ -148,7 +137,7 @@ void UK2Node_MatchCommand::ValidateNodeDuringCompilation(FCompilerResultsLog& Me
 	{
 		if (bLocal && Pin->Direction == EGPD_Output && !Pin->ParentPin && (Pin->PinType.IsArray() ||
 			Pin->PinType.PinCategory == S::PC_Object || (Pin->PinType.PinCategory == S::PC_Struct &&
-				(!IsMathStruct(Cast<UScriptStruct>(Pin->PinType.PinSubCategoryObject.Get())) || Pin->PinType.PinSubCategoryObject.Get() == FPlayerID::StaticStruct()))))
+				(!Purr::IsMath(Cast<UScriptStruct>(Pin->PinType.PinSubCategoryObject.Get())) || Pin->PinType.PinSubCategoryObject.Get() == FPlayerID::StaticStruct()))))
 		{
 			MessageLog.Error(*LOCTEXT("LocalType", "On @@ use numbers, booleans, enums, strings, vectors or rotations.").ToString(), Event);
 		}

@@ -1,5 +1,6 @@
 #include "PurrInput.h"
 
+#include "Camera/PlayerCameraManager.h"
 #include "EngineUtils.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
@@ -13,6 +14,7 @@
 #include "PurrMatch.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
+#include "SceneView.h"
 #include "Simulated.h"
 #include "UnrealClient.h"
 #include "Widgets/SViewport.h"
@@ -225,6 +227,115 @@ void FPurrInput::Read(const purr_unreal_api& Api, const APlayerController* Playe
 	}
 }
 
+void FPurrInput::Renew(const purr_unreal_api& Api, const purr_unreal_match* Match)
+{
+	const uint64 Now = Api.build(Match);
+	if (Now == Build)
+	{
+		return;
+	}
+	Build = Now;
+	purr_unreal_field Field;
+	CameraType = Api.type(Match, "PurrCameraNow");
+	if (CameraType != PURR_UNREAL_NONE && (!Api.field(Match, CameraType, "camera", &Field) || Field.size != sizeof(FSentCamera) || Field.offset))
+	{
+		CameraType = PURR_UNREAL_NONE;
+	}
+	ScreenType = Api.type(Match, "UnrealScreen");
+	const TPair<const char*, uint32*> Fields[] = { { "mouse", &Mouse }, { "pointing", &Pointing }, { "size", &Size }, { "control", &Control } };
+	for (const auto& [Name, Place] : Fields)
+	{
+		*Place = ScreenType != PURR_UNREAL_NONE && Api.field(Match, ScreenType, Name, &Field) ? Field.offset : PURR_UNREAL_NONE;
+	}
+	Learn(Api, Match);
+}
+
+// An angle in degrees as a turn's 16777216ths, and the way from another one to it, the shorter
+static int32 TurnOf(double Degrees)
+{
+	return int32(FMath::RoundToInt64(Degrees * (16777216.0 / 360.0)) & 0xFFFFFF);
+}
+
+static int32 WayTo(int32 From, int32 To)
+{
+	return int32((uint32(To) - uint32(From) + 8388608u) & 0xFFFFFF) - 8388608;
+}
+
+static int32 Whole(double Value)
+{
+	return int32(FMath::RoundToInt64(FMath::Clamp(Value, -2.0e9, 2.0e9)));
+}
+
+void FPurrInput::ReadScreen(const purr_unreal_api& Api, purr_unreal_match* Match, const APlayerController* Player, const FVector2D& Screen)
+{
+	Renew(Api, Match);
+	const ULocalPlayer* Local = Player ? Player->GetLocalPlayer() : nullptr;
+	FIntRect Seen(0, 0, int32(Screen.X), int32(Screen.Y)); // What the camera fills, without the bars beside it
+	if (Player && CameraType != PURR_UNREAL_NONE)
+	{
+		const bool bOwn = Player->PlayerCameraManager && Player->PlayerCameraManager->GetCameraCacheTime() > 0;
+		FMinimalViewInfo View = bOwn ? Player->PlayerCameraManager->GetCameraCacheView() : FMinimalViewInfo();
+		if (!bOwn)
+		{
+			Player->GetPlayerViewPoint(View.Location, View.Rotation);
+		}
+		// Up and down as the screen shows it, whichever way Unreal fits the camera's own to it
+		double Aspect = Screen.Y > 0 ? Screen.X / Screen.Y : 1;
+		const bool bFlat = View.ProjectionMode == ECameraProjectionMode::Orthographic;
+		double Up = bFlat ? View.OrthoWidth * 0.5 / Aspect : FMath::Tan(FMath::DegreesToRadians(View.FOV) * 0.5) / Aspect;
+		FSceneViewProjectionData Projection;
+		if (Local && Local->ViewportClient && Local->GetProjectionData(Local->ViewportClient->Viewport, Projection) && Projection.ProjectionMatrix.M[0][0] > 0 && Projection.ProjectionMatrix.M[1][1] > 0)
+		{
+			Up = 1 / Projection.ProjectionMatrix.M[1][1];
+			Aspect = Projection.ProjectionMatrix.M[1][1] / Projection.ProjectionMatrix.M[0][0];
+			Seen = Projection.GetConstrainedViewRect();
+		}
+		const double Degrees[] = { -View.Rotation.Pitch, View.Rotation.Yaw, -View.Rotation.Roll };
+		for (int32 i = 0; i < 3; i++)
+		{
+			Camera.Position[i] = Whole(View.Location[i] * 100);
+			Camera.Angles[i] = int32(uint32(Camera.Angles[i]) + uint32(WayTo(Camera.Angles[i], TurnOf(Degrees[i]))));
+		}
+		Camera.FieldOfView = bFlat ? Camera.FieldOfView : Whole(FMath::RadiansToDegrees(2 * FMath::Atan(Up)) * 100);
+		Camera.Aspect = Whole(Aspect * 10000);
+		Camera.Near = Whole((bFlat ? View.OrthoNearClipPlane : View.GetFinalPerspectiveNearClipPlane()) * 10);
+		Camera.Far = Whole((bFlat ? View.OrthoFarClipPlane : 2.0e8) * 10); // One with perspective has none: as far as can be said
+		Camera.Size = bFlat ? Whole(Up * 10) : Camera.Size;
+		Camera.bOrthographic = bFlat;
+		Api.local(Match, CameraType, 0, &Camera, sizeof Camera);
+	}
+	if (ScreenType == PURR_UNREAL_NONE)
+	{
+		return;
+	}
+	const auto Write = [&](uint32 Place, const auto& Value)
+	{
+		if (Place != PURR_UNREAL_NONE)
+		{
+			Api.local(Match, ScreenType, Place, &Value, sizeof Value);
+		}
+	};
+	float X = 0, Y = 0;
+	const uint8 bPointing = Player && Player->GetMousePosition(X, Y);
+	Write(Pointing, bPointing);
+	if (bPointing)
+	{
+		Write(Mouse, FIntPoint(FMath::TruncToInt32(X) - Seen.Min.X, FMath::TruncToInt32(Y) - Seen.Min.Y));
+	}
+	Write(Size, FIntPoint(Seen.Width(), Seen.Height()));
+	if (Player)
+	{
+		// From the camera's, which most often has the same: nothing is sent then
+		const FRotator Turn = Player->GetControlRotation();
+		int32 Off[] = { WayTo(Camera.Angles[0], TurnOf(-Turn.Pitch)), WayTo(Camera.Angles[1], TurnOf(Turn.Yaw)), WayTo(Camera.Angles[2], TurnOf(-Turn.Roll)) };
+		for (int32& One : Off)
+		{
+			One = FMath::Abs(One) <= 1 ? 0 : One; // The camera's went through a rotation, which rounds it
+		}
+		Write(Control, Off);
+	}
+}
+
 // `action	AHero	MoveAction	AHero_MoveAction` for a property, `asset	/Game/Input/IA_Move.IA_Move	Asset_IA_Move_1234` for one by its path
 void FPurrInput::Learn(const purr_unreal_api& Api, const purr_unreal_match* Match)
 {
@@ -317,11 +428,7 @@ const UInputAction* FPurrInput::AssetOf(FAction& Action, UWorld* World)
 
 void FPurrInput::ReadActions(const purr_unreal_api& Api, purr_unreal_match* Match, const APlayerController* Player, UWorld* World)
 {
-	if (const uint64 Now = Api.build(Match); Now != Build)
-	{
-		Build = Now;
-		Learn(Api, Match);
-	}
+	Renew(Api, Match);
 	if (Actions.IsEmpty() || !World)
 	{
 		return;

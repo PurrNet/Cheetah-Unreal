@@ -66,9 +66,19 @@ const TCHAR* Purr::LibraryForm(FName Function)
 		{ "Conv_ByteToInt", TEXT("static_cast<int32>({0})") }, { "Conv_BoolToInt", TEXT("({0} ? 1 : 0)") }, { "Conv_BoolToDouble", TEXT("({0} ? 1.0 : 0.0)") },
 		{ "Conv_IntToBool", TEXT("({0} != 0)") }, { "Conv_Vector2DToVector", TEXT("FVector(({0}).X, ({0}).Y, {1})") },
 		{ "Conv_VectorToVector2D", TEXT("FVector2D(({0}).X, ({0}).Y)") }, { "Conv_IntToVector", TEXT("FVector({0})") },
+		{ "Add_IntPointInt", TEXT("({0} + FIntPoint({1}))") }, { "Subtract_IntPointInt", TEXT("({0} - FIntPoint({1}))") },
+		{ "Conv_IntPointToVector2D", TEXT("FVector2D({0})") }, { "Conv_Vector2DToIntPoint", TEXT("({0}).IntPoint()") }, { "Conv_IntToIntVector", TEXT("FIntVector({0})") },
+		{ "FTruncVector", TEXT("FIntVector({0})") }, { "Conv_IntVectorToVector", TEXT("FVector({0})") },
+		{ "IntPoint_Zero", TEXT("FIntPoint(0, 0)") }, { "IntPoint_One", TEXT("FIntPoint(1, 1)") }, { "IntPoint_Up", TEXT("FIntPoint(0, -1)") },
+		{ "IntPoint_Down", TEXT("FIntPoint(0, 1)") }, { "IntPoint_Left", TEXT("FIntPoint(-1, 0)") }, { "IntPoint_Right", TEXT("FIntPoint(1, 0)") },
+		{ "MakeVector4", TEXT("FVector4({0}, {1}, {2}, {3})") }, { "Vector4_Zero", TEXT("FVector4(0, 0, 0, 0)") }, { "Conv_Vector4ToVector", TEXT("FVector({0})") },
+		{ "EqualEqual_Vector4Vector4", TEXT("({0}).Equals({1}, {2})") }, { "NotEqual_Vector4Vector4", TEXT("!({0}).Equals({1}, {2})") }, { "Vector4_Negated", TEXT("({0} * -1)") },
+		{ "Vector4_Size", TEXT("({0}).Size()") }, { "Vector4_SizeSquared", TEXT("({0}).SizeSquared()") }, { "Vector4_Size3", TEXT("({0}).Size3()") }, { "Vector4_IsNearlyZero3", TEXT("({0}).IsNearlyZero3({1})") },
 		// KismetStringLibrary
 		{ "Concat_StrStr", TEXT("({0} + {1})") }, { "Conv_IntToString", TEXT("FString::Printf(TEXT(\"%d\"), {0})") },
 		{ "Conv_Int64ToString", TEXT("FString::Printf(TEXT(\"%lld\"), {0})") }, { "Conv_ByteToString", TEXT("FString::Printf(TEXT(\"%d\"), {0})") },
+		{ "Conv_VectorToString", TEXT("({0}).ToString()") }, { "Conv_Vector2dToString", TEXT("({0}).ToString()") }, { "Conv_RotatorToString", TEXT("({0}).ToString()") },
+		{ "Conv_IntPointToString", TEXT("({0}).ToString()") }, { "Conv_IntVectorToString", TEXT("({0}).ToString()") },
 		{ "Conv_BoolToString", TEXT("({0} ? TEXT(\"true\") : TEXT(\"false\"))") },
 		{ "Len", TEXT("({0}).Len()") }, { "IsEmpty", TEXT("({0}).IsEmpty()") }, { "EqualEqual_StrStr", TEXT("({0} == {1})") }, { "NotEqual_StrStr", TEXT("({0} != {1})") },
 		// KismetSystemLibrary
@@ -95,6 +105,41 @@ const TCHAR* Purr::LibraryForm(FName Function)
 		{ "MatchActionAxis2D", TEXT("Input::Axis2D({0})") }, { "MatchActionAxis3D", TEXT("Input::Axis3D({0})") },
 		{ "MatchSend", TEXT("Match::Send({0})") }, { "MatchSendTo", TEXT("({0})->Send({1})") },
 		{ "MatchInputAxis", TEXT("Input::Axis({0})") }, { "MatchInputAxis2D", TEXT("Input::Axis2D({0})") },
+		{ "MatchGetPlayerCamera", TEXT("FPlayerCamera::Of({0})") }, { "MatchGetControlRotation", TEXT("Input::GetControlRotation()") },
+		{ "AudienceAll", TEXT("FAudience::All()") }, { "AudienceNone", TEXT("FAudience::None()") }, { "AudienceOnly", TEXT("FAudience::Only({0})") },
+		{ "AudienceFrom", TEXT("FAudience::From({0})") }, { "AudienceAdd", TEXT("{0}.Add({1})") }, { "AudienceRemove", TEXT("{0}.Remove({1})") },
+		{ "AudienceContains", TEXT("{0}.Contains({1})") }, { "MatchSetVisibility", TEXT("Visibility::Set({0}, {1})") }, { "MatchSetVisibilityGroup", TEXT("Visibility::Set({0}, {1})") },
+		{ "MatchSetComponentVisibility", TEXT("Visibility::Set<{1}>({0}, {2})") }, { "MatchSetComponentVisibilityGroup", TEXT("Visibility::Set<{1}>({0}, {2})") },
+		{ "MatchResetComponentVisibility", TEXT("Visibility::Reset<{1}>({0})") }, { "MatchCreateVisibilityGroup", TEXT("Visibility::CreateGroup({0})") },
+		{ "MatchSetGroupAudience", TEXT("Visibility::Set({0}, {1})") }, { "MatchDestroyVisibilityGroup", TEXT("Visibility::DestroyGroup({0})") },
+		{ "MatchMeshAddBox", TEXT("{0}.AddBox({1}, {2})") }, { "MatchMeshAddGrid", TEXT("{0}.AddGrid({1}, {2}, {3}, {4})") }, { "MatchMeshAddSphere", TEXT("{0}.AddSphere({1}, {2}, {3}, {4})") },
+		{ "MatchMeshAddCylinder", TEXT("{0}.AddCylinder({1}, {2}, {3}, {4})") }, { "MatchMeshAppend", TEXT("{0}.Append({1})") }, { "MatchMeshTransform", TEXT("{0}.Transform({1}, {2}, {3})") },
+		{ "MatchMeshWeld", TEXT("{0}.Weld({1})") }, { "MatchMeshFlipWinding", TEXT("{0}.FlipWinding()") }, { "MatchMeshRecalculateNormals", TEXT("{0}.RecalculateNormals()") },
+		{ "MatchMeshRecalculateTangents", TEXT("{0}.RecalculateTangents()") }, { "MatchMeshClear", TEXT("{0}.Clear()") }, { "MatchMeshTriangleCount", TEXT("{0}.TriangleCount()") },
+		{ "MatchMeshIsValid", TEXT("{0}.IsValid()") }, { "MatchMeshGetBounds", TEXT("{0}.GetBounds()") }, { "MatchNavMeshFromMesh", TEXT("FMatchNavMesh::FromMesh({0})") },
+		{ "MatchNavMeshTriangleCount", TEXT("{0}.TriangleCount()") },
+		{ "MatchSetChunkSize", TEXT("Chunks::SetSize({0})") }, { "MatchChunkSize", TEXT("Chunks::Size()") }, { "MatchSetChunkLinger", TEXT("Chunks::SetLinger({0})") },
+		{ "MatchChunkLinger", TEXT("Chunks::Linger()") }, { "MatchChunkAt", TEXT("Chunks::ChunkAt({0})") }, { "MatchAttachToChunk", TEXT("Chunks::Attach({0}, {1})") },
+		{ "MatchChunkCenter", TEXT("{0}.Center()") }, { "MatchChunkKey", TEXT("{0}.Key()") },
+	};
+	const TCHAR* const* Found = Known.Find(Function);
+	return Found ? *Found : nullptr;
+}
+
+const TCHAR* Purr::AskedForm(FName Function)
+{
+	static const TMap<FName, const TCHAR*> Known = {
+		{ "MatchRewind", TEXT("Match::Rewind({Past})") },
+		{ "MatchNavMeshFindPath", TEXT("{Nav}.FindPath({From}, {To}, {Corners}, {AreaMask})") }, { "MatchNavMeshNearest", TEXT("{Nav}.Nearest({Point}, {OnSurface}, {AreaMask})") },
+		{ "MatchNavMeshRaycast", TEXT("{Nav}.Raycast({From}, {To}, {Stop}, {AreaMask})") },
+		{ "MatchGetPlayerViewPoint", TEXT("Input::GetPlayerViewPoint({Location}, {Rotation})") },
+		{ "MatchDeprojectMousePositionToWorld", TEXT("Input::DeprojectMousePositionToWorld({WorldLocation}, {WorldDirection})") },
+		{ "MatchDeprojectScreenPositionToWorld", TEXT("Input::DeprojectScreenPositionToWorld({ScreenX}, {ScreenY}, {WorldLocation}, {WorldDirection})") },
+		{ "MatchProjectWorldLocationToScreen", TEXT("Input::ProjectWorldLocationToScreen({WorldLocation}, {ScreenLocation})") },
+		{ "MatchGetHitResultUnderCursor", TEXT("Input::GetHitResultUnderCursor({Channel}, false, {HitResult})") },
+		{ "MatchGetHitResultAtScreenPosition", TEXT("Input::GetHitResultAtScreenPosition({ScreenPosition}, {Channel}, false, {HitResult})") },
+		{ "MatchGetMousePosition", TEXT("Input::GetMousePosition({LocationX}, {LocationY})") },
+		{ "MatchGetViewportSize", TEXT("Input::GetViewportSize({SizeX}, {SizeY})") },
 	};
 	const TCHAR* const* Found = Known.Find(Function);
 	return Found ? *Found : nullptr;
@@ -110,7 +155,7 @@ const TCHAR* Purr::ActorForm(FName Function)
 		{ "K2_AddActorWorldOffset", TEXT("AddActorWorldOffset({0})") }, { "K2_AddActorLocalOffset", TEXT("AddActorLocalOffset({0})") },
 		{ "K2_AddActorWorldRotation", TEXT("AddActorWorldRotation({0})") }, { "K2_AddActorLocalRotation", TEXT("AddActorLocalRotation({0})") },
 		{ "K2_DestroyActor", TEXT("Destroy()") }, { "GiveOwnership", TEXT("GiveOwnership({0})") }, { "RemoveOwnership", TEXT("RemoveOwnership()") },
-		{ "IsOwner", TEXT("IsOwner()") },
+		{ "IsOwner", TEXT("IsOwner()") }, { "K2_TryGetComponent", TEXT("TryGetComponent<{0}>()") },
 	};
 	const TCHAR* const* Found = Known.Find(Function);
 	return Found ? *Found : nullptr;
@@ -121,10 +166,11 @@ const TCHAR* Purr::OperatorOf(const FString& Function)
 	static const TMap<FString, const TCHAR*> Signs = {
 		{ TEXT("Add"), TEXT("+") }, { TEXT("Subtract"), TEXT("-") }, { TEXT("Multiply"), TEXT("*") }, { TEXT("Divide"), TEXT("/") },
 		{ TEXT("Less"), TEXT("<") }, { TEXT("Greater"), TEXT(">") }, { TEXT("LessEqual"), TEXT("<=") }, { TEXT("GreaterEqual"), TEXT(">=") },
-		{ TEXT("EqualEqual"), TEXT("==") }, { TEXT("NotEqual"), TEXT("!=") }, { TEXT("EqualExactly"), TEXT("==") }, { TEXT("NotEqualExactly"), TEXT("!=") },
+		{ TEXT("EqualEqual"), TEXT("==") }, { TEXT("NotEqual"), TEXT("!=") }, { TEXT("Equal"), TEXT("==") }, { TEXT("EqualExactly"), TEXT("==") }, { TEXT("NotEqualExactly"), TEXT("!=") },
 	};
 	static const TSet<FString> Of = { TEXT("IntInt"), TEXT("Int64Int64"), TEXT("DoubleDouble"), TEXT("ByteByte"), TEXT("BoolBool"), TEXT("ObjectObject"), TEXT("ClassClass"),
-		TEXT("VectorVector"), TEXT("VectorFloat"), TEXT("VectorInt"), TEXT("Vector2DVector2D"), TEXT("Vector2DFloat") };
+		TEXT("VectorVector"), TEXT("VectorFloat"), TEXT("VectorInt"), TEXT("Vector2DVector2D"), TEXT("Vector2DFloat"), TEXT("Vector4Vector4"),
+		TEXT("IntPointIntPoint"), TEXT("IntPointInt") };
 	FString Sign, Types;
 	if (!Function.Split(TEXT("_"), &Sign, &Types) || !Of.Contains(Types))
 	{
@@ -132,9 +178,13 @@ const TCHAR* Purr::OperatorOf(const FString& Function)
 	}
 	// A vector's Equal and Not Equal have a tolerance, and adding a number to one isn't an operator of the match's
 	const bool bVector = Types.StartsWith(TEXT("Vector"));
-	if (bVector && (Sign == TEXT("EqualEqual") || Sign == TEXT("NotEqual") || (!Types.EndsWith(TEXT("Vector")) && !Types.EndsWith(TEXT("Vector2D")) && (Sign == TEXT("Add") || Sign == TEXT("Subtract")))))
+	if (bVector && (Sign == TEXT("EqualEqual") || Sign == TEXT("NotEqual") || (!Types.EndsWith(TEXT("Vector")) && !Types.EndsWith(TEXT("Vector2D")) && !Types.EndsWith(TEXT("Vector4")) && (Sign == TEXT("Add") || Sign == TEXT("Subtract")))))
 	{
 		return nullptr;
+	}
+	if (Types == TEXT("IntPointInt") && (Sign == TEXT("Add") || Sign == TEXT("Subtract")))
+	{
+		return nullptr; // LibraryForm has them: a number added to both
 	}
 	const TCHAR* const* Found = Signs.Find(Sign);
 	return Found ? *Found : nullptr;

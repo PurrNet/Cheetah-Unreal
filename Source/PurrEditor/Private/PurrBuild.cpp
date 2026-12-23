@@ -72,6 +72,15 @@ namespace
 		TArray<FPurrBodies::FWheel> Wheels;
 		bool bWheel = false, bActor = false;       // Whether the UPROPERTY being written names one, and an Actor
 		TArray<FString> Cars;                      // What the level's Actors with wheels are, a prefab each: PurrWheels0
+		TSet<FString> Ships;                       // The plugin's own components they have, UPurrCharacterMovement
+
+		// What the match calls a type of Unreal's: a package's own name for one of ours, FMatchMesh as Geometry.Mesh
+		FString TypeNamed(const FString& Name) const
+		{
+			const TMap<FString, FString>* Own = Held.Find(TEXT("own"));
+			const FString* Is = Own ? Own->Find(Name) : nullptr;
+			return Is ? *Is : Name;
+		}
 
 		FString Number(double Value, bool bDouble) const
 		{
@@ -141,6 +150,10 @@ namespace
 		void Component(const UClass* Class, const void* In, const void* Made, TArray<FString>& Out, TArray<FString>* Own)
 		{
 			const FString Name = Purr::CodeName(*Class);
+			if (Class->GetOutermost() == USimulatedComponent::StaticClass()->GetOutermost())
+			{
+				Ships.Add(Name);
+			}
 			FString Wheeled;
 			const FString Has = Fields(Class, Name, In, Made, Own ? &Wheeled : nullptr);
 			if (Wheeled.IsEmpty() || !Has.IsEmpty())
@@ -244,9 +257,24 @@ namespace
 					const FVector2D& Pair = *static_cast<const FVector2D*>(At);
 					return FString::Printf(TEXT("float2(%s, %s)"), *Number(Pair.X, false), *Number(Pair.Y, false));
 				}
+				if (Name == NAME_Vector4)
+				{
+					const FVector4& Four = *static_cast<const FVector4*>(At);
+					return FString::Printf(TEXT("float4(%s, %s, %s, %s)"), *Number(Four.X, false), *Number(Four.Y, false), *Number(Four.Z, false), *Number(Four.W, false));
+				}
+				if (Name == NAME_IntPoint)
+				{
+					const FIntPoint& Pair = *static_cast<const FIntPoint*>(At);
+					return FString::Printf(TEXT("int2(%d, %d)"), Pair.X, Pair.Y);
+				}
+				if (Name == NAME_IntVector)
+				{
+					const FIntVector& Three = *static_cast<const FIntVector*>(At);
+					return FString::Printf(TEXT("int3(%d, %d, %d)"), Three.X, Three.Y, Three.Z);
+				}
 				const FString Type = Struct->Struct->GetStructCPPName();
 				const FString Its = Fields(Struct->Struct, Type, At);
-				return Its.IsEmpty() ? Its : Type + Its;
+				return Its.IsEmpty() ? Its : TypeNamed(Type) + Its;
 			}
 			const FEnumProperty* Enum = CastField<FEnumProperty>(Property);
 			const FNumericProperty* Numeric = Enum ? Enum->GetUnderlyingProperty() : CastField<FNumericProperty>(Property);
@@ -257,7 +285,7 @@ namespace
 			if (const UEnum* Type = Enum ? Enum->GetEnum() : Numeric->GetIntPropertyEnum())
 			{
 				const int64 Is = Numeric->GetSignedIntPropertyValue(At);
-				return Type->IsValidEnumValue(Is) ? Type->CppType + TEXT(".") + Type->GetNameStringByValue(Is) : FString();
+				return Type->IsValidEnumValue(Is) ? TypeNamed(Type->CppType) + TEXT(".") + Type->GetNameStringByValue(Is) : FString();
 			}
 			return Numeric->IsFloatingPoint() ? Number(Numeric->GetFloatingPointPropertyValue(At), Numeric->IsA<FDoubleProperty>())
 				: FString::Printf(TEXT("%lld"), Numeric->GetSignedIntPropertyValue(At));
@@ -519,7 +547,7 @@ namespace
 	FString Fill(FLevelWriter& Writer, UWorld* Level, const FString& Head);
 }
 
-FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArray<FString>& Classes)
+FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArray<FString>& Classes, TSet<FString>& Own)
 {
 	FHeld Held;
 	FPurrBodies Bodies;
@@ -529,7 +557,12 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 	for (const FString& Line : Fields)
 	{
 		TArray<FString> Words;
-		if (Line.ParseIntoArray(Words, TEXT("\t")) != 3)
+		const int32 Count = Line.ParseIntoArray(Words, TEXT("\t"));
+		if (Count == 2 && Words[0] == TEXT("mesh"))
+		{
+			Bodies.Meshes.Add(Words[1]);
+		}
+		if (Count != 3)
 		{
 			continue;
 		}
@@ -553,7 +586,8 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 	TMap<const AActor*, FString> Names;
 	FLevelWriter Writer = { Held, Names };
 	Writer.Bodies = Fields.Contains(TEXT("physics")) ? &Bodies : nullptr;
-	Writer.bScales = Fields.Contains(TEXT("scales"));
+	Bodies.bTouches = Fields.Contains(TEXT("touches"));
+	Writer.bScales = Bodies.bScales = Fields.Contains(TEXT("scales"));
 	FString Out = TEXT("// Generated from a level's simulated Actors by the Cheetah plugin. Do not edit: edit the level.\n"
 		"component PurrLevelActor { long Which; }\n");
 	Out += Fill(Writer, Level, TEXT("PurrLevel(with Main)"));
@@ -630,6 +664,11 @@ FString FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TArr
 	{
 		Out += FString::Printf(TEXT("prefab PurrWheels%d { %s}\n"), i, *Writer.Cars[i]);
 	}
+	if (Fields.Contains(TEXT("rewinds")) && !Bodies.bRewinds)
+	{
+		UE_LOG(LogPurr, Warning, TEXT("The game's code calls Match::Rewind, and nothing it shoots at keeps its past, so each is where it is now. Tick Rewind on the Purr Body of what can be shot."));
+	}
+	Own = MoveTemp(Writer.Ships);
 	return Out + FString::Join(Declared, TEXT("")) + Bodies.Parts();
 }
 
@@ -801,8 +840,25 @@ bool FPurrBuildRun::Start(const FString& InPurr, UWorld* InLevel, const FString&
 	{
 		Flags += FString::Printf(TEXT(" --max-rewind %f"), Game.MaxRewind);
 	}
-	bRuns = Program.Start(Purr, FString::Printf(TEXT("unreal %s -o \"%s\" --title \"%s\" --library \"%s\" --gravity %g%s%s"), *Folders, *From, FApp::GetProjectName(), *FPaths::ConvertRelativePathToFull(Library), InLevel->GetGravityZ(),
-		FPurrBodies::Any(InLevel) ? TEXT(" --physics") : TEXT(""), *Flags));
+	FString Channels; // Which are kinds of object, as Project Settings > Collision has them
+	for (int32 Channel = 0; FPurrBodies::Objects() >> Channel; Channel++)
+	{
+		Channels += FPurrBodies::Objects() >> Channel & 1 ? (Channels.IsEmpty() ? TEXT(" --object-channels ") : TEXT(",")) + FString::FromInt(Channel) : FString();
+	}
+	Flags += Channels;
+	Lowers = FString::Printf(TEXT("unreal %s -o \"%s\" --title \"%s\" --library \"%s\" --gravity %g%s%s"), *Folders, *From, FApp::GetProjectName(), *FPaths::ConvertRelativePathToFull(Library), InLevel->GetGravityZ(),
+		FPurrBodies::Any(InLevel) ? TEXT(" --physics") : TEXT(""), *Flags);
+	return Lower();
+}
+
+bool FPurrBuildRun::Lower()
+{
+	FString Words = Lowers;
+	for (const FString& One : Asked)
+	{
+		Words += TEXT(" --library-class ") + One;
+	}
+	bRuns = Program.Start(Purr, Words);
 	return bRuns;
 }
 
@@ -822,14 +878,23 @@ bool FPurrBuildRun::Step()
 		bBuilt = true;
 		return false;
 	}
+	const int32 Had = Asked.Num();
+	if (!WriteLevel())
+	{
+		return false;
+	}
+	if (Asked.Num() > Had)
+	{
+		return Lower();
+	}
 	bLast = true;
 	// A server is the same simulation as a match inside Unreal only by --embedded-clients, else none could join it
-	bRuns = WriteLevel() && Program.Start(Purr, Server.IsEmpty() ? FString::Printf(TEXT("unity \"%s\" -o \"%s\" --once%s"), *From, *To, *How)
+	bRuns = Program.Start(Purr, Server.IsEmpty() ? FString::Printf(TEXT("unity \"%s\" -o \"%s\" --once%s"), *From, *To, *How)
 		: FString::Printf(TEXT("build \"%s\" --server --embedded-clients -o \"%s\"%s"), *From, *Server, *How));
 	return bRuns;
 }
 
-bool FPurrBuildRun::WriteLevel() const
+bool FPurrBuildRun::WriteLevel()
 {
 	UWorld* World = Level.Get();
 	if (!World)
@@ -838,7 +903,23 @@ bool FPurrBuildRun::WriteLevel() const
 	}
 	TArray<FString> Fields, Classes;
 	FFileHelper::LoadFileToStringArray(Fields, *(From / TEXT("game.fields")));
-	const FString Text = FPurrBuild::LevelText(World, Fields, Classes), Place = From / TEXT("level.purr");
+	TSet<FString> Own;
+	const FString Text = FPurrBuild::LevelText(World, Fields, Classes, Own), Place = From / TEXT("level.purr");
+	// One the project's code never names isn't in the match yet, as a Purr Character Movement added to an Actor in the level
+	FString Lowered;
+	FFileHelper::LoadFileToString(Lowered, *(From / TEXT("game.purr")));
+	const int32 Before = Asked.Num();
+	for (const FString& One : Own)
+	{
+		if (!Lowered.Contains(TEXT("component ") + One + TEXT("\n"), ESearchCase::CaseSensitive) && !Asked.Contains(One))
+		{
+			Asked.Add(One);
+		}
+	}
+	if (Asked.Num() > Before)
+	{
+		return true;
+	}
 	// Who hears what on this machine, and which class a prefab is, for the plugin's own side of the match (FPurrMirror).
 	// Before the library, as a match that runs reads them as it takes that in
 	Fields.Append(Classes);

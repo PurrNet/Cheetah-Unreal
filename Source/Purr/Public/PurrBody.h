@@ -46,6 +46,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body")
 	bool bUseCCD = false;
 
+	/**
+	 * Keeps where it was, for Match::Rewind: a shot is held against it where the player who fired saw it. For what can be
+	 * shot, and Max Rewind in Project Settings > Plugins > PurrNet Cheetah says how far back.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body")
+	bool bRewind = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
 	bool bLockXTranslation = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
@@ -76,6 +83,8 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	bool IsGravityEnabled() const { return Purr::Outside<bool>(TEXT("IsGravityEnabled")); }
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
+	bool IsRewindEnabled() const { return Purr::Outside<bool>(TEXT("IsRewindEnabled")); }
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	bool IsSimulatingPhysics() const { return Purr::Outside<bool>(TEXT("IsSimulatingPhysics")); }
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	bool IsAnyRigidBodyAwake() const { return Purr::Outside<bool>(TEXT("IsAnyRigidBodyAwake")); }
@@ -98,6 +107,9 @@ public:
 	void AddTorqueInRadians(FVector Torque) { Purr::OnlySimulated(TEXT("AddTorqueInRadians")); }
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetEnableGravity(bool bGravityEnabled) { Purr::OnlySimulated(TEXT("SetEnableGravity")); }
+	/** Whether it keeps where it was from now on, for Match::Rewind (Rewind in its Details). */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void SetEnableRewind(bool bKeepsPast) { Purr::OnlySimulated(TEXT("SetEnableRewind")); }
 	/** Dynamic, or else Kinematic. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetSimulatePhysics(bool bSimulate) { Purr::OnlySimulated(TEXT("SetSimulatePhysics")); }
@@ -105,6 +117,17 @@ public:
 	void SetLinearDamping(float InDamping) { Purr::OnlySimulated(TEXT("SetLinearDamping")); }
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetAngularDamping(float InDamping) { Purr::OnlySimulated(TEXT("SetAngularDamping")); }
+	/**
+	 * What it meets from now on is the mesh's triangles, by their front: the ground of a level made in the match. A body of triangles stands still, so it's
+	 * Static from then on. Give it again after a change to the mesh.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void SetMesh(const FMatchMesh& Mesh) { Purr::OnlySimulated(TEXT("SetMesh")); }
+	/** ...by its own points and triangles, in the order FMatchMesh's Indices are. */
+	void SetMesh(const TArray<FVector>& Vertices, const TArray<int32>& Indices) { Purr::OnlySimulated(TEXT("SetMesh")); }
+	/** Takes away what SetMesh gave it. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void ClearMesh() { Purr::OnlySimulated(TEXT("ClearMesh")); }
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void WakeAllRigidBodies() { Purr::OnlySimulated(TEXT("WakeAllRigidBodies")); }
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")

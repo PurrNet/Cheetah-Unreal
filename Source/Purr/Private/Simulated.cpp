@@ -24,6 +24,25 @@ void FMatchTask::Cancel()
 	Purr::OnlySimulated(TEXT("FMatchTask::Cancel"));
 }
 
+bool FMatchMesh::IsValid() const
+{
+	const int32 Count = Vertices.Num();
+	const auto Fits = [Count](int32 Of) { return !Of || Of == Count; };
+	return Indices.Num() % 3 == 0 && Fits(Normals.Num()) && Fits(Tangents.Num()) && Fits(UVs.Num())
+		&& !Indices.ContainsByPredicate([Count](int32 Index) { return Index < 0 || Index >= Count; })
+		&& !Vertices.ContainsByPredicate([](const FVector& Point) { return Point.ContainsNaN(); });
+}
+
+TArray<int32> FMatchMesh::GetTriangles() const
+{
+	TArray<int32> Out = Indices;
+	for (int32 i = 0; i + 2 < Out.Num(); i += 3)
+	{
+		Swap(Out[i + 1], Out[i + 2]);
+	}
+	return Out;
+}
+
 void Purr::PackActor(FArgument& To, const ASimulatedActor* Actor)
 {
 	const uint64 Key[2] = { Actor ? Actor->Birth : 0, Actor ? Actor->Lineage : 0 };
@@ -72,6 +91,12 @@ void Purr::PackText(FArgument& To, const FString& Text)
 	To.Kind = FArgument::Text;
 	To.Bytes.Append(reinterpret_cast<const uint8*>(Bytes.Get()), Bytes.Length());
 	To.Size = uint32(Bytes.Length());
+}
+
+bool Purr::IsMath(const UScriptStruct* Struct)
+{
+	static const TSet<FName> Known = { NAME_Vector, NAME_Vector2D, NAME_Vector4, NAME_IntPoint, NAME_IntVector, NAME_Rotator, NAME_Quat };
+	return Struct == FPlayerID::StaticStruct() || (Struct && Known.Contains(Struct->GetFName()));
 }
 
 bool Purr::PackStruct(FArgument& To, const UScriptStruct& Struct, const void* Value, bool bSay)
@@ -169,19 +194,21 @@ bool Purr::PackValue(FArgument& To, const FProperty& Type, const void* Value, bo
 	}
 	else if (const FStructProperty* Struct = CastField<FStructProperty>(&Type))
 	{
-		if (Struct->Struct == TBaseStructure<FVector>::Get()) Pack(To, *static_cast<const FVector*>(Value));
-		else if (Struct->Struct == TBaseStructure<FVector2D>::Get()) Pack(To, *static_cast<const FVector2D*>(Value));
-		else if (Struct->Struct == TBaseStructure<FRotator>::Get()) Pack(To, *static_cast<const FRotator*>(Value));
-		else if (Struct->Struct == TBaseStructure<FQuat>::Get()) Pack(To, *static_cast<const FQuat*>(Value));
+		const FName Name = Struct->Struct->GetFName();
+		if (Name == NAME_Vector) Pack(To, *static_cast<const FVector*>(Value));
+		else if (Name == NAME_Vector2D) Pack(To, *static_cast<const FVector2D*>(Value));
+		else if (Name == NAME_Vector4) Pack(To, *static_cast<const FVector4*>(Value));
+		else if (Name == NAME_IntPoint) Pack(To, *static_cast<const FIntPoint*>(Value));
+		else if (Name == NAME_IntVector) Pack(To, *static_cast<const FIntVector*>(Value));
+		else if (Name == NAME_Rotator) Pack(To, *static_cast<const FRotator*>(Value));
+		else if (Name == NAME_Quat) Pack(To, *static_cast<const FQuat*>(Value));
 		else if (Struct->Struct == FPlayerID::StaticStruct()) Pack(To, *static_cast<const FPlayerID*>(Value));
 		else return PackStruct(To, *Struct->Struct, Value, bSay);
 	}
 	else if (const FArrayProperty* Array = CastField<FArrayProperty>(&Type); Array && !Array->Inner->IsA<FStrProperty>())
 	{
 		// A list of the project's structs: each item laid out by the match
-		if (const FStructProperty* Inner = CastField<FStructProperty>(Array->Inner); Inner && Inner->Struct != TBaseStructure<FVector>::Get()
-			&& Inner->Struct != TBaseStructure<FVector2D>::Get() && Inner->Struct != TBaseStructure<FRotator>::Get() && Inner->Struct != TBaseStructure<FQuat>::Get()
-			&& Inner->Struct != FPlayerID::StaticStruct())
+		if (const FStructProperty* Inner = CastField<FStructProperty>(Array->Inner); Inner && !IsMath(Inner->Struct))
 		{
 			FScriptArrayHelper Items(Array, Value);
 			return PackStructs(To, *Inner->Struct, Items.Num() ? Items.GetRawPtr(0) : nullptr, Items.Num(), Inner->GetElementSize());
@@ -263,6 +290,22 @@ static void SendDrawn(const UObject& Of, FName Command)
 	{
 		Purr::SendNamed(*To, Purr::CodeName(*(Event ? Event->GetOwnerClass() : Of.GetClass())) + TEXT("_") + Purr::CodeName(Command.ToString()), Arguments);
 	}
+}
+
+bool FAudience::Contains(FPlayerID Player) const
+{
+	return Purr::Outside<bool>(TEXT("FAudience::Contains"));
+}
+
+bool FAudience::operator==(const FAudience& Other) const
+{
+	return Purr::Outside<bool>(TEXT("Comparing an FAudience"));
+}
+
+USimulatedComponent* ASimulatedActor::K2_TryGetComponent(TSubclassOf<USimulatedComponent> ComponentClass) const
+{
+	USimulatedComponent* Part = Cast<USimulatedComponent>(FindComponentByClass(ComponentClass));
+	return Part && !Part->bUnseen ? Part : nullptr;
 }
 
 void ASimulatedActor::PreInitializeComponents()

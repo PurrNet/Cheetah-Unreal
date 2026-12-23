@@ -446,6 +446,7 @@ void UPurrMatch::Advance(float DeltaSeconds)
 		Player = GetGameInstance()->GetFirstLocalPlayerController();
 	}
 	purr_unreal_input Devices{};
+	Input->ReadScreen(Api, Match, Player, Screen);
 #if !UE_BUILD_SHIPPING
 	const UGameViewportClient* Client = GetGameInstance() ? GetGameInstance()->GetGameViewportClient() : nullptr;
 	if (!Client || !Client->ViewportConsole || !Client->ViewportConsole->ConsoleActive())

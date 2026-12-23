@@ -10,6 +10,7 @@
 #include "K2Node_CustomEvent.h"
 #include "K2Node_MatchCommand.h"
 #include "K2Node_MatchEvent.h"
+#include "K2Node_MatchViewCall.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/FileHelper.h"
@@ -21,6 +22,7 @@
 #include "PurrModule.h"
 #include "PurrNames.h"
 #include "Simulated.h"
+#include "SourceCodeNavigation.h"
 #include "UObject/UObjectIterator.h"
 
 namespace
@@ -104,10 +106,42 @@ namespace
 	// in Name_Implementation (pick f1 of notes/unreal/surface.md)
 	const UFunction* NativeEvent(const UClass* Class, FName Name)
 	{
-		const UFunction* Function = Class ? Class->GetSuperClass()->FindFunctionByName(Name) : nullptr;
+		while (BlueprintOf(Class)) // Past a Blueprint between them that overrides it too
+		{
+			Class = Class->GetSuperClass();
+		}
+		const UFunction* Function = Class ? Class->FindFunctionByName(Name) : nullptr;
 		const UClass* Owner = Function ? Function->GetOwnerClass() : nullptr;
 		return Owner && Function->HasAllFunctionFlags(FUNC_BlueprintEvent | FUNC_Native) && Owner->HasAnyClassFlags(CLASS_Native) &&
 			Purr::IsSimulated(Owner) ? Function : nullptr;
+	}
+
+	// Whether a C++ method is marked as this machine's, which Unreal has no word of: read where purr reads it
+	bool IsMarkedLocal(const UFunction* Function)
+	{
+		FString Header, Text;
+		if (!FSourceCodeNavigation::FindClassHeaderPath(Function->GetOwnerClass(), Header) || !FFileHelper::LoadFileToString(Text, *Header))
+		{
+			return false;
+		}
+		const FRegexPattern Form(TEXT("\\b(?:VIEW_CALL\\s*\\([^()]*\\)|(?:ON|ON_CHANGED|COMMAND)\\s*\\([^()]*\\bLocal\\b[^()]*\\))\\s*UFUNCTION\\s*\\((?:[^()]|\\([^()]*\\))*\\)[^;{}()]*\\b")
+			+ Function->GetName() + TEXT("\\s*\\("));
+		return FRegexMatcher(Form, Text).FindNext();
+	}
+
+	// One this machine plays, though simulated graphs may call it: a Custom Event with a Match View Call node, or C++'s
+	// VIEW_CALL() or Local handler, and what overrides either
+	bool IsMachines(const UClass* Class, FName Name)
+	{
+		for (const UClass* Of = Class; const UBlueprint* Blueprint = BlueprintOf(Of); Of = Of->GetSuperClass())
+		{
+			if (UK2Node_MatchViewCall::Of(FindEvent(Blueprint, Name)))
+			{
+				return true;
+			}
+		}
+		const UFunction* Native = NativeEvent(Class, Name);
+		return Native && IsMarkedLocal(Native);
 	}
 }
 
@@ -188,6 +222,10 @@ void FPurrBlueprints::Add(const UClass* Class)
 void FPurrBlueprints::Need(const UClass* Class, FName Function, const UEdGraphNode* By)
 {
 	Add(Class);
+	if (IsMachines(Class, Function))
+	{
+		return; // Declared where it is one
+	}
 	for (; const UBlueprint* Blueprint = BlueprintOf(Class); Class = Class->GetSuperClass())
 	{
 		if (UK2Node_MatchCommand::Of(FindEvent(Blueprint, Function)))
@@ -265,6 +303,14 @@ void FPurrBlueprints::WriteHeard(const UClass* Class)
 			Classes[Class].Methods.Add(MoveTemp(Method));
 		}
 	}
+	for (const UK2Node_MatchViewCall* Shown : NodesOf<UK2Node_MatchViewCall>(Blueprint))
+	{
+		if (const UK2Node_CustomEvent* Event = Shown->GetViewCall())
+		{
+			FMethod Method = { Event->CustomFunctionName, FPurrGraphWriter(*this).Shown(Shown) };
+			Classes[Class].Methods.Add(MoveTemp(Method));
+		}
+	}
 	for (const UK2Node_MatchEvent* Node : NodesOf<UK2Node_MatchEvent>(Blueprint))
 	{
 		const FString Name = Node->MethodName().ToString();
@@ -310,7 +356,7 @@ void FPurrBlueprints::WriteOverrides(const UClass* Class)
 	for (TFieldIterator<UFunction> It(Class->GetSuperClass()); It; ++It)
 	{
 		const FName Name = It->GetFName();
-		if (!NativeEvent(Class, Name) || (!FindFunction(Blueprint, Name) && !FindEvent(Blueprint, Name)))
+		if (!NativeEvent(Class, Name) || (!FindFunction(Blueprint, Name) && !FindEvent(Blueprint, Name)) || IsMachines(Class, Name))
 		{
 			continue;
 		}

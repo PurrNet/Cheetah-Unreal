@@ -6,9 +6,9 @@
 #include "K2Node_MatchEvent.generated.h"
 
 UENUM()
-enum class EMatchHeard : uint8 { Event, PlayerJoined, PlayerLeft, Input, Changed };
+enum class EMatchHeard : uint8 { Event, PlayerJoined, PlayerLeft, Input, Changed, Shown, Hidden };
 
-/** Hears an event of the match: ON(Damage), or ON(Damage, Local) on this machine alone. Or a variable that changed: ON_CHANGED(Hp). Or runs each tick with the player's input: SIMULATE(WithOwner) void Tick(const FAim& Input). */
+/** Hears an event of the match: ON(Damage), or ON(Damage, Local) on this machine alone. Or a variable that changed: ON_CHANGED(Hp). Or this machine being shown the Actor or no longer: ON(Shown, Local). Or runs each tick with the player's input: SIMULATE(WithOwner) void Tick(const FAim& Input). */
 UCLASS()
 class PURRGRAPH_API UK2Node_MatchEvent : public UK2Node
 {
@@ -35,7 +35,7 @@ public:
 	bool bLocal = false;
 
 	/** Once the server confirmed it, and not as soon as this machine predicts it. For a score or a kill feed. */
-	UPROPERTY(EditAnywhere, Category = "Match", meta = (EditCondition = "bLocal", EditConditionHides, HideEditConditionToggle))
+	UPROPERTY(EditAnywhere, Category = "Match", meta = (EditCondition = "bLocal && Hears != EMatchHeard::Shown && Hears != EMatchHeard::Hidden", EditConditionHides, HideEditConditionToggle))
 	bool bVerified = false;
 
 	/** Only for Actors a player owns. */

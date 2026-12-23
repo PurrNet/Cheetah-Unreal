@@ -9,6 +9,8 @@ namespace Purr
 
 	/** What of an Actor's own a simulated graph may call. */
 	PURREDITOR_API const TCHAR* ActorForm(FName Function);
+	/** Of Cheetah > Input, a call that gives its answers by its outputs: {Name} is the pin of that name. */
+	PURREDITOR_API const TCHAR* AskedForm(FName Function);
 
 	/** Add_VectorVector and its like: the operator, where the match has it for their type. */
 	PURREDITOR_API const TCHAR* OperatorOf(const FString& Function);

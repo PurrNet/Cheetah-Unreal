@@ -45,7 +45,9 @@ namespace
 		{
 			if (Struct->Struct == TBaseStructure<FVector2D>::Get()) return TEXT("float2");
 			if (Struct->Struct == TBaseStructure<FVector>::Get() || Struct->Struct == TBaseStructure<FRotator>::Get()) return TEXT("float3");
-			if (Struct->Struct == TBaseStructure<FQuat>::Get()) return TEXT("float4");
+			if (Struct->Struct == TBaseStructure<FQuat>::Get() || Struct->Struct->GetFName() == NAME_Vector4) return TEXT("float4");
+			if (Struct->Struct == TBaseStructure<FIntPoint>::Get()) return TEXT("int2");
+			if (Struct->Struct == TBaseStructure<FIntVector>::Get()) return TEXT("int3");
 		}
 		return {};
 	}
@@ -64,6 +66,9 @@ namespace
 			else if (Parts.Num() == 3 && Struct->Struct == TBaseStructure<FVector>::Get()) *static_cast<FVector*>(To) = FVector(V(0), V(1), V(2));
 			else if (Parts.Num() == 3 && Struct->Struct == TBaseStructure<FRotator>::Get()) *static_cast<FRotator*>(To) = FRotator(V(0), V(1), V(2));
 			else if (Parts.Num() == 4 && Struct->Struct == TBaseStructure<FQuat>::Get()) *static_cast<FQuat*>(To) = FQuat(V(0), V(1), V(2), V(3));
+			else if (Parts.Num() == 4 && Struct->Struct->GetFName() == NAME_Vector4) *static_cast<FVector4*>(To) = FVector4(V(0), V(1), V(2), V(3));
+			else if (Parts.Num() == 2 && Struct->Struct == TBaseStructure<FIntPoint>::Get()) *static_cast<FIntPoint*>(To) = FIntPoint(int32(V(0)), int32(V(1)));
+			else if (Parts.Num() == 3 && Struct->Struct == TBaseStructure<FIntVector>::Get()) *static_cast<FIntVector*>(To) = FIntVector(int32(V(0)), int32(V(1)), int32(V(2)));
 			else return false;
 		}
 		else

@@ -173,6 +173,13 @@ FPurrMirror::~FPurrMirror()
 #if WITH_EDITOR
 	FCoreUObjectDelegates::OnObjectsReplaced.Remove(Replacing);
 #endif
+	if (UWorld* In = World.Get(); In && bHides && !In->bIsTearingDown)
+	{
+		for (TActorIterator<ASimulatedActor> Actor(In); Actor; ++Actor)
+		{
+			Rest(*Actor, false);
+		}
+	}
 }
 
 void FPurrMirror::StreamShown(int32 Stream, const ULevel& Shown)
@@ -214,10 +221,24 @@ void FPurrMirror::Replaced(const TMap<UObject*, UObject*>& By)
 	Wheels.Reset(); // Found again by their names
 }
 
+// A class's own function by the name the match has for it: a Custom Event's may have spaces
+static UFunction* FunctionOf(const UClass* Class, const FString& Code)
+{
+	for (TFieldIterator<UFunction> It(Class, EFieldIteratorFlags::ExcludeSuper); It; ++It)
+	{
+		if (Purr::CodeName(It->GetName()) == Code)
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
 void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* InMatch)
 {
 	Classes.Reset();
 	Structs.Reset();
+	Owned.Reset();
 	Handlers.Reset();
 	ViewCalls.Reset();
 	TArray<FString> Lines;
@@ -226,9 +247,21 @@ void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* I
 	for (const FString& Line : Lines)
 	{
 		TArray<FString> Words;
-		if (Line.StartsWith(TEXT("prefab\t")) && Line.ParseIntoArray(Words, TEXT("\t")) == 3)
+		if (Line.ParseIntoArray(Words, TEXT("\t")) != 3)
+		{
+			continue;
+		}
+		if (Words[0] == TEXT("prefab"))
 		{
 			Paths.Add(Words[1], Words[2]);
+		}
+		else if (Words[0] == TEXT("own")) // FMatchMesh is Geometry.Mesh there, and its Vertices vertices
+		{
+			Owned.Add(Words[1], Words[2]);
+		}
+		else if (Owned.Contains(Words[0]))
+		{
+			Owned.Add(Words[0] + TEXT(".") + Words[1], Words[2]);
 		}
 	}
 	Prefabs.Reset();
@@ -256,6 +289,7 @@ void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* I
 	}
 	LearnWheels();
 	LearnCommands(Lines);
+	LearnHides(Lines);
 	Classes.StableSort([](const FClass& A, const FClass& B) { return DepthOf(A.Class) < DepthOf(B.Class); });
 	for (const FClass& Class : Classes)
 	{
@@ -296,7 +330,7 @@ void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* I
 			{
 				continue;
 			}
-			FShown Shown = { Class.Class, Class.Class->FindFunctionByName(*Words[2], EIncludeSuperFlag::ExcludeSuper), InApi.type(InMatch, TCHAR_TO_UTF8(*Words[3])),
+			FShown Shown = { Class.Class, FunctionOf(Class.Class, Words[2]), InApi.type(InMatch, TCHAR_TO_UTF8(*Words[3])),
 				Words[4] == TEXT("Verified"), Words[5] == TEXT("Static"), {}, {} };
 			bool bSame = Shown.Function && Shown.Event != PURR_UNREAL_NONE && InApi.field(InMatch, Shown.Event, "self", &Shown.Self)
 				&& Shown.Function->HasAnyFunctionFlags(FUNC_Static) == Shown.bStatic;
@@ -390,6 +424,13 @@ void FPurrMirror::ReadWheel(Purr::FWheelState& To, const uint8* From, const TArr
 	}
 }
 
+// The Actor a value names. One that goes this frame is still among them, for what hears it go
+ASimulatedActor* FPurrMirror::PointsAt(const FPurrEntity& Entity) const
+{
+	const FTrackedActor* Is = Actors.Find(Entity);
+	return Is && (Is->bSeen || !Live || (*Live)(Entity)) ? Is->Actor.Get() : nullptr;
+}
+
 // Once their Actors have them
 void FPurrMirror::Point(const TArray<FLate>& At)
 {
@@ -406,10 +447,13 @@ void FPurrMirror::Point(const TArray<FLate>& At)
 TArray<FPurrMirror::FStep> FPurrMirror::StepsOf(const UStruct* Type, uint32 Id) const
 {
 	TArray<FStep> Steps;
+	const UScriptStruct* Struct = Cast<UScriptStruct>(Type);
+	const FString In = Struct && Owned.Contains(Struct->GetStructCPPName()) ? Struct->GetStructCPPName() + TEXT(".") : FString();
 	for (TFieldIterator<FProperty> It(Type, EFieldIteratorFlags::ExcludeSuper); It; ++It)
 	{
 		FStep Step = { *It, {} };
-		const FString Name = Purr::CodeName(**It);
+		const FString* Own = In.IsEmpty() ? nullptr : Owned.Find(In + It->GetName());
+		const FString Name = Own ? *Own : Purr::CodeName(**It);
 		// A name that is a word of Purr's has an underscore there (compiler/unreal/lower.c, `safe`)
 		if (Api->field(Match, Id, TCHAR_TO_UTF8(*Name), &Step.Field) || Api->field(Match, Id, TCHAR_TO_UTF8(*(Name + TEXT("_"))), &Step.Field))
 		{
@@ -425,7 +469,8 @@ const TArray<FPurrMirror::FStep>& FPurrMirror::StepsOfStruct(const UScriptStruct
 	{
 		return *Known;
 	}
-	const uint32 Type = Api->type(Match, TCHAR_TO_UTF8(*Struct->GetStructCPPName()));
+	const FString Name = Struct->GetStructCPPName(), *Own = Owned.Find(Name);
+	const uint32 Type = Api->type(Match, TCHAR_TO_UTF8(Own ? **Own : *Name));
 	return Structs.Add(Struct, Type == PURR_UNREAL_NONE ? TArray<FStep>() : StepsOf(Struct, Type));
 }
 
@@ -627,7 +672,7 @@ void FPurrMirror::Copy(const FProperty* Property, void* To, const uint8* From, u
 			Entity.Lineage = Key[1];
 			if (!Object->PropertyClass->IsChildOf(UPurrWheelComponent::StaticClass()))
 			{
-				Object->SetObjectPropertyValue(To, AsOne(Find(Entity), Object->PropertyClass));
+				Object->SetObjectPropertyValue(To, AsOne(PointsAt(Entity), Object->PropertyClass));
 				return;
 			}
 			const FTrackedWheel* Is = Wheels.Find(Entity);
@@ -649,6 +694,7 @@ void FPurrMirror::Copy(const FProperty* Property, void* To, const uint8* From, u
 		FVector3f Vector;
 		FVector2f Pair;
 		FQuat4f Turn;
+		FVector4f Four;
 		int32 Number;
 		if (Name == NAME_Vector)
 		{
@@ -657,6 +703,18 @@ void FPurrMirror::Copy(const FProperty* Property, void* To, const uint8* From, u
 		else if (Name == NAME_Vector2D)
 		{
 			if (Take(From, Size, Pair)) *static_cast<FVector2D*>(To) = FVector2D(Pair);
+		}
+		else if (Name == NAME_Vector4)
+		{
+			if (Take(From, Size, Four)) *static_cast<FVector4*>(To) = FVector4(Four);
+		}
+		else if (Name == NAME_IntPoint)
+		{
+			Take(From, Size, *static_cast<FIntPoint*>(To));
+		}
+		else if (Name == NAME_IntVector)
+		{
+			Take(From, Size, *static_cast<FIntVector*>(To));
 		}
 		else if (Name == NAME_Quat)
 		{
@@ -792,6 +850,9 @@ bool FPurrMirror::Write(const FProperty* Property, const void* From, uint8* To, 
 		const FName Name = Struct->Struct->GetFName();
 		if (Name == NAME_Vector) return Fill(To, Size, FVector3f(*static_cast<const FVector*>(From)));
 		if (Name == NAME_Vector2D) return Fill(To, Size, FVector2f(*static_cast<const FVector2D*>(From)));
+		if (Name == NAME_Vector4) return Fill(To, Size, FVector4f(*static_cast<const FVector4*>(From)));
+		if (Name == NAME_IntPoint) return Fill(To, Size, *static_cast<const FIntPoint*>(From));
+		if (Name == NAME_IntVector) return Fill(To, Size, *static_cast<const FIntVector*>(From));
 		if (Name == NAME_Quat) return Fill(To, Size, FQuat4f(*static_cast<const FQuat*>(From)));
 		if (Name == NAME_Rotator)
 		{
@@ -934,6 +995,10 @@ void FPurrMirror::Hear(purr_unreal_match* From, TArray<FCall>& Calls)
 		To.Birth = Event.birth;
 		To.Lineage = Event.lineage;
 		const bool bAll = !To.Birth && !To.Lineage;
+		if (bHides && Event.type == DestroyedEvent)
+		{
+			Destroyed.Add(To);
+		}
 		for (const FHeard& Heard : Handlers)
 		{
 			if (Heard.Event != Event.type || Heard.bVerified != bool(Event.verified))
@@ -1081,36 +1146,43 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	if (!bOrdered) Active.Sort([](const FActorRow& A, const FActorRow& B) { return A.Row < B.Row; });
 
 	purr_unreal_rows Section;
-	TMap<uint32, uint64> Placed; // What the level put there, by its row
-	if (Level.Num() && Api->rows(Match, Api->type(Match, "PurrLevelActor"), &Section) && Section.stride == sizeof(uint64))
+	TMap<uint32, uint64> InLevel; // What the level put there, by its row
+	TMap<uint32, TPair<uint64, int32>> FromStream; // What a streamed level did: its key and the level's number (notes/unreal/scene-loads.md)
+	auto ReadPlaced = [&, bRead = false]() mutable // In a frame with an Actor this one doesn't know
 	{
-		for (uint32 k = 0; k < Section.count; k++)
+		if (bRead)
 		{
-			uint64 Which;
-			FMemory::Memcpy(&Which, Section.values + SIZE_T(k) * sizeof Which, sizeof Which);
-			Placed.Add(RowAt(Section, k), Which);
+			return;
 		}
-	}
-
-	// What a streamed level put there, by its row: its key and the level's number (notes/unreal/scene-loads.md)
-	TMap<uint32, TPair<uint64, int32>> FromStream;
-	purr_unreal_field StreamKey, StreamNumber;
-	if (const uint32 StreamType = Api->type(Match, "PurrStreamActor"); StreamType && Api->rows(Match, StreamType, &Section) && Section.values
-		&& Api->field(Match, StreamType, "Which", &StreamKey) && Api->field(Match, StreamType, "stream", &StreamNumber)
-		&& StreamKey.size == sizeof(uint64) && StreamNumber.size == sizeof(int32)
-		&& StreamKey.offset + sizeof(uint64) <= Section.stride && StreamNumber.offset + sizeof(int32) <= Section.stride)
-	{
-		for (uint32 k = 0; k < Section.count; k++)
+		bRead = true;
+		if (Level.Num() && Api->rows(Match, Api->type(Match, "PurrLevelActor"), &Section) && Section.stride == sizeof(uint64))
 		{
-			const uint8* Value = Section.values + SIZE_T(k) * Section.stride;
-			TPair<uint64, int32> Its;
-			FMemory::Memcpy(&Its.Key, Value + StreamKey.offset, sizeof Its.Key);
-			FMemory::Memcpy(&Its.Value, Value + StreamNumber.offset, sizeof Its.Value);
-			FromStream.Add(RowAt(Section, k), Its);
+			for (uint32 k = 0; k < Section.count; k++)
+			{
+				uint64 Which;
+				FMemory::Memcpy(&Which, Section.values + SIZE_T(k) * sizeof Which, sizeof Which);
+				InLevel.Add(RowAt(Section, k), Which);
+			}
 		}
-	}
+		purr_unreal_field StreamKey, StreamNumber;
+		if (const uint32 StreamType = Api->type(Match, "PurrStreamActor"); StreamType && Api->rows(Match, StreamType, &Section) && Section.values
+			&& Api->field(Match, StreamType, "Which", &StreamKey) && Api->field(Match, StreamType, "stream", &StreamNumber)
+			&& StreamKey.size == sizeof(uint64) && StreamNumber.size == sizeof(int32)
+			&& StreamKey.offset + sizeof(uint64) <= Section.stride && StreamNumber.offset + sizeof(int32) <= Section.stride)
+		{
+			for (uint32 k = 0; k < Section.count; k++)
+			{
+				const uint8* Value = Section.values + SIZE_T(k) * Section.stride;
+				TPair<uint64, int32> Its;
+				FMemory::Memcpy(&Its.Key, Value + StreamKey.offset, sizeof Its.Key);
+				FMemory::Memcpy(&Its.Value, Value + StreamNumber.offset, sizeof Its.Value);
+				FromStream.Add(RowAt(Section, k), Its);
+			}
+		}
+	};
 
-	TArray<ASimulatedActor*> New;
+	TArray<ASimulatedActor*> New, Back;
+	TArray<FPurrEntity> Fresh;
 	for (int32 i = 0; i < Active.Num(); ++i)
 	{
 		FActorRow& Entry = Active[i];
@@ -1126,6 +1198,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 			Entry.Actor = Known->Actor.Get();
 			continue;
 		}
+		ReadPlaced();
 		ASimulatedActor* Actor = nullptr;
 		TWeakObjectPtr<ASimulatedActor> Own;
 		const TPair<uint64, int32>* Streamed = FromStream.Find(Row);
@@ -1134,13 +1207,18 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		{
 			continue; // Its level is on its way, with the Actor that shows it
 		}
-		if (const uint64* Which = Placed.Find(Row); (Which && Level.RemoveAndCopyValue(*Which, Own))
+		const uint64* Which = InLevel.Find(Row);
+		if ((Which && Level.RemoveAndCopyValue(*Which, Own))
 			|| (StreamActors && StreamActors->RemoveAndCopyValue(Streamed->Key, Own)))
 		{
 			Actor = Own.Get();
 			if (Actor)
 			{
 				Still(Actor);
+				if (Actor->bResting)
+				{
+					Back.Add(Actor);
+				}
 			}
 		}
 		if (!Actor)
@@ -1160,6 +1238,12 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		FTrackedActor& Added = Actors.Add(Key);
 		Added.Actor = Actor;
 		Added.bSeen = true;
+		if (!Entry.bNew)
+		{
+			Added.From = Which ? int32(Placed) : Streamed->Value;
+			Added.Key = Which ? *Which : Streamed->Key;
+		}
+		Fresh.Add(Key);
 	}
 	auto ActorAt = [&](uint32 Row) -> ASimulatedActor*
 	{
@@ -1168,15 +1252,28 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	};
 	// The match no longer has what's left of the level's
 	TArray<TWeakObjectPtr<ASimulatedActor>> Gone;
-	Level.GenerateValueArray(Gone);
-	Level.Reset();
+	auto Leave = [&](TMap<uint64, TWeakObjectPtr<ASimulatedActor>>& Its)
+	{
+		for (const TPair<uint64, TWeakObjectPtr<ASimulatedActor>>& Left : Its)
+		{
+			if (!bHides)
+			{
+				Gone.Add(Left.Value);
+			}
+			else if (ASimulatedActor* Actor = Left.Value.Get()) // Or it may not be shown to this machine
+			{
+				Rest(Actor, true);
+			}
+		}
+		if (!bHides)
+		{
+			Its.Reset();
+		}
+	};
+	Leave(Level);
 	for (TPair<int32, TMap<uint64, TWeakObjectPtr<ASimulatedActor>>>& Stream : Streams) // ...and of each streamed level shown
 	{
-		for (const TPair<uint64, TWeakObjectPtr<ASimulatedActor>>& Left : Stream.Value)
-		{
-			Gone.Add(Left.Value);
-		}
-		Stream.Value.Reset();
+		Leave(Stream.Value);
 	}
 
 	// Each wheel's component, before what points at one. A new Actor's are put in their places as it finishes spawning, when
@@ -1256,6 +1353,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	};
 	TMap<ASimulatedActor*, TArray<FEarly>> Early;
 	TMap<ASimulatedActor*, TArray<FLate>> Points;
+	Live = &IsLive;
 	for (const FClass& Class : Classes)
 	{
 		if (Active.IsEmpty() || Class.Steps.IsEmpty() || !Api->rows(Match, Class.Type, &Section) || !Section.values)
@@ -1291,6 +1389,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 			}
 		}
 	}
+	Live = nullptr;
 	for (const FActorRow& Entry : Active)
 	{
 		if (ASimulatedActor* Actor = Entry.Actor)
@@ -1321,6 +1420,21 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		}
 	}
 	for (const FActorRow& Entry : Active) SlotOf[Entry.Row] = INDEX_NONE;
+	for (ASimulatedActor* Actor : Back) // In its place, with the match's values
+	{
+		Rest(Actor, false);
+	}
+	if (bHides)
+	{
+		LookForHidden(Fresh);
+	}
+	TArray<TArray<UClass*>> Lacks;
+	for (const ASimulatedActor* Actor : New)
+	{
+		Lacks.Add(LackedBy({ Actor->Birth, Actor->Lineage }));
+	}
+	Destroyed.Reset();
+	TArray<TWeakObjectPtr<ASimulatedActor>> Resting;
 	TArray<FCall> Calls;
 	TArray<FLate> Given; // Of what those are handed
 	Late = &Given;
@@ -1331,7 +1445,13 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		// Losing a class alone did not destroy the entity. Check identity only for missing Actors.
 		if (!It->Value.bSeen && !IsLive(It->Key))
 		{
-			Gone.Add(It->Value.Actor);
+			const FTrackedActor& Its = It->Value;
+			TMap<uint64, TWeakObjectPtr<ASimulatedActor>>* Of = !bHides || Destroyed.Contains(It->Key) ? nullptr : Its.From == Placed ? &Level : Streams.Find(Its.From);
+			if (Of) // The level's, which nothing makes again as it was: it waits there for this machine to be shown it
+			{
+				Of->Add(Its.Key, Its.Actor);
+			}
+			(Of ? Resting : Gone).Add(Its.Actor);
 			It.RemoveCurrent();
 		}
 		else It->Value.bSeen = false;
@@ -1340,17 +1460,18 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	Match = nullptr;
 
 	// From here the game's own code runs, which reads every Actor as the match has it and may stop the match
-	for (ASimulatedActor* Actor : New)
+	for (int32 i = 0; i < New.Num(); i++)
 	{
+		ASimulatedActor* Actor = New[i];
 		TArray<FEarly> Values;
 		TArray<FArrives> Its;
 		TArray<FLate> Pointed;
 		Early.RemoveAndCopyValue(Actor, Values);
 		Arrives.RemoveAndCopyValue(Actor, Its);
 		Points.RemoveAndCopyValue(Actor, Pointed);
-		if (Values.Num() || Its.Num() || Pointed.Num())
+		if (Values.Num() || Its.Num() || Pointed.Num() || Lacks[i].Num())
 		{
-			Actor->Arrive = [Actor, Values = MoveTemp(Values), Its = MoveTemp(Its), Pointed = MoveTemp(Pointed)]
+			Actor->Arrive = [Actor, Values = MoveTemp(Values), Its = MoveTemp(Its), Pointed = MoveTemp(Pointed), Lacked = MoveTemp(Lacks[i])]
 			{
 				for (const FArrives& One : Its)
 				{
@@ -1362,6 +1483,13 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 					}
 				}
 				Point(Pointed);
+				for (UClass* One : Lacked)
+				{
+					if (USimulatedComponent* Part = Cast<USimulatedComponent>(AsOne(Actor, One)))
+					{
+						Part->bUnseen = true;
+					}
+				}
 				for (const FEarly& One : Values)
 				{
 					UObject* Part = AsOne(Actor, One.Class);
@@ -1380,7 +1508,18 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	{
 		if (UObject* By = Call.bStatic ? Call.Class->GetDefaultObject() : AsOne(Call.Actor.Get(), Call.Class))
 		{
-			By->ProcessEvent(Call.Function, Call.Given ? Call.Given->GetStructMemory() : nullptr);
+			UFunction* Its = By->FindFunction(Call.Function->GetFName()); // A Blueprint's own, where it overrides C++'s or another's
+			By->ProcessEvent(Its ? Its : Call.Function, Call.Given ? Call.Given->GetStructMemory() : nullptr);
+		}
+	}
+	for (const TWeakObjectPtr<ASimulatedActor>& Left : Resting)
+	{
+		if (ASimulatedActor* Actor = Left.Get())
+		{
+			Actor->Birth = Actor->Lineage = 0;
+			Actor->OwnerId = FPlayerID();
+			Actor->bMine = false;
+			Rest(Actor, true);
 		}
 	}
 	for (const TWeakObjectPtr<ASimulatedActor>& Left : Gone)
