@@ -12,6 +12,8 @@ the agreed inputs differ. The person who created the room can leave and everyone
 
 - 2 to 64 players, at 1 to 120 ticks a second.
 - Up to 254 bytes of input from each player every tick.
+- Players up to about 400 ms from the room's region. Farther away, their inputs come too late to count: they move on
+  their own screen and are put back. The machine it happens on warns about it. Pick a region near all the players.
 - Nothing that needs a host: [hiding state](visibility.md), [endless worlds](chunks.md),
   [hitting what a player saw](physics.md#hitting-what-a-player-saw) and
   [your own check of who joins](who-joins.md) need a Player Hosted game or a dedicated server.
