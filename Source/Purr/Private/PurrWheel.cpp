@@ -93,9 +93,9 @@ FVector UPurrWheelComponent::GetRestLocation() const
 
 // As Box3D.WheelPose has it: up its suspension from where that's at the top, then steered about the Actor's Z and rolled
 // about the wheel's Y, forward above 0. After its Actor was put in its place
-void UPurrWheelComponent::Show(const Purr::FWheelState& Is)
+void UPurrWheelComponent::Show()
 {
-	Shown = Is;
+	const Purr::FWheelState& Is = Shown;
 	const AActor* Car = Super::GetOwner();
 	const FVector Now = FVector(Is.Center) + FVector(0, 0, Is.Compression - Is.Raise());
 	const FQuat Turns = FQuat(FVector(0, 0, 1), FMath::DegreesToRadians(double(Is.SteerAngle))) * FQuat(FVector(0, 1, 0), double(Is.Turned)) * FQuat(Is.Turn);

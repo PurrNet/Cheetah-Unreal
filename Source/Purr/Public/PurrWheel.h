@@ -281,7 +281,7 @@ protected:
 private:
 	friend class FPurrMirror;
 	friend void Purr::PackActor(Purr::FArgument& To, const UPurrWheelComponent* Wheel);
-	void Show(const Purr::FWheelState& Is); // The match's, this frame
+	void Show();                            // On its Actor, as Shown has it
 	uint64 Birth = 0, Lineage = 0;          // Its own entity
 	Purr::FWheelState Shown;
 	FVector At = FVector::ZeroVector;       // On its Actor, where it was last put

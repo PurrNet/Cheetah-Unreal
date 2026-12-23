@@ -2,7 +2,9 @@
 
 #include "PurrGraphWriter.h"
 
+#include "Algo/Find.h"
 #include "EdGraph/EdGraph.h"
+#include "Engine/LevelStreaming.h"
 #include "InputAction.h"
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
@@ -23,34 +25,28 @@
 #include "K2Node_MatchEvent.h"
 #include "K2Node_Select.h"
 #include "K2Node_Self.h"
+#include "K2Node_SetFieldsInStruct.h"
+#include "K2Node_TemporaryVariable.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
 #include "Kismet/KismetArrayLibrary.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Kismet/KismetStringLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "PurrAnimator.h"
 #include "PurrBody.h"
+#include "PurrBuild.h"
 #include "PurrGraphForms.h"
 #include "PurrNames.h"
 #include "PurrNodes.h"
 #include "PurrWheel.h"
 #include "Simulated.h"
+#include "SourceCodeNavigation.h"
 
 using S = UEdGraphSchema_K2;
 
 namespace
 {
-	FString Quoted(const FString& Said)
-	{
-		FString Out = Said;
-		Out.ReplaceInline(TEXT("\\"), TEXT("\\\\"), ESearchCase::CaseSensitive);
-		Out.ReplaceInline(TEXT("\""), TEXT("\\\""), ESearchCase::CaseSensitive);
-		Out.ReplaceInline(TEXT("\r"), TEXT(""), ESearchCase::CaseSensitive);
-		Out.ReplaceInline(TEXT("\n"), TEXT("\\n"), ESearchCase::CaseSensitive);
-		Out.ReplaceInline(TEXT("\t"), TEXT("\\t"), ESearchCase::CaseSensitive);
-		return TEXT("TEXT(\"") + Out + TEXT("\")");
-	}
-
 	// purr gives a spawned Actor what the lines after it set by its name alone, so a name stays one
 	FString Wrapped(const FString& Value)
 	{
@@ -78,6 +74,11 @@ const UEdGraphPin* FPurrGraphWriter::Past(const UEdGraphPin* Pin)
 	{
 		const UEdGraphPin* Other = From->Direction == EGPD_Output ? Knot->GetInputPin() : Knot->GetOutputPin();
 		From = Other && Other->LinkedTo.Num() ? Other->LinkedTo[0] : nullptr;
+	}
+	if (const UEdGraphPin* On = Through(From))
+	{
+		const UEdGraphPin* Its = Past(On);
+		return Its || IsExec(From) ? Its : From; // With no wire there it's what the pin is set to, which Out reads
 	}
 	return From;
 }
@@ -163,7 +164,23 @@ FString FPurrGraphWriter::In(const UEdGraphPin* Pin)
 {
 	if (const UEdGraphPin* From = Past(Pin))
 	{
-		return Out(From);
+		const FString Is = Out(From);
+		const FEdGraphPinType& Has = From->PinType;
+		if (Pin->PinType.IsArray() && Pin->PinType.PinCategory == S::PC_Real && Has.PinCategory == S::PC_Real && Pin->PinType.PinSubCategory != Has.PinSubCategory)
+		{
+			// A Blueprint's array of floats has 64 bits for each, and C++'s 32: each is made the other, as Blueprint does
+			const FString All = FString::Printf(TEXT("All%d"), ++Made), One = FString::Printf(TEXT("Item%d"), Made), Type = TypeName(Pin->PinType);
+			const UEdGraphNode* Node = Pin->GetOwningNode();
+			Put(Node, FString::Printf(TEXT("%s %s;"), *Type, *All));
+			Put(Node, FString::Printf(TEXT("for (const auto& %s : %s)"), *One, *Is));
+			Put(Node, TEXT("{"));
+			Depth++;
+			Put(Node, FString::Printf(TEXT("%s.Add(static_cast<%s>(%s));"), *All, Type == TEXT("TArray<float>") ? TEXT("float") : TEXT("double"), *One));
+			Depth--;
+			Put(Node, TEXT("}"));
+			return All;
+		}
+		return Is;
 	}
 	if (Pin->SubPins.Num()) // A split one: each of its parts on its own
 	{
@@ -180,9 +197,17 @@ FString FPurrGraphWriter::In(const UEdGraphPin* Pin)
 		if (Type == TEXT("FIntPoint")) return FString::Printf(TEXT("FIntPoint(%s, %s)"), *Part(TEXT("X")), *Part(TEXT("Y")));
 		if (Type == TEXT("FIntVector")) return FString::Printf(TEXT("FIntVector(%s, %s, %s)"), *Part(TEXT("X")), *Part(TEXT("Y")), *Part(TEXT("Z")));
 		if (Type == TEXT("FVector4")) return FString::Printf(TEXT("FVector4(%s, %s, %s, %s)"), *Part(TEXT("X")), *Part(TEXT("Y")), *Part(TEXT("Z")), *Part(TEXT("W")));
+		if (Type == TEXT("FQuat")) return FString::Printf(TEXT("FQuat(%s, %s, %s, %s)"), *Part(TEXT("X")), *Part(TEXT("Y")), *Part(TEXT("Z")), *Part(TEXT("W")));
+		if (Type == TEXT("FTransform")) return FString::Printf(TEXT("FTransform(%s, %s, %s)"), *Part(TEXT("Rotation")), *Part(TEXT("Location")), *Part(TEXT("Scale")));
 		return Fail(Pin->GetOwningNode(), FString::Printf(TEXT("'%s' can't be split in a simulated graph. Right-click it and choose Recombine Struct Pin."), *Pin->GetDisplayName().ToString()));
 	}
 	return Literal(Pin->GetOwningNode(), Pin->PinType, Pin->DefaultValue, Pin->DefaultObject, Pin->GetDisplayName().ToString());
+}
+
+// One of the three an FTransform is broken into, as C++ asks it for it
+static FString PlacePart(const FString& Part)
+{
+	return Part == TEXT("Rotation") ? TEXT("Rotator()") : Part == TEXT("Scale") ? TEXT("GetScale3D()") : TEXT("GetLocation()");
 }
 
 // The parts of what Unreal exported in parentheses, "(1,(2, 3),"a,b")": 1, (2, 3), "a,b"
@@ -271,16 +296,17 @@ FString FPurrGraphWriter::Literal(const UEdGraphNode* Node, const FEdGraphPinTyp
 	if (Kind == S::PC_Boolean) return Said.ToBool() ? TEXT("true") : TEXT("false");
 	if (Kind == S::PC_Int || Kind == S::PC_Int64) return Said.IsEmpty() ? FString(TEXT("0")) : Said;
 	if (Kind == S::PC_Real || Kind == S::PC_Float || Kind == S::PC_Double) return Number(Said) + (Type == TEXT("float") ? TEXT("f") : TEXT(""));
-	if (Kind == S::PC_String) return Quoted(Said);
+	if (Kind == S::PC_String) return Purr::Quoted(Said);
+	if (Kind == S::PC_Name) return Purr::Quoted(Said == TEXT("None") ? FString() : Said);
 	if (Kind == S::PC_Byte || Kind == S::PC_Enum)
 	{
 		const UEnum* Enum = Cast<UEnum>(Is.PinSubCategoryObject.Get());
 		if (!Enum) return Said.IsEmpty() ? FString(TEXT("0")) : Said;
-		if (!Type.IsEmpty()) return Type + TEXT("::") + (Said.IsEmpty() ? Enum->GetNameStringByIndex(0) : Said);
+		if (!Type.IsEmpty()) return Type.Replace(TEXT("::Type"), TEXT("")) + TEXT("::") + (Said.IsEmpty() ? Enum->GetNameStringByIndex(0) : Said);
 	}
 	if (Kind == S::PC_Object && IsAction(Is))
 	{
-		return Object ? Quoted(Object->GetPathName()) : Fail(Node, FString::Printf(TEXT("Choose the Input Action to read in '%s'."), *Called));
+		return Object ? Purr::Quoted(Object->GetPathName()) : Fail(Node, FString::Printf(TEXT("Choose the Input Action to read in '%s'."), *Called));
 	}
 	if (Kind == S::PC_Object && !Object) return TEXT("nullptr");
 	if (Kind == S::PC_Class)
@@ -313,6 +339,23 @@ FString FPurrGraphWriter::Literal(const UEdGraphNode* Node, const FEdGraphPinTyp
 		{
 			return FString::Printf(TEXT("FVector4(%s, %s, %s, %s)"), *Number(Named(TEXT("X="))), *Number(Named(TEXT("Y="))), *Number(Named(TEXT("Z="))), *Number(Named(TEXT("W="))));
 		}
+		if (Type == TEXT("FQuat") && Said.Contains(TEXT("=")))
+		{
+			return FString::Printf(TEXT("FQuat(%s, %s, %s, %s)"), *Number(Named(TEXT("X="))), *Number(Named(TEXT("Y="))), *Number(Named(TEXT("Z="))), *Number(Named(TEXT("W="))));
+		}
+		if (Type == TEXT("FTransform") && Said.Contains(TEXT("|"))) // 0,0,0|0,0,0|1,1,1: where, its pitch, yaw and roll, and its scale
+		{
+			Said.ParseIntoArray(Parts, TEXT("|"));
+			auto Three = [&Parts](int32 i)
+			{
+				TArray<FString> Each;
+				(Parts.IsValidIndex(i) ? Parts[i] : FString()).ParseIntoArray(Each, TEXT(","));
+				auto One = [&Each](int32 k) { return Number(Each.IsValidIndex(k) ? Each[k].TrimStartAndEnd() : FString()); };
+				return FString::Printf(TEXT("(%s, %s, %s)"), *One(0), *One(1), *One(2));
+			};
+			return TEXT("FTransform(FRotator") + Three(1) + TEXT(", FVector") + Three(0) + TEXT(", FVector") + Three(2) + TEXT(")");
+		}
+		if (Type == TEXT("FKey") && FKey(*Said).IsTouch()) return TEXT("EKeys::TouchKeys[ETouchIndex::") + Said + TEXT("]");
 		if (Type == TEXT("FKey")) return TEXT("EKeys::") + (Said.IsEmpty() ? FString(TEXT("None")) : Said);
 		if (!Type.IsEmpty() && (Said.IsEmpty() || Said == TEXT("()"))) return Type + TEXT("()");
 	}
@@ -362,7 +405,15 @@ FString FPurrGraphWriter::Out(const UEdGraphPin* Pin)
 	{
 		FString Part = Pin->PinName.ToString();
 		Part.RemoveFromStart(Pin->ParentPin->PinName.ToString() + TEXT("_"));
-		return Wrapped(Out(Pin->ParentPin)) + TEXT(".") + Part;
+		return Wrapped(Out(Pin->ParentPin)) + TEXT(".") + (TypeName(Pin->ParentPin->PinType) == TEXT("FTransform") ? PlacePart(Part) : Part);
+	}
+	if (const UEdGraphPin* On = Through(Pin)) return In(On);
+	if (const UK2Node_TemporaryVariable* Is = Cast<UK2Node_TemporaryVariable>(Node)) return Temporary(Is);
+	if (Cast<UK2Node_SetFieldsInStruct>(Node))
+	{
+		const UEdGraphPin* Of = Node->FindPinChecked(TEXT("StructRef"));
+		const FString* Copy = Kept.Find(Of); // Place
+		return Copy ? Use(*Copy, Of) : In(Of);
 	}
 	if (Cast<UK2Node_Self>(Node)) return TEXT("this");
 	if (Cast<UK2Node_VariableSet>(Node) || (Cast<UK2Node_VariableGet>(Node) && !Node->FindPin(S::PN_Then))) return Variable(Node);
@@ -391,6 +442,14 @@ FString FPurrGraphWriter::Out(const UEdGraphPin* Pin)
 		{
 			return Wrapped(In(Node, TEXT("InRot"))) + TEXT(".") + Pin->PinName.ToString();
 		}
+		if (Name == TEXT("BreakQuat"))
+		{
+			return Wrapped(In(Node, TEXT("InQuat"))) + TEXT(".") + Pin->PinName.ToString();
+		}
+		if (Name == TEXT("BreakTransform"))
+		{
+			return Wrapped(In(Node, TEXT("InTransform"))) + TEXT(".") + PlacePart(Pin->PinName.ToString());
+		}
 		if (Name == TEXT("Array_Get"))
 		{
 			return In(Node, TEXT("TargetArray")) + TEXT("[") + In(Node, TEXT("Index")) + TEXT("]");
@@ -402,27 +461,39 @@ FString FPurrGraphWriter::Out(const UEdGraphPin* Pin)
 		if (Name == TEXT("BreakHitResult"))
 		{
 			static const TSet<FString> Says = { TEXT("bBlockingHit"), TEXT("Time"), TEXT("Distance"), TEXT("Location"), TEXT("ImpactPoint"), TEXT("ImpactNormal") };
+			if (Pin->PinName == TEXT("HitBoneName")) return Wrapped(In(Node, TEXT("Hit"))) + TEXT(".BoneName");
 			const FString Part = Pin->PinName.ToString(), Hit = Wrapped(In(Node, TEXT("Hit")));
 			if (Part == TEXT("HitActor")) return Hit + TEXT(".GetActor()");
 			return Says.Contains(Part) ? Hit + TEXT(".") + Part
-				: Fail(Node, FString::Printf(TEXT("The match's trace doesn't say '%s'. It says Blocking Hit, Time, Distance, Location, Impact Point, Impact Normal and Hit Actor."), *Pin->GetDisplayName().ToString()));
+				: Fail(Node, FString::Printf(TEXT("The match's trace doesn't say '%s'. It says Blocking Hit, Time, Distance, Location, Impact Point, Impact Normal, Hit Actor and Hit Bone Name."), *Pin->GetDisplayName().ToString()));
 		}
 		const UFunction* Function = Is->GetTargetFunction();
 		const UClass* Of = Function ? Function->GetOwnerClass()->GetAuthoritativeClass() : nullptr;
-		if (Of && Of != ASimulatedActor::StaticClass() && Of != USimulatedComponent::StaticClass() && Purr::IsSimulated(Of)
-			&& Pin != Given(Is) && Pin->PinName != S::PN_ReturnValue)
+		auto Forget = [this, Node]
 		{
-			// A pure call with more than one output, a const C++ method's: run once for what reads it, as Blueprint does,
-			// each output a local of its own, made again where it's read again
-			Put(Node, Call(Is) + TEXT(";"));
-			const FString Got = Kept.FindRef(Pin);
 			for (const UEdGraphPin* One : Node->Pins)
 			{
 				Kept.Remove(One);
 			}
+		};
+		const TCHAR* Form = Of == UKismetStringLibrary::StaticClass() || Of == UKismetMathLibrary::StaticClass() ? Purr::LibraryForm(Name) : nullptr;
+		const bool bGives = Form && FCString::Strstr(Form, *(TEXT("{") + Pin->PinName.ToString() + TEXT("}")));
+		if (const FString Most = MostOf(Is, Pin); !Most.IsEmpty())
+		{
+			return Most;
+		}
+		if (bGives || (Of && IsProjects(Function) && Pin != Given(Is) && Pin->PinName != S::PN_ReturnValue))
+		{
+			// A pure call with more than one output, Split's or a const C++ method's: run once for what reads it, as Blueprint
+			// does, each output a local of its own, made again where it's read again
+			Put(Node, Call(Is) + TEXT(";"));
+			const FString Got = Kept.FindRef(Pin);
+			Forget();
 			return Got.IsEmpty() ? Fail(Node, FString::Printf(TEXT("A simulated graph can't have its '%s'."), *Pin->GetDisplayName().ToString())) : Use(Got, Pin);
 		}
-		return Call(Is);
+		const FString Said = Call(Is);
+		Forget(); // Its other outputs too, which it set here: they're asked for again where they're read
+		return Said;
 	}
 	if (const UK2Node_DynamicCast* Is = Cast<UK2Node_DynamicCast>(Node))
 	{
@@ -541,6 +612,8 @@ FString FPurrGraphWriter::CantUse(const UEdGraphNode* Node)
 	const FString Name = Node->GetClass()->GetName();
 	return Fail(Node, Name.Contains(TEXT("SpawnActor")) ? TEXT("Spawn with Match Spawn, so every machine has it.")
 		: Name.Contains(TEXT("Timeline")) ? TEXT("A Timeline plays in this machine's time. In the match, wait with Delay, and for a value that changes over time work it out from Match Time, or count ticks in a variable.")
+		: Name.Contains(TEXT("Delegate")) ? TEXT("An Event Dispatcher tells the objects of this machine. In the match, send an event with Match Send To, which On <Event> (Simulated) and (Local) hear.")
+		: Name.Contains(TEXT("DoOnceMultiInput")) ? TEXT("Use Do Once and a Branch, or a variable that says it was done.")
 		: TEXT("A simulated graph can't use this node. It has variables, math, flow, the nodes of Cheetah > Match and Cheetah > Input, and functions of simulated Actors. What this machine alone shows or plays goes in Event Tick."));
 }
 
@@ -564,6 +637,47 @@ const UEdGraphPin* FPurrGraphWriter::Given(const UK2Node_CallFunction* Node)
 		}
 	}
 	return bDrawn && Count == 1 ? First : nullptr; // With more, each is a variable the call sets
+}
+
+// What a node that moves an Actor says of the way there, for the end of its call
+FString FPurrGraphWriter::Moves(const UK2Node_CallFunction* Node)
+{
+	auto Ticked = [&](const TCHAR* Name)
+	{
+		const UEdGraphPin* Pin = Node->FindPin(Name, EGPD_Input);
+		if (Pin && Past(Pin))
+		{
+			Fail(Node, FString::Printf(TEXT("Tick or untick '%s' on the node, with no wire to it: the match's build reads it."), *Pin->GetDisplayName().ToString()));
+		}
+		return Pin && Pin->DefaultValue.ToBool();
+	};
+	if (const UEdGraphPin* Socket = Node->FindPin(TEXT("SocketName"), EGPD_Input); Socket && (Past(Socket) || !(Socket->DefaultValue.IsEmpty() || Socket->DefaultValue == TEXT("None"))))
+	{
+		return Fail(Node, TEXT("A socket goes by the animation this machine shows, and the match has none. Leave Socket Name empty and say where it is with Set Actor Relative Location. To show a mesh in a hand, attach the mesh there in Event Tick."));
+	}
+	if (Ticked(TEXT("bSweep")))
+	{
+		return Fail(Node, TEXT("The match doesn't sweep an Actor to where it's put, so it goes through what's in the way. Untick Sweep, and ask first with Match Line Trace By Channel. A Purr Character Movement walks without going through."));
+	}
+	return Ticked(TEXT("bTeleport")) ? TEXT(", false, nullptr, ETeleportType::TeleportPhysics") : Ticked(TEXT("bTeleportPhysics")) ? TEXT(", ETeleportType::TeleportPhysics") : TEXT("");
+}
+
+// A simulated class's own, a Blueprint Function Library's, or a static one of any C++ class under Source: purr reads them all
+// (notes/unreal/functions.md)
+bool FPurrGraphWriter::IsProjects(const UFunction* Function)
+{
+	const UClass* Of = Function ? Function->GetOwnerClass()->GetAuthoritativeClass() : nullptr;
+	if (Purr::IsSimulated(Of))
+	{
+		return Of != ASimulatedActor::StaticClass() && Of != USimulatedComponent::StaticClass();
+	}
+	if (FPurrBlueprints::IsLibrary(Of))
+	{
+		return true;
+	}
+	FString Header;
+	return Of && Function->HasAllFunctionFlags(FUNC_Static | FUNC_Native) && Of->HasAnyClassFlags(CLASS_Native) && !Of->HasMetaData(TEXT("Purr")) // purr's own header of a .purr file
+		&& FSourceCodeNavigation::FindClassHeaderPath(Of, Header) && FPaths::IsUnderDirectory(Header, FPurrBuild::SourceFolder());
 }
 
 // A call as what it gives, or does
@@ -599,21 +713,39 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 	{
 		return MachineCall(Node);
 	}
+	if (IsTimer(Function))
+	{
+		return TimerCall(Node);
+	}
+	if (Of == ULevelStreaming::StaticClass() && Name == TEXT("IsLevelLoaded"))
+	{
+		const UEdGraphPin* From = Past(Node->FindPin(S::PN_Self, EGPD_Input));
+		const UK2Node_CallFunction* Asked = From ? Cast<UK2Node_CallFunction>(From->GetOwningNode()) : nullptr;
+		const FString Level = Asked && Asked->FunctionReference.GetMemberName() == TEXT("GetStreamingLevel") ? LevelOn(Asked->FindPin(TEXT("PackageName")), false) : FString();
+		if (Level.IsEmpty())
+		{
+			return Fail(Node, TEXT("Wire Get Streaming Level to its Target, with the level's name typed in Package Name: the match's build reads which levels it streams."));
+		}
+		return FString::Printf(TEXT("UGameplayStatics::GetStreamingLevel(%s, TEXT(\"%s\"))->IsLevelLoaded()"), Me, *Level);
+	}
 	const bool bLibrary = Of == UKismetMathLibrary::StaticClass() || Of == UKismetStringLibrary::StaticClass() || Of == UKismetSystemLibrary::StaticClass()
 		|| Of == UKismetArrayLibrary::StaticClass() || IsMapOrSet(Of) || Of == UPurrMatchNodes::StaticClass() || Of == UPurrInputNodes::StaticClass();
-	const bool bBody = Of == UPurrBodyComponent::StaticClass() || Of == UPurrWheelComponent::StaticClass();
-	const bool bActor = Of == ASimulatedActor::StaticClass() || (Of->IsChildOf(AActor::StaticClass()) && !Of->IsChildOf(ASimulatedActor::StaticClass()));
+	const bool bBody = Of == UPurrBodyComponent::StaticClass() || Of == UPurrWheelComponent::StaticClass() || Of == UPurrAnimatorComponent::StaticClass();
+	const bool bOwn = IsProjects(Function);
+	const bool bActor = Of == ASimulatedActor::StaticClass() || (!bOwn && Of->IsChildOf(AActor::StaticClass()) && !Of->IsChildOf(ASimulatedActor::StaticClass()));
 	const bool bPart = Of == UActorComponent::StaticClass() && Name == TEXT("GetOwner");
-	const bool bOwn = !bActor && Of != USimulatedComponent::StaticClass() && Purr::IsSimulated(Of);
+	const bool bShared = !bLibrary && Of->IsNative() && Of->HasMetaData(TEXT("Purr")); // A header purr wrote of the project's .purr files has it
 	if (bActor && Name == TEXT("GetComponentByClass"))
 	{
 		const UEdGraphPin* Pin = Node->FindPin(TEXT("ComponentClass"));
 		const UClass* Class = Pin && Pin->LinkedTo.IsEmpty() ? Cast<UClass>(Pin->DefaultObject) : nullptr;
-		if (!Class || (!Class->IsChildOf(UPurrBodyComponent::StaticClass()) && Class != UPurrWheelComponent::StaticClass() && !Purr::IsSimulated(Class)))
+		const UClass* const Ours[] = { UPurrBodyComponent::StaticClass(), UPurrAnimatorComponent::StaticClass(), UPurrWheelComponent::StaticClass() };
+		const UClass* const* Is = !Class ? nullptr : Algo::FindByPredicate(Ours, [Class, &Ours](const UClass* One) { return Class == One || (One != Ours[2] && Class->IsChildOf(One)); });
+		if (!Is && !Purr::IsSimulated(Class))
 		{
-			return Fail(Node, TEXT("Choose a simulated component's class in 'Component Class', or Purr Body or Purr Wheel: the match has no other components."));
+			return Fail(Node, TEXT("Choose a simulated component's class in 'Component Class', or Purr Body, Purr Animator or Purr Wheel: the match has no other components."));
 		}
-		return On(Node) + TEXT("FindComponentByClass<") + (Purr::IsSimulated(Class) ? NameOf(Class) : FString(Class == UPurrWheelComponent::StaticClass() ? TEXT("UPurrWheelComponent") : TEXT("UPurrBodyComponent"))) + TEXT(">()");
+		return On(Node) + TEXT("FindComponentByClass<") + (Is ? Purr::CodeName(**Is) : NameOf(Class)) + TEXT(">()");
 	}
 	if (bActor && Name == TEXT("K2_GetComponentsByClass"))
 	{
@@ -631,6 +763,21 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 		}
 		return Found;
 	}
+	if (bActor && Name == TEXT("GetAttachedActors"))
+	{
+		const UEdGraphPin* Gives = Node->FindPin(TEXT("OutActors"), EGPD_Output);
+		if (!Gives)
+		{
+			return CantUse(Node);
+		}
+		const FString Found = Keep(Gives);
+		Put(Node, On(Node) + TEXT("GetAttachedActors(") + Found + TEXT(", ") + In(Node, TEXT("bResetArray")) + TEXT(", ") + In(Node, TEXT("bRecursivelyIncludeAttachedActors")) + TEXT(");"));
+		if (Node->IsNodePure())
+		{
+			Kept.Remove(Gives);
+		}
+		return Found;
+	}
 	const UEdGraphPin* Target = Past(Node->FindPin(S::PN_Self, EGPD_Input));
 	const UClass* Aims = Target ? Cast<UClass>(Target->PinType.PinSubCategoryObject.Get()) : nullptr;
 	if (Aims && Aims->IsChildOf(UPurrWheelComponent::StaticClass()) && !bBody && !bPart)
@@ -640,7 +787,16 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 		return Fail(Node, TEXT("The match moves a wheel by itself, on its suspension. Read where it is with Get World Location and Get World Rotation, move where it rests with Set Rest Location, and turn it on and off with Set Wheel Enabled."));
 	}
 	const TCHAR* Sign = bLibrary ? Purr::OperatorOf(Name.ToString()) : nullptr;
-	const TCHAR* Form = bLibrary ? Purr::LibraryForm(Name) : bActor ? Purr::ActorForm(Name) : bPart ? TEXT("GetOwner()") : nullptr;
+	const TCHAR* Form = bLibrary ? Purr::LibraryForm(Name) : bActor ? Purr::ActorForm(Name) : bPart ? TEXT("GetOwner()")
+		: Of == UPurrAnimatorComponent::StaticClass() && Name == TEXT("IsStateName") ? TEXT("({0}).IsName({1})") : nullptr;
+	// These give 0 by 0, and by a vector with a 0 in it, which the match's `/` does for whole numbers alone
+	static const TSet<FName> Divides = { "Divide_DoubleDouble", "Divide_VectorVector", "Divide_VectorFloat", "Divide_VectorInt", "Divide_Vector2DVector2D", "Divide_Vector2DFloat", "Divide_IntPointIntPoint" };
+	const UEdGraphPin* By = Sign && Divides.Contains(Name) ? Node->FindPin(TEXT("B")) : nullptr;
+	const bool bNumber = By && (By->PinType.PinCategory == S::PC_Real || By->PinType.PinCategory == S::PC_Int);
+	if (By && (By->LinkedTo.Num() || !bNumber || FCString::Atod(*By->DefaultValue) == 0)) // A number written on the pin is seen not to be 0
+	{
+		return FString::Printf(TEXT("UKismetMathLibrary::%s(%s, %s)"), *Name.ToString(), *In(Node, TEXT("A")), *In(By));
+	}
 	if (Sign)
 	{
 		FString Whole;
@@ -658,24 +814,32 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 	{
 		return Fail(Node, TEXT("The match's maps and sets have no places by number. Go through one with For Each Loop, or take an array of it with Keys, Values or To Array."));
 	}
-	if (!Form && !bOwn && !bBody)
+	if (!Form && !bOwn && !bBody && !bShared)
 	{
 		const FString Said = Name.ToString();
 		return Fail(Node, Of == UPurrInputNodes::StaticClass() ? TEXT("This machine sets its player's input: put Set Input in Event Tick, or after an input event. A simulated graph reads it from the Simulated Tick node that has the struct's name.")
 			: Said.Contains(TEXT("SpawnActor")) ? TEXT("Spawn with Match Spawn, so every machine has it.")
-			: Said.Contains(TEXT("Timer")) ? TEXT("The match has no timers. Use Delay, and for one that repeats wire what comes after it back to it.")
 			: Said.Contains(TEXT("TimeDilation")) || Said == TEXT("SetGamePaused") ? TEXT("That's this machine's alone. Use Match Set Time Scale, which slows the match down on every machine: 0 pauses it and 1 is its normal speed.")
+			: Said == TEXT("HasAuthority") || Said == TEXT("IsServer") || Said == TEXT("IsDedicatedServer") || Said == TEXT("IsStandalone")
+				? TEXT("Every machine runs this graph, and the server's is what counts. Draw what happens, with no branch for the server.")
 			: Said == TEXT("MatchMeshGetTriangles") ? TEXT("It's the order Unreal draws them in, for Event Tick and this machine's own events. In the match they're the mesh's Indices.")
 			: Said.StartsWith(TEXT("Random")) ? TEXT("Each machine would roll its own. Use Match Random Integer or Match Random Float.")
+			: Said.StartsWith(TEXT("Array_Random")) || Said == TEXT("Array_ShuffleFromStream") ? TEXT("Each machine would roll its own. Use Match Random Integer from 0 to the array's Last Index, and Get with it. Shuffle works, and rolls the match's.")
 			: bLibrary ? TEXT("The match has no such function yet. Work it out with the simpler math nodes.")
 			: TEXT("A simulated graph can't call it: only this machine would. Set a variable here, and do this in Event Tick by what the variable says."));
 	}
 
+	const FString How = bActor ? Moves(Node) : FString();
 	TArray<FString> Takes;
+	TMap<FString, FString> Sets;
 	for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
 	{
 		const UEdGraphPin* Pin = Node->FindPin(It->GetFName());
-		if (bOwn && !Form && Pin && Pin->Direction == EGPD_Output && !It->HasAnyPropertyFlags(CPF_ReturnParm) && Pin != Given(Node))
+		if (It->GetFName() == WorldContext)
+		{
+			continue; // A Blueprint library's, which Unreal hands each and no graph sees
+		}
+		if ((bOwn || bShared) && !Form && Pin && Pin->Direction == EGPD_Output && !It->HasAnyPropertyFlags(CPF_ReturnParm) && Pin != Given(Node))
 		{
 			// An output of the project's own function, by reference: the call sets a local that holds it
 			Takes.Add(Keep(Pin)); // A pure one's is run as a line of its own just before what reads it: Out
@@ -683,7 +847,12 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 		}
 		if (It->HasAnyPropertyFlags(CPF_ReturnParm) || (Pin && Pin->Direction == EGPD_Output))
 		{
-			if (Pin && Pin->LinkedTo.Num() && Pin != Given(Node))
+			const bool bHeld = Pin && Form && FCString::Strstr(Form, *(TEXT("{") + It->GetName() + TEXT("}"))); // Its form sets it, by its name
+			if (bHeld)
+			{
+				Sets.Add(TEXT("{") + It->GetName() + TEXT("}"), Keep(Pin));
+			}
+			else if (Pin && Pin->LinkedTo.Num() && Pin != Given(Node))
 			{
 				return Fail(Node, FString::Printf(TEXT("A simulated graph can't have its '%s'."), *Pin->GetDisplayName().ToString()));
 			}
@@ -701,8 +870,13 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 			Takes.Add(NameOf(Class));
 			continue;
 		}
+		if (const UObject* Its = Form && Pin && bNamed ? Pin->PinType.PinSubCategoryObject.Get() : nullptr;
+			Its && (Its->GetFName() == TEXT("ESearchCase") || Its->GetFName() == TEXT("ESearchDir")) && Past(Pin))
+		{
+			return Fail(Node, FString::Printf(TEXT("Choose '%s' on the node, with no wire to it: the match's build reads it."), *Pin->GetDisplayName().ToString()));
+		}
 		const bool bThis = Pin && !Past(Pin) && Function->GetMetaData(FBlueprintMetadata::MD_DefaultToSelf) == It->GetName();
-		Takes.Add(bThis ? FString(TEXT("this")) : Pin && bNamed ? In(Pin) : FString());
+		Takes.Add(bThis ? FString(Me) : Pin && bNamed ? In(Pin) : FString());
 	}
 	if (Form)
 	{
@@ -712,13 +886,36 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 			const int32 Index = At[0] == '{' && FChar::IsDigit(At[1]) && At[2] == '}' ? At[1] - '0' : INDEX_NONE;
 			if (Index == INDEX_NONE)
 			{
+				const TPair<FString, FString>* Set = At[0] != '{' ? nullptr : Algo::FindByPredicate(Sets, [At](const TPair<FString, FString>& One)
+				{
+					return FCString::Strncmp(At, *One.Key, One.Key.Len()) == 0;
+				});
+				if (Set)
+				{
+					Whole += Set->Value;
+					At += Set->Key.Len() - 1;
+					continue;
+				}
 				Whole += *At;
 				continue;
 			}
 			Whole += Takes.IsValidIndex(Index) ? Takes[Index] : FString();
 			At += 2;
 		}
+		Whole.InsertAt(Whole.Len() - !How.IsEmpty(), How);
 		return bActor || bPart ? On(Node) + Whole : Whole;
+	}
+	if (bShared || (bOwn && Function->HasAnyFunctionFlags(FUNC_Static)))
+	{
+		if (Of->ClassGeneratedBy) // A Blueprint library's
+		{
+			Owner.Need(Of, Name, Node);
+		}
+		else if (Purr::IsSimulated(Of))
+		{
+			NameOf(Of);
+		}
+		return Purr::CodeName(*Of) + TEXT("::") + Purr::CodeName(Name.ToString()) + TEXT("(") + FString::Join(Takes, TEXT(", ")) + TEXT(")");
 	}
 	if (!bBody)
 	{

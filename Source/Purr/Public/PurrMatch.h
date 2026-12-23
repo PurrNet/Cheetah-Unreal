@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Simulated.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Tickable.h"
 #include "PurrMatch.generated.h"
@@ -99,11 +100,13 @@ struct FPurrTravel
 	EState State = EState::Off;
 	int32 First = 0, Kept = 0, Last = 0, Shown = 0; // Ticks before Kept are made again as they're shown
 	int32 TickRate = 60;
+	int32 Checked = 0;                              // The last tick of a recording made again and compared so far
 	int32 Differs = 0, Unreadable = 0;              // A recording's first tick that this build has otherwise, or can't replay
 	bool bPlaying = false, bBackground = false;
 	uint8 OtherBuild = 0; // 1: its rules were others. 2: its data too, so nothing is checked
 	uint8 Followed = 0;   // 1 and 2: kept to show, not to go on from or save. 3: another machine's, which can be saved
-	uint64 Got = 0, Expected = 0;
+	uint64 Hash = 0;              // The shown tick's world's
+	uint64 Got = 0, Expected = 0; // At Differs: this build's, and the recording's
 	FString Why, Refused;
 
 	bool CanPause() const { return State > EState::None; }
@@ -120,7 +123,7 @@ class PURR_API UPurrMatch : public UGameInstanceSubsystem, public FTickableGameO
 	GENERATED_BODY()
 
 public:
-	/** Starts the match from the build in Folder (empty: the project's own). False where it can't, which the Output Log explains. */
+	/** Starts the match from the build in Folder (empty: the project's own). False where it can't, which the Output Log explains. Play calls it. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah")
 	bool Start(const FString& Folder);
 
@@ -138,8 +141,9 @@ public:
 	/**
 	 * Lets other machines join this match: in a room, whose code GetRoom says once PurrLay answered, and on a port (0: the
 	 * default). With Project Settings > Plugins > PurrNet Cheetah > Hosting Mode at Consensus and no port, it opens a
-	 * Consensus room, and a new match starts there once PurrLay let this player in: OnDisconnected says if it didn't.
-	 * False where this machine runs no match.
+	 * Consensus room, and a new match starts there once PurrLay let this player in, in the level this one is in:
+	 * OnDisconnected says if it didn't. In a menu, a level with no simulated Actors, it waits for the level that Open Level
+	 * brings, whose match starts with its room. Leave takes that back. False where this machine only joined a match.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
 	bool Open(int32 Port = 0);
@@ -148,7 +152,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
 	bool Close();
 
-	/** Leaves this match for the one in the room with this code. OnDisconnected says if that fails. */
+	/** Leaves this match for the one in the room with this code. OnDisconnected says if that fails. In a menu, it waits for a level as Open does: the one the room was opened from. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
 	bool Join(const FString& Code);
 
@@ -159,9 +163,29 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
 	bool ConnectTo(const FString& Address, int32 Port = 7777);
 
-	/** Leaves the match this machine is in. */
+	/** Leaves the match this machine is in, and takes back an Open or a Join that waits for a level. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
 	bool Leave();
+
+	/** Sends a player out of the match this machine runs: their OnDisconnected hears Kicked and the reason. They can join again. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	bool KickPlayer(FPlayerID Player, const FString& Reason);
+
+	/** Sends every player on another machine out of the match this one runs. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	bool KickAll(const FString& Reason);
+
+	/** Sends a player out of the match this machine runs and keeps them out of it: their OnDisconnected hears Banned and the reason. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	bool BanPlayer(FPlayerID Player, const FString& Reason);
+
+	/** Lets a player BanPlayer sent out join again. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	bool UnbanPlayer(FPlayerID Player);
+
+	/** Ends the match this machine runs, for everyone in it: their OnDisconnected hears Ended. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	bool EndMatch();
 
 	/** What others join this match by, empty until there is a room. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
@@ -178,6 +202,21 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Debug")
 	void SetDesyncCheck(bool bOn);
 
+	/**
+	 * Saves the match to bytes that LoadCheckpoint goes on from: a Continue button's, kept in a USaveGame. Only the machine
+	 * that runs the match's server can. False where it can't be, and Message has why.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Save")
+	bool SaveCheckpoint(TArray<uint8>& Bytes, FString& Message);
+
+	/**
+	 * Ends this match for the saved one, on this machine, with this player as the one who saved it. Fields are matched by name
+	 * where the game changed since, and Message has what was dropped. False where it isn't a checkpoint of this game's, Message has
+	 * why, and the match goes on.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Save")
+	bool LoadCheckpoint(const TArray<uint8>& Bytes, FString& Message);
+
 	/** This machine left a match, was sent out of it, or failed to join one. */
 	UPROPERTY(BlueprintAssignable, Category = "Cheetah|Session")
 	FPurrDisconnected OnDisconnected;
@@ -188,7 +227,8 @@ public:
 	/** This frame's entities that have the component. */
 	TArray<FPurrEntity> FindAll(const ANSICHAR* Component) const;
 
-	/** The Actor shows the entity: it has its place every frame, until the entity or the Actor goes. */
+	/** The Actor shows the entity: it has the entity's place, until the entity or the Actor goes. A place that other code
+	 *  gives it stands until the match moves the entity. */
 	void Show(const FPurrEntity& Entity, AActor* Actor);
 
 	/** Where the entity is in the world, in Unreal's units. False where it's gone or has no place. */
@@ -274,6 +314,12 @@ public:
 	 */
 	static TFunction<void(const FString& Project, const FString& Build, int32 Players, TFunction<void(const FString& Why)> Then)> Register;
 
+	/**
+	 * Builds the match of a level that Play opens and that isn't the one it was pressed in, as a menu's Open Level does, into
+	 * the folder of LevelFile: the editor's to set, null in a game. False where it couldn't be, which the Output Log says.
+	 */
+	static TFunction<bool(const FString& Level)> BuildLevel;
+
 	/** The level the editor's build was made of, written beside it. */
 	static FString LevelFile();
 
@@ -288,7 +334,7 @@ public:
 	virtual void Tick(float DeltaSeconds) override { Advance(DeltaSeconds); }
 	virtual TStatId GetStatId() const override;
 	virtual ETickableTickType GetTickableTickType() const override;
-	virtual bool IsTickable() const override { return Match != nullptr; }
+	virtual bool IsTickable() const override { return Match || Early.IsSet(); }
 	virtual UWorld* GetTickableGameObjectWorld() const override;
 
 	// UMatchAuthenticator's answers
@@ -303,7 +349,20 @@ private:
 	void RegisterBuild();
 	void Begin(UWorld* World);
 	purr_unreal_status StatusNow() const;
-	bool Ask(int32 What, const FString& Text, int32 Port);
+	bool Ask(int32 What, const FString& Text, int32 Number);
+	bool AskAsHost(int32 What, const TCHAR* Name, const FString& Text, const FPlayerID* Player = nullptr);
+	// Open, Join or ConnectTo asked for before the level whose match it is of: the last of them, for that match's start
+	struct FAsked
+	{
+		int32 What = 0;
+		FString Text;
+		int32 Port = 0;
+		float Waited = 0; // With no level on its way
+	};
+	TOptional<FAsked> Early;
+	void WaitEarly(float DeltaSeconds);
+	bool IsTravelling() const;
+	void SayOpening(const purr_unreal_api& Api);
 	bool ReadBytes(const FPurrEntity& Entity, const ANSICHAR* Component, const ANSICHAR* Field, void* Out, uint32 Size) const;
 	bool PlaceOfRow(uint32 Row, FTransform& OutPlace) const;
 
@@ -330,9 +389,15 @@ private:
 	TSharedPtr<FPurrMirror> Mirror;
 	// The levels simulated code opens, by their number in the match: 0 is the one it began in (notes/unreal/scene-loads.md)
 	TArray<FString> Levels;
+	void ReadLevels();
+	uint64 LevelsOf = 0;       // The build they're of
 	FString MatchFolder;       // The match's
-	FPurrEntity LevelShown;    // The scene of the match whose level Unreal has
+	TWeakObjectPtr<UWorld> StartedIn;
+	FPurrEntity LevelShown;    // The scene of the match whose level Unreal has, and that level's number
+	int32 LevelNumber = 0;
+	uint16 LevelMatch = 0;     // ...and which match that was
 	bool bLevelSeen = false;
+	bool bStartHeld = false;   // The next frame starts a match, which SayOpening tells where
 	FString Opening;           // The level Unreal is opening for the match, until it's there
 	bool FollowLevel(const purr_unreal_api& Api);
 	// The levels simulated code streams, by their number in the match: 0 is none (notes/unreal/scene-loads.md)
@@ -346,10 +411,14 @@ private:
 	TMap<int32, FStreamed> StreamsLoaded; // Those Unreal has, or is loading, for the match
 	void FollowStreams(const purr_unreal_api& Api);
 	TWeakObjectPtr<APlayerController> InputOf;
-	const uint32* RowOf(const FPurrEntity& Entity) const;
-	mutable TMap<FPurrEntity, uint32> Rows;
-	mutable uint64 RowsFrame = 0;
-	TMap<FPurrEntity, TWeakObjectPtr<AActor>> Shown;
+	uint32 RowOf(const FPurrEntity& Entity) const; // In this frame, or PURR_UNREAL_NONE
+	struct FShown
+	{
+		TWeakObjectPtr<AActor> Actor;
+		FTransform Place; // Where the match last had it...
+		bool bPlaced = false; // ...once it has been put there
+	};
+	TMap<FPurrEntity, FShown> Shown; // By Show
 	uint32 Disconnects = 0; // Said so far
 	FString Said; // The last problem, said once while it lasts
 };

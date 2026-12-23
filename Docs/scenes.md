@@ -1,0 +1,108 @@
+<!-- Written by the framework's docs tool from its shared page scenes.md: edit that page and write it again, not this file. -->
+
+# Which scenes a match plays
+
+A scene with simulated objects in it is one of the match's scenes: every machine has the same ones loaded, and their
+simulated objects are the match's, placed as the scene places them, with the values you gave them in the Inspector.
+
+- **The level you press Play in** starts the match: its simulated Actors are the match's, and so is its plain collision
+  (static meshes, brushes, a Landscape), which needs no class of yours. Press Play in any level that has a simulated Actor.
+- **A packaged game** starts it in the level it opens. A level with no simulated Actor (a menu) starts none: the match
+  starts as the menu opens a level that has some, or by `Session::Open()` and `Session::Join(Code)`
+  (see [Playing over a network](network.md)).
+- **A level simulated code opens** (`UGameplayStatics::OpenLevel`) is the match's: opened on every machine at one tick, and
+  the match goes on ([Restarting, the next level, and scenes beside each other](scene-loads.md)).
+- **What simulated code spawns** (a `TSubclassOf` set in Details) is read too: a Blueprint's values are its Details, and
+  its components come with it (see [Spawning](spawning.md)).
+
+## Starting over
+
+A restart loads the level again, as the engine does: every object of the scene is made again where the scene has it,
+what was spawned in it goes, and each player joins the new scene, whose spawner gives them a body. The whole of it,
+and the next level: [Restarting, the next level, and scenes beside each other](scene-loads.md).
+
+`UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this)))` in a `COMMAND` or any simulated
+method. An Actor kept with `Match::Keep` stays.
+
+A round that puts only some objects back can still do it in place: an event every object hears, and each one puts
+itself back.
+
+```cpp
+USTRUCT()
+struct FRestarted : public FMatchEvent
+{
+	GENERATED_BODY()
+};
+
+UCLASS()
+class ACrate : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY() FVector Home = FVector::ZeroVector;
+
+	ON(EarlySpawned) void Setup() { Home = GetActorLocation(); }
+
+	ON(Restarted) void Again()
+	{
+		TeleportTo(Home, GetActorRotation());   // shown there at once
+	}
+};
+```
+
+Whoever ends the round sends it to each one:
+
+```cpp
+for (ACrate* Crate : Match::FindAll<ACrate>()) Crate->Send(FRestarted{});
+```
+
+For an Actor with a **Purr Body** that simulates, stop it as it's put back, by `Body->SetPhysicsLinearVelocity(FVector::ZeroVector)`
+and `Body->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector)`. `TeleportTo` and a move with
+`ETeleportType::TeleportPhysics` show it there in the next frame, never at the old place first. A plain
+`SetActorLocation` glides there.
+
+## Putting an object under another
+
+Changing an object's parent works in simulated code as it does in the engine, for an object of the scene, a part of
+one, or one the match spawned. The engine's hierarchy follows on every machine: the object is under its new parent,
+moves with it, and is off while it is off.
+
+```cpp
+UCLASS()
+class AHand : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY() TObjectPtr<ACrate> Held;
+
+	COMMAND(WithOwnership) void Take(ACrate* Crate)
+	{
+		if (!Crate || Held) return;
+		Held = Crate;
+		Crate->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);   // on the hand...
+		Crate->SetActorRelativeLocation(FVector(100, 0, 100));                                  // ...here
+	}
+
+	COMMAND(WithOwnership) void Drop()
+	{
+		if (!Held) return;
+		Held->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);   // stays where it is in the level
+		Held = nullptr;
+	}
+};
+```
+
+- **`KeepWorldTransform` keeps the Actor's place in the level**, **`KeepRelativeTransform` takes its place for one on the
+  parent**, and the two `SnapToTarget` rules put it at the parent's own, as in Unreal. `GetAttachParentActor()`,
+  `GetAttachedActors(Found)` and `IsAttachedTo(Other)` read the hierarchy.
+- An Actor attached in the level's Outliner starts the match so. A socket's or a bone's name is refused: the match has no
+  sockets, so set the place with `SetActorRelativeLocation`, or attach the mesh alone, in `Tick`.
+
+- **The parent changes as the tick ends.** Code later in the same tick still finds the object under its old parent.
+- **To set a local place with the parent, change the parent keeping the local place first.** Otherwise the local
+  place is worked out from the world's as the tick ends, which would undo a local position or rotation written after
+  it.
+
+- `SetActorRelativeLocation` after an attach with `KeepWorldTransform`, and `SetActorLocation` after one of the others, is an
+  error (PUE0010) at that line.
+- **Destroying a parent leaves what is on it where it is**, as in Unreal. Destroy those too for what should go with it.

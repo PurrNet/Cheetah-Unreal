@@ -9,6 +9,9 @@
 #include "K2Node_SetForEach.h"
 #include "Kismet/BlueprintMapLibrary.h"
 #include "Kismet/BlueprintSetLibrary.h"
+#include "Kismet/KismetMathLibrary.h"
+#include "PurrNames.h"
+#include "Simulated.h"
 
 using S = UEdGraphSchema_K2;
 
@@ -146,10 +149,71 @@ void FPurrGraphWriter::RunArray(const UK2Node_CallFunction* Node)
 		}
 		Put(Node, FString::Printf(TEXT("%s[%s] = %s;"), *Array, *Index, *In(Node, TEXT("Item"))));
 	}
+	else if (Name.ToString().StartsWith(TEXT("Sort"))) // Sort String Array and the ones for numbers
+	{
+		const UEdGraphPin* Order = Node->FindPin(TEXT("SortOrder"));
+		const UEdGraphPin* Sorted = Node->FindPinChecked(TEXT("TargetArray"));
+		FEdGraphPinType Of = Sorted->PinType;
+		Of.ContainerType = EPinContainerType::None;
+		const FString One = TypeName(Of);
+		if (One.IsEmpty())
+		{
+			Fail(Node, TEXT("The match holds text as String, not Name. Make it an array of String, and use Sort String Array."));
+			return;
+		}
+		if (Order && Past(Order))
+		{
+			Fail(Node, TEXT("Choose Sort Order on the node, with no wire to it: the match's build reads it."));
+			return;
+		}
+		const UEdGraphPin* Stable = Node->FindPin(TEXT("bStableSort"));
+		const FString Does = Array + (Stable && (Past(Stable) || Stable->DefaultValue.ToBool()) ? TEXT(".StableSort(") : TEXT(".Sort("));
+		const FString Takes = Of.PinCategory == S::PC_String ? FString(TEXT("const FString&")) : TEXT("const ") + One;
+		Put(Node, Does + (Order && Order->DefaultValue == TEXT("Descending") ? FString::Printf(TEXT("[](%s A, %s B) { return B < A; }"), *Takes, *Takes) : FString()) + TEXT(");"));
+	}
+	else if (Name == TEXT("FilterArray"))
+	{
+		const UEdGraphPin* Class = Node->FindPinChecked(TEXT("FilterClass"));
+		const UClass* Is = Past(Class) ? nullptr : Cast<UClass>(Class->DefaultObject);
+		if (!Purr::IsSimulated(Is))
+		{
+			Fail(Node, TEXT("Choose a simulated Actor's class in Filter Class, with no wire to it: the match's build reads it."));
+			return;
+		}
+		const FString Found = Keep(Node->FindPinChecked(TEXT("FilteredArray"))), One = FString::Printf(TEXT("Item%d"), ++Made), It = FString::Printf(TEXT("Is%d"), Made);
+		Put(Node, Found + TEXT(".Empty();"));
+		Put(Node, FString::Printf(TEXT("for (AActor* %s : %s)"), *One, *Array));
+		Put(Node, TEXT("{"));
+		Depth++;
+		Put(Node, FString::Printf(TEXT("if (%s* %s = Cast<%s>(%s)) %s.Add(%s);"), *NameOf(Is), *It, *NameOf(Is), *One, *Found, *It));
+		Depth--;
+		Put(Node, TEXT("}"));
+	}
 	else
 	{
-		Fail(Node, TEXT("A simulated graph can't do this to an array yet. It has Add, Add Unique, Insert, Append Array, Remove Index, Remove Item, Clear, Resize, Swap, Reverse, Shuffle, Set Array Elem, Length, Contains, Find Item, Get, Is Valid Index, Is Empty and Last Index."));
+		Fail(Node, TEXT("A simulated graph can't do this to an array yet. It has Add, Add Unique, Insert, Append Array, Remove Index, Remove Item, Clear, Resize, Swap, Reverse, Shuffle, Sort, Filter Array, Set Array Elem, Length, Contains, Find Item, Get, Is Valid Index, Is Empty and Last Index."));
 	}
+}
+
+// Max of Int Array, Min of Float Array and the others, which run by themselves for what reads one of the two they give
+FString FPurrGraphWriter::MostOf(const UK2Node_CallFunction* Node, const UEdGraphPin* Pin)
+{
+	const UFunction* Function = Node->GetTargetFunction();
+	const FString Name = Function ? Function->GetName() : FString();
+	if (!Function || Function->GetOwnerClass() != UKismetMathLibrary::StaticClass() || !Name.EndsWith(TEXT("Array")) || !(Name.StartsWith(TEXT("MaxOf")) || Name.StartsWith(TEXT("MinOf"))))
+	{
+		return FString();
+	}
+	const UEdGraphPin* Array = Node->Pins.FindByPredicate([](const UEdGraphPin* One) { return One->Direction == EGPD_Input && One->PinType.IsArray(); })[0];
+	const FString Of = Looped(Array), One = FString::Printf(TEXT("Index%d"), ++Made), At = FString::Printf(TEXT("At%d"), Made);
+	Put(Node, FString::Printf(TEXT("int32 %s = %s.Num() - 1;"), *At, *Of)); // What it gives for one with nothing in it is -1
+	Put(Node, FString::Printf(TEXT("for (int32 %s = %s; %s >= 0; %s--)"), *One, *At, *One, *One)); // Back, so that the first of equals is it
+	Put(Node, TEXT("{"));
+	Depth++;
+	Put(Node, FString::Printf(TEXT("if (%s[%s] %s %s[%s]) %s = %s;"), *Of, *One, Name.StartsWith(TEXT("Max")) ? TEXT(">=") : TEXT("<="), *Of, *At, *At, *One));
+	Depth--;
+	Put(Node, TEXT("}"));
+	return Pin->PinName.ToString().StartsWith(TEXT("IndexOf")) ? At : FString::Printf(TEXT("(%s < 0 ? 0 : %s[%s])"), *At, *Of, *At);
 }
 
 void FPurrGraphWriter::RunMapOrSet(const UK2Node_CallFunction* Node)

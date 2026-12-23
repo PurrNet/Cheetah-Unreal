@@ -45,6 +45,24 @@ namespace
 		return IsPart(Class) ? static_cast<UObject*>(Actor->FindComponentByClass(Class)) : Actor->IsA(Class) ? Actor : nullptr;
 	}
 
+	// Whether it holds another Actor or a component of one, which is there only once that one has come
+	bool Refers(const FProperty* Property)
+	{
+		if (Property->IsA<FClassProperty>()) return false;
+		if (Property->IsA<FObjectPropertyBase>()) return true;
+		if (const FArrayProperty* Array = CastField<FArrayProperty>(Property)) return Refers(Array->Inner);
+		if (const FMapProperty* Map = CastField<FMapProperty>(Property)) return Refers(Map->KeyProp) || Refers(Map->ValueProp);
+		if (const FSetProperty* Set = CastField<FSetProperty>(Property)) return Refers(Set->ElementProp);
+		if (const FStructProperty* Struct = CastField<FStructProperty>(Property))
+		{
+			for (TFieldIterator<FProperty> It(Struct->Struct); It; ++It)
+			{
+				if (Refers(*It)) return true;
+			}
+		}
+		return false;
+	}
+
 	template <typename T>
 	bool Take(const uint8* From, uint32 Size, T& Out)
 	{
@@ -184,6 +202,7 @@ FPurrMirror::~FPurrMirror()
 
 void FPurrMirror::StreamShown(int32 Stream, const ULevel& Shown)
 {
+	bUnclaimed = true;
 	TMap<uint64, TWeakObjectPtr<ASimulatedActor>>& Its = Streams.FindOrAdd(Stream);
 	for (AActor* Actor : Shown.Actors)
 	{
@@ -192,6 +211,23 @@ void FPurrMirror::StreamShown(int32 Stream, const ULevel& Shown)
 			Its.Add(Purr::LevelActorKey(*One), One);
 		}
 	}
+}
+
+void FPurrMirror::Again()
+{
+	for (const FSlot& Each : Slots)
+	{
+		if (Each.Actor.IsValid())
+		{
+			if (Each.From == Spawned) Stale.Add(Each.Actor);
+			else (Each.From == Placed ? Level : Streams.FindOrAdd(Each.From)).Add(Each.Key, Each.Actor);
+		}
+	}
+	Slots.Reset();
+	SlotOf.Reset();
+	Wheels.Reset();
+	bUnclaimed = true;
+	Build = 0; // The next Update learns the classes and follows them anew
 }
 
 // Unreal makes each Actor of a class it compiled again, and destroys the old one
@@ -209,16 +245,29 @@ void FPurrMirror::Replaced(const TMap<UObject*, UObject*>& By)
 	{
 		Change(Pair.Value);
 	}
-	for (auto& Pair : Actors)
+	for (auto& Stream : Streams)
 	{
-		Change(Pair.Value.Actor);
-		if (ASimulatedActor* Is = Pair.Value.Actor.Get())
+		for (auto& Pair : Stream.Value)
+		{
+			Change(Pair.Value);
+		}
+	}
+	bUnclaimed = true; // One at rest is made anew, and doesn't
+	for (const TPair<FPurrEntity, uint32>& Pair : SlotOf)
+	{
+		TWeakObjectPtr<ASimulatedActor>& Actor = Slots[Pair.Value].Actor;
+		Change(Actor);
+		if (ASimulatedActor* Is = Actor.Get())
 		{
 			Is->Birth = Pair.Key.Birth; // No UPROPERTY, so Unreal copied none to the new one
 			Is->Lineage = Pair.Key.Lineage;
 		}
 	}
-	Wheels.Reset(); // Found again by their names
+	for (FTrackedWheel& Wheel : Wheels)
+	{
+		Change(Wheel.Car);
+		Wheel.Wheel = nullptr; // Found again by its name
+	}
 }
 
 // A class's own function by the name the match has for it: a Custom Event's may have spaces
@@ -234,19 +283,25 @@ static UFunction* FunctionOf(const UClass* Class, const FString& Code)
 	return nullptr;
 }
 
-void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* InMatch)
+void FPurrMirror::Learn(const purr_unreal_api& InApi, purr_unreal_match* InMatch)
 {
 	Classes.Reset();
 	Structs.Reset();
 	Owned.Reset();
 	Handlers.Reset();
 	ViewCalls.Reset();
+	Idle.Reset();
+	Idles.Reset();
 	TArray<FString> Lines;
 	FFileHelper::LoadFileToStringArray(Lines, *(Folder / TEXT("game.fields")));
 	TMap<FString, FString> Paths;
 	for (const FString& Line : Lines)
 	{
 		TArray<FString> Words;
+		if (Line.StartsWith(TEXT("idle\t")))
+		{
+			Idle.Add(Line.Mid(5));
+		}
 		if (Line.ParseIntoArray(Words, TEXT("\t")) != 3)
 		{
 			continue;
@@ -288,9 +343,21 @@ void FPurrMirror::Learn(const purr_unreal_api& InApi, const purr_unreal_match* I
 		}
 	}
 	LearnWheels();
+	Animators.Learn(InApi, InMatch, Lines);
 	LearnCommands(Lines);
 	LearnHides(Lines);
 	Classes.StableSort([](const FClass& A, const FClass& B) { return DepthOf(A.Class) < DepthOf(B.Class); });
+	TArray<purr_unreal_class> Shows;
+	for (const FClass& Class : Classes)
+	{
+		Shows.Add({ Class.Type, IsPart(Class.Class), Class.Steps.ContainsByPredicate([](const FStep& Step) { return Refers(Step.Property); }) });
+	}
+	if (MarkType != PURR_UNREAL_NONE)
+	{
+		Shows.Add({ MarkType, false, false }); // Past the classes, so one that came with a class_index past them is a wheel
+		Shows.Add({ WheelType, true, false });
+	}
+	InApi.follow(InMatch, Shows.GetData(), uint32(Shows.Num()), SlotOf.IsEmpty());
 	for (const FClass& Class : Classes)
 	{
 		const FString Name = Purr::CodeName(*Class.Class);
@@ -424,11 +491,17 @@ void FPurrMirror::ReadWheel(Purr::FWheelState& To, const uint8* From, const TArr
 	}
 }
 
-// The Actor a value names. One that goes this frame is still among them, for what hears it go
+// The Actor a value names. While values are written, none for one that goes this frame, which what hears it go still finds
 ASimulatedActor* FPurrMirror::PointsAt(const FPurrEntity& Entity) const
 {
-	const FTrackedActor* Is = Actors.Find(Entity);
-	return Is && (Is->bSeen || !Live || (*Live)(Entity)) ? Is->Actor.Get() : nullptr;
+	const uint32* Slot = SlotOf.Find(Entity);
+	return Slot && !Slots[*Slot].bGoes ? Slots[*Slot].Actor.Get() : nullptr;
+}
+
+const FPurrMirror::FTrackedWheel* FPurrMirror::WheelOf(const FPurrEntity& Entity) const
+{
+	const uint32* Slot = SlotOf.Find(Entity);
+	return !Slot ? Coming.Find(Entity) : Wheels.IsValidIndex(int32(*Slot)) && Wheels[*Slot].Car.IsValid() ? &Wheels[*Slot] : nullptr;
 }
 
 // Once their Actors have them
@@ -675,7 +748,7 @@ void FPurrMirror::Copy(const FProperty* Property, void* To, const uint8* From, u
 				Object->SetObjectPropertyValue(To, AsOne(PointsAt(Entity), Object->PropertyClass));
 				return;
 			}
-			const FTrackedWheel* Is = Wheels.Find(Entity);
+			const FTrackedWheel* Is = WheelOf(Entity);
 			UPurrWheelComponent* Wheel = Is ? Is->Wheel.Get() : nullptr;
 			if (Is && !Wheel)
 			{
@@ -885,7 +958,7 @@ bool FPurrMirror::Write(const FProperty* Property, const void* From, uint8* To, 
 	return Fill(To, Size, uint8(Value)) || Fill(To, Size, int32(Value)) || Fill(To, Size, Value);
 }
 
-bool FPurrMirror::Give(const purr_unreal_api& InApi, const purr_unreal_match* InMatch, const UObject& Of, const FProperty& Property, TFunctionRef<bool(uint32, uint32, const FPurrEntity&, TConstArrayView<uint8>)> To, FString& Why)
+bool FPurrMirror::Give(const purr_unreal_api& InApi, purr_unreal_match* InMatch, const UObject& Of, const FProperty& Property, TFunctionRef<bool(uint32, uint32, const FPurrEntity&, TConstArrayView<uint8>)> To, FString& Why)
 {
 	const USceneComponent* Root = Cast<USceneComponent>(&Of);
 	const ASimulatedActor* Actor = Root ? Cast<ASimulatedActor>(Root->GetOwner()) : Purr::ActorOf(&Of);
@@ -894,6 +967,7 @@ bool FPurrMirror::Give(const purr_unreal_api& InApi, const purr_unreal_match* In
 		return false;
 	}
 	const FPurrEntity Entity = { Actor->Birth, Actor->Lineage };
+	InApi.again(InMatch, SlotOf.FindChecked(Entity)); // The Actor has what was typed, whether the match takes it or not
 	Api = &InApi;
 	Match = InMatch;
 	ON_SCOPE_EXIT
@@ -1044,9 +1118,9 @@ void FPurrMirror::Hear(purr_unreal_match* From, TArray<FCall>& Calls)
 				Call(Find(To));
 				continue;
 			}
-			for (const auto& Each : Actors)
+			for (const FSlot& Each : Slots)
 			{
-				Call(Each.Value.Actor.Get());
+				Call(Each.Actor.Get());
 			}
 		}
 		for (const FShown& Shown : ViewCalls) // A VIEW_CALL simulated code called: the method, handed what the call was
@@ -1083,8 +1157,76 @@ static void Still(const AActor* Actor)
 	}
 }
 
-void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatch, TFunctionRef<bool(const FPurrEntity&)> IsLive,
-	TFunctionRef<bool(uint32, FTransform&)> Place)
+// Whether one of a class has nothing for Unreal to call each frame: no Tick in its C++, and no Event Tick in its Blueprint
+bool FPurrMirror::IsIdle(const UClass* Class)
+{
+	if (const bool* Known = Idles.Find(Class))
+	{
+		return *Known;
+	}
+	const UClass* Native = Class;
+	while (!Native->HasAnyClassFlags(CLASS_Native))
+	{
+		Native = Native->GetSuperClass();
+	}
+	const UFunction* Event = Class->FindFunctionByName(TEXT("ReceiveTick"));
+	const bool bOwn = Native == ASimulatedActor::StaticClass() || Native == USimulatedComponent::StaticClass() || Idle.Contains(Purr::CodeName(*Native));
+	return Idles.Add(Class, bOwn && (!Event || Event->GetOwnerClass()->HasAnyClassFlags(CLASS_Native)));
+}
+
+// An Actor and its simulated components tick, so that a Tick in C++ is called with nothing set for it. Those that have none
+// are told not to: Unreal takes 0.4 us a frame for each
+void FPurrMirror::Quiet(ASimulatedActor* Actor)
+{
+	Actor->bIdle = IsIdle(Actor->GetClass()) && !Actor->GetAutoDestroyWhenFinished(); // Which Unreal looks at as it ticks
+	if (Actor->bIdle)
+	{
+		Actor->SetActorTickEnabled(false);
+	}
+	TInlineComponentArray<USimulatedComponent*> Parts(Actor);
+	for (USimulatedComponent* Part : Parts)
+	{
+		Part->bIdle = IsIdle(Part->GetClass());
+		if (Part->bIdle)
+		{
+			Part->SetComponentTickEnabled(false);
+		}
+	}
+}
+
+// An Actor in its place on the one the match has it attached to, or in the level: attached so in Unreal too, where it then
+// moves as that one does. False where Unreal can't attach it, which it says why
+static bool PutOn(ASimulatedActor* Actor, ASimulatedActor* On, const FTransform& At)
+{
+	USceneComponent* Root = Actor->GetRootComponent();
+	USceneComponent* To = On ? On->GetRootComponent() : nullptr;
+	const USceneComponent* Was = Root ? Root->GetAttachParent() : nullptr;
+	if (!Root || (On && !To))
+	{
+		return false;
+	}
+	if (To && (Was != To || !Root->GetAttachSocketName().IsNone()))
+	{
+		Root->SetAbsolute(false, false, false);
+		if (!Root->AttachToComponent(To, FAttachmentTransformRules::KeepWorldTransform))
+		{
+			return false;
+		}
+	}
+	if (To)
+	{
+		Actor->SetActorRelativeTransform(At, false, nullptr, ETeleportType::TeleportPhysics);
+		return true;
+	}
+	if (Was && Cast<ASimulatedActor>(Was->GetOwner())) // On what isn't the match's, it was put by the level or by this machine's own code
+	{
+		Root->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+	}
+	Actor->SetActorTransform(At, false, nullptr, ETeleportType::TeleportPhysics);
+	return true;
+}
+
+void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatch, TFunctionRef<bool(uint32, FTransform&)> Place)
 {
 	UWorld* In = World.Get();
 	purr_unreal_status Status;
@@ -1097,117 +1239,69 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	Match = InMatch;
 	if (const uint64 Now = Api->build(Match); Now != Build || bReplaced)
 	{
+		const bool bMade = bReplaced;
 		bReplaced = bReplaced && Now == Build;
 		Build = Now;
 		Learn(InApi, InMatch);
 		bReplaced = false;
-	}
-
-	// Only Actor classes contribute rows. The last class to name a row derives from the others.
-	struct FActorRow
-	{
-		uint32 Row;
-		int32 ClassIndex;
-		ASimulatedActor* Actor = nullptr;
-		bool bMine = false;
-		bool bNew = false;
-	};
-	TArray<FActorRow> Active;
-	bool bOrdered = true;
-	for (int32 i = 0; i < Classes.Num(); i++)
-	{
-		if (IsPart(Classes[i].Class))
+		if (bMade) // Those Unreal made anew tick as they come
 		{
-			continue;
-		}
-		purr_unreal_rows Section;
-		if (!Api->rows(Match, Classes[i].Type, &Section) || !Section.count) continue;
-		const int32 Count = int32(Api->entity_count(Match));
-		if (SlotOf.Num() < Count)
-		{
-			const int32 First = SlotOf.Num();
-			SlotOf.SetNumUninitialized(Count);
-			for (int32 Row = First; Row < Count; ++Row) SlotOf[Row] = INDEX_NONE;
-		}
-		Active.Reserve(FMath::Max(Active.Num(), int32(Section.count)));
-		for (uint32 k = 0; k < Section.count; k++)
-		{
-			const uint32 Row = RowAt(Section, k);
-			int32& Slot = SlotOf[Row];
-			if (Slot == INDEX_NONE)
+			for (const FSlot& Each : Slots)
 			{
-				if (Active.Num() && Row < Active.Last().Row) bOrdered = false;
-				Slot = Active.Add(FActorRow{ Row, i });
+				if (ASimulatedActor* Actor = Each.Actor.Get()) Quiet(Actor);
 			}
-			else Active[Slot].ClassIndex = i;
 		}
 	}
-	// Preserve spawn and placement order even when disjoint classes are interleaved.
-	if (!bOrdered) Active.Sort([](const FActorRow& A, const FActorRow& B) { return A.Row < B.Row; });
+	purr_unreal_changes Frame;
+	Api->changes(InMatch, &Frame); // Nothing, where the match has no simulated class
 
-	purr_unreal_rows Section;
 	TMap<uint32, uint64> InLevel; // What the level put there, by its row
 	TMap<uint32, TPair<uint64, int32>> FromStream; // What a streamed level did: its key and the level's number (notes/unreal/scene-loads.md)
-	auto ReadPlaced = [&, bRead = false]() mutable // In a frame with an Actor this one doesn't know
+	purr_unreal_rows Section;
+	if (Frame.came_count && Level.Num() && Api->rows(Match, Api->type(Match, "PurrLevelActor"), &Section) && Section.stride == sizeof(uint64))
 	{
-		if (bRead)
+		for (uint32 k = 0; k < Section.count; k++)
 		{
-			return;
+			uint64 Which;
+			FMemory::Memcpy(&Which, Section.values + SIZE_T(k) * sizeof Which, sizeof Which);
+			InLevel.Add(RowAt(Section, k), Which);
 		}
-		bRead = true;
-		if (Level.Num() && Api->rows(Match, Api->type(Match, "PurrLevelActor"), &Section) && Section.stride == sizeof(uint64))
+	}
+	purr_unreal_field StreamKey, StreamNumber;
+	if (const uint32 StreamType = Frame.came_count ? Api->type(Match, "PurrStreamActor") : 0; StreamType && Api->rows(Match, StreamType, &Section) && Section.values
+		&& Api->field(Match, StreamType, "Which", &StreamKey) && Api->field(Match, StreamType, "stream", &StreamNumber)
+		&& StreamKey.size == sizeof(uint64) && StreamNumber.size == sizeof(int32)
+		&& StreamKey.offset + sizeof(uint64) <= Section.stride && StreamNumber.offset + sizeof(int32) <= Section.stride)
+	{
+		for (uint32 k = 0; k < Section.count; k++)
 		{
-			for (uint32 k = 0; k < Section.count; k++)
-			{
-				uint64 Which;
-				FMemory::Memcpy(&Which, Section.values + SIZE_T(k) * sizeof Which, sizeof Which);
-				InLevel.Add(RowAt(Section, k), Which);
-			}
+			const uint8* Value = Section.values + SIZE_T(k) * Section.stride;
+			TPair<uint64, int32> Its;
+			FMemory::Memcpy(&Its.Key, Value + StreamKey.offset, sizeof Its.Key);
+			FMemory::Memcpy(&Its.Value, Value + StreamNumber.offset, sizeof Its.Value);
+			FromStream.Add(RowAt(Section, k), Its);
 		}
-		purr_unreal_field StreamKey, StreamNumber;
-		if (const uint32 StreamType = Api->type(Match, "PurrStreamActor"); StreamType && Api->rows(Match, StreamType, &Section) && Section.values
-			&& Api->field(Match, StreamType, "Which", &StreamKey) && Api->field(Match, StreamType, "stream", &StreamNumber)
-			&& StreamKey.size == sizeof(uint64) && StreamNumber.size == sizeof(int32)
-			&& StreamKey.offset + sizeof(uint64) <= Section.stride && StreamNumber.offset + sizeof(int32) <= Section.stride)
-		{
-			for (uint32 k = 0; k < Section.count; k++)
-			{
-				const uint8* Value = Section.values + SIZE_T(k) * Section.stride;
-				TPair<uint64, int32> Its;
-				FMemory::Memcpy(&Its.Key, Value + StreamKey.offset, sizeof Its.Key);
-				FMemory::Memcpy(&Its.Value, Value + StreamNumber.offset, sizeof Its.Value);
-				FromStream.Add(RowAt(Section, k), Its);
-			}
-		}
-	};
+	}
 
-	TArray<ASimulatedActor*> New, Back;
-	TArray<FPurrEntity> Fresh;
-	for (int32 i = 0; i < Active.Num(); ++i)
+	TArray<uint32> New, Moved;
+	TArray<ASimulatedActor*> Back;
+	for (uint32 i = 0; i < Frame.came_count; i++)
 	{
-		FActorRow& Entry = Active[i];
-		const uint32 Row = Entry.Row;
-		SlotOf[Row] = i;
-		purr_unreal_entity Entity;
-		if (!Api->entity(Match, Row, &Entity) || Entity.local) continue;
-		const FPurrEntity Key{ Entity.birth, Entity.lineage };
-		Entry.bMine = Entity.mine != 0;
-		if (FTrackedActor* Known = Actors.Find(Key))
+		const uint32 Slot = Frame.came[i];
+		const purr_unreal_shown& One = Frame.shown[Slot];
+		if (!Classes.IsValidIndex(int32(One.class_index)))
 		{
-			Known->bSeen = true;
-			Entry.Actor = Known->Actor.Get();
-			continue;
+			continue; // A wheel, below
 		}
-		ReadPlaced();
 		ASimulatedActor* Actor = nullptr;
 		TWeakObjectPtr<ASimulatedActor> Own;
-		const TPair<uint64, int32>* Streamed = FromStream.Find(Row);
+		const TPair<uint64, int32>* Streamed = FromStream.Find(One.row);
 		TMap<uint64, TWeakObjectPtr<ASimulatedActor>>* StreamActors = Streamed ? Streams.Find(Streamed->Value) : nullptr;
 		if (Streamed && !StreamActors)
 		{
 			continue; // Its level is on its way, with the Actor that shows it
 		}
-		const uint64* Which = InLevel.Find(Row);
+		const uint64* Which = InLevel.Find(One.row);
 		if ((Which && Level.RemoveAndCopyValue(*Which, Own))
 			|| (StreamActors && StreamActors->RemoveAndCopyValue(Streamed->Key, Own)))
 		{
@@ -1215,44 +1309,46 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 			if (Actor)
 			{
 				Still(Actor);
+				Moved.Add(Slot);
 				if (Actor->bResting)
 				{
 					Back.Add(Actor);
 				}
+				else
+				{
+					Quiet(Actor);
+				}
 			}
 		}
-		if (!Actor)
+		const bool bNew = !Actor;
+		if (bNew)
 		{
 			FTransform At;
-			Place(Row, At);
+			Place(One.row, At);
 			// Its place is whole: the scale of the class's own root is in it
-			Actor = In->SpawnActorDeferred<ASimulatedActor>(Classes[Entry.ClassIndex].Class, At, nullptr, nullptr,
+			Actor = In->SpawnActorDeferred<ASimulatedActor>(Classes[One.class_index].Class, At, nullptr, nullptr,
 				ESpawnActorCollisionHandlingMethod::AlwaysSpawn, ESpawnActorScaleMethod::OverrideRootScale);
 			if (!Actor) continue;
-			Entry.bNew = true;
-			New.Add(Actor);
+			New.Add(Slot);
 		}
-		Entry.Actor = Actor;
-		Actor->Birth = Key.Birth;
-		Actor->Lineage = Key.Lineage;
-		FTrackedActor& Added = Actors.Add(Key);
-		Added.Actor = Actor;
-		Added.bSeen = true;
-		if (!Entry.bNew)
+		Actor->Birth = One.birth;
+		Actor->Lineage = One.lineage;
+		Actor->bMine = One.mine != 0;
+		Actor->OwnerId.Number = One.owner;
+		if (Slots.Num() <= int32(Slot)) Slots.SetNum(int32(Slot) + 1);
+		Slots[Slot] = { Actor, bNew };
+		if (!bNew)
 		{
-			Added.From = Which ? int32(Placed) : Streamed->Value;
-			Added.Key = Which ? *Which : Streamed->Key;
+			Slots[Slot].From = Which ? int32(Placed) : Streamed->Value;
+			Slots[Slot].Key = Which ? *Which : Streamed->Key;
 		}
-		Fresh.Add(Key);
+		SlotOf.Add(FPurrEntity{ One.birth, One.lineage }, Slot);
+		Api->hold(InMatch, Slot);
 	}
-	auto ActorAt = [&](uint32 Row) -> ASimulatedActor*
-	{
-		const int32 Slot = SlotOf[Row];
-		return Slot == INDEX_NONE ? nullptr : Active[Slot].Actor;
-	};
-	// The match no longer has what's left of the level's
-	TArray<TWeakObjectPtr<ASimulatedActor>> Gone;
-	auto Leave = [&](TMap<uint64, TWeakObjectPtr<ASimulatedActor>>& Its)
+	// What's left of the level's the match no longer has, or doesn't show this machine
+	TArray<TWeakObjectPtr<ASimulatedActor>> Gone = MoveTemp(Stale);
+	Stale.Reset();
+	const auto Leave = [this, &Gone](TMap<uint64, TWeakObjectPtr<ASimulatedActor>>& Its)
 	{
 		for (const TPair<uint64, TWeakObjectPtr<ASimulatedActor>>& Left : Its)
 		{
@@ -1260,7 +1356,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 			{
 				Gone.Add(Left.Value);
 			}
-			else if (ASimulatedActor* Actor = Left.Value.Get()) // Or it may not be shown to this machine
+			else if (ASimulatedActor* Actor = Left.Value.Get())
 			{
 				Rest(Actor, true);
 			}
@@ -1270,80 +1366,133 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 			Its.Reset();
 		}
 	};
-	Leave(Level);
-	for (TPair<int32, TMap<uint64, TWeakObjectPtr<ASimulatedActor>>>& Stream : Streams) // ...and of each streamed level shown
+	if (bUnclaimed)
 	{
-		Leave(Stream.Value);
+		bUnclaimed = false;
+		Leave(Level);
+		for (TPair<int32, TMap<uint64, TWeakObjectPtr<ASimulatedActor>>>& Stream : Streams) // ...and of each streamed level shown
+		{
+			Leave(Stream.Value);
+		}
 	}
 
-	// Each wheel's component, before what points at one. A new Actor's are put in their places as it finishes spawning, when
-	// its Blueprint has made them
-	struct FRolls
-	{
-		UPurrWheelComponent* Wheel;
-		Purr::FWheelState Is;
-	};
+	// Each wheel that came, before what points at one. It's held once its Actor has its component. A new Actor's are put in
+	// their places as it finishes spawning, when its Blueprint has made them
 	struct FArrives
 	{
 		uint64 Which;
 		FPurrEntity Entity;
 		Purr::FWheelState Is;
 	};
-	TArray<FRolls> Rolls;
-	TMap<ASimulatedActor*, TArray<FArrives>> Arrives;
-	purr_unreal_rows Marks;
-	if (!Active.IsEmpty() && MarkType != PURR_UNREAL_NONE && Api->rows(Match, MarkType, &Marks) && Marks.values && Api->rows(Match, WheelType, &Section) && Section.values)
+	TMap<uint32, TArray<FArrives>> Arrives; // By their Actor's slot
+	TArray<UPurrWheelComponent*> Rolls;
+	Coming.Reset();
+	uint32 NextMark = 0, NextWheel = 0;
+	const auto Fit = [&](uint32 Slot, bool bHeld)
 	{
-		uint32 Next = 0;
-		Rolls.Reserve(int32(Marks.count));
-		for (uint32 k = 0; k < Marks.count; k++)
+		const purr_unreal_shown& One = Frame.shown[Slot];
+		purr_unreal_entity Entity = {}, Parent = {};
+		const bool bUnder = Api->entity(Match, One.row, &Entity) && Entity.parent != PURR_UNREAL_NONE && Api->entity(Match, Entity.parent, &Parent);
+		const uint32* Of = bUnder ? SlotOf.Find(FPurrEntity{ Parent.birth, Parent.lineage }) : nullptr;
+		const FSlot Its = Of ? Slots[*Of] : FSlot();
+		if (bHeld)
 		{
-			const uint32 Row = RowAt(Marks, k);
-			purr_unreal_entity Entity;
-			ASimulatedActor* Car = Api->entity(Match, Row, &Entity) && !Entity.local && Entity.parent != PURR_UNREAL_NONE ? ActorAt(Entity.parent) : nullptr;
-			const uint8* Mark = Marks.values + SIZE_T(k) * Marks.stride;
-			const uint8* Value = Car ? ValueAt(Section, Row, Next) : nullptr;
-			if (!Value)
+			if (Wheels[Slot].Car == Its.Actor)
 			{
-				continue; // Its Actor is on its way, with its level
+				return;
 			}
-			Purr::FWheelState Is;
-			ReadWheel(Is, Mark, MarkSteps);
-			ReadWheel(Is, Value, WheelSteps);
-			const FPurrEntity Key{ Entity.birth, Entity.lineage };
-			FTrackedWheel& Known = Wheels.FindOrAdd(Key);
-			Known.bSeen = true;
-			UPurrWheelComponent* Wheel = Known.Wheel.Get();
+			Wheels[Slot].Car = Its.Actor;
+			Wheels[Slot].Wheel = nullptr;
+		}
+		purr_unreal_rows Marks;
+		const uint8* Mark = Its.Actor.IsValid() && Api->rows(Match, MarkType, &Marks) ? ValueAt(Marks, One.row, NextMark) : nullptr;
+		const uint8* Value = Mark && Api->rows(Match, WheelType, &Section) ? ValueAt(Section, One.row, NextWheel) : nullptr;
+		if (!Value)
+		{
+			return; // Its Actor is on its way, with its level, or isn't shown to this machine
+		}
+		const FPurrEntity Key{ One.birth, One.lineage };
+		FTrackedWheel Is;
+		Is.Car = Its.Actor;
+		FMemory::Memcpy(&Is.Which, Mark + WhichAt, sizeof Is.Which);
+		UPurrWheelComponent* Wheel = WheelNamed(Is.Car.Get(), Is.Which);
+		Is.Wheel = Wheel;
+		if (Its.bNew)
+		{
+			FArrives& Arrive = Arrives.FindOrAdd(*Of).Add_GetRef({ Is.Which, Key, {} });
+			ReadWheel(Arrive.Is, Mark, MarkSteps);
+			ReadWheel(Arrive.Is, Value, WheelSteps);
+		}
+		if (bHeld)
+		{
+			Wheels[Slot] = Is;
+			Api->again(InMatch, Slot); // A new Actor's may be made by then
+		}
+		else if (Its.bNew || !Wheel)
+		{
+			Coming.Add(Key, Is);
+		}
+		if (Its.bNew || !Wheel)
+		{
+			return;
+		}
+		Wheel->Birth = Key.Birth;
+		Wheel->Lineage = Key.Lineage;
+		if (bHeld)
+		{
+			ReadWheel(Wheel->Shown, Mark, MarkSteps);
+			ReadWheel(Wheel->Shown, Value, WheelSteps);
+			Rolls.Add(Wheel);
+			return;
+		}
+		if (Slots.Num() <= int32(Slot)) Slots.SetNum(int32(Slot) + 1);
+		if (Wheels.Num() <= int32(Slot)) Wheels.SetNum(int32(Slot) + 1);
+		Wheels[Slot] = Is;
+		SlotOf.Add(Key, Slot);
+		Api->hold(InMatch, Slot);
+	};
+	for (uint32 i = 0; i < Frame.came_count; i++)
+	{
+		if (!Classes.IsValidIndex(int32(Frame.shown[Frame.came[i]].class_index)))
+		{
+			Fit(Frame.came[i], false);
+		}
+	}
+	// ...and one whose Actor this machine is no longer shown, or is again: another Actor, where the match spawned it
+	for (uint32 i = 0; i < (Frame.came_count || Frame.gone_count ? Frame.moved_count : 0); i++)
+	{
+		if (Wheels.IsValidIndex(int32(Frame.moved[i])) && Wheels[Frame.moved[i]].Which)
+		{
+			Fit(Frame.moved[i], true);
+		}
+	}
+	const auto Roll = [&](uint32 Type, const TArray<FWheelStep>& Steps)
+	{
+		purr_unreal_values Rows = {};
+		if (Wheels.Num() && MarkType != PURR_UNREAL_NONE) Api->values(InMatch, Type, &Rows);
+		for (uint32 k = 0; k < Rows.count; k++)
+		{
+			const uint32 Slot = Rows.slots[k];
+			FTrackedWheel& Its = Wheels[Slot];
+			UPurrWheelComponent* Wheel = Its.Wheel.Get();
 			if (!Wheel)
 			{
-				Known.Car = Car;
-				FMemory::Memcpy(&Known.Which, Mark + WhichAt, sizeof Known.Which);
-				Wheel = WheelNamed(Car, Known.Which);
-				if (Wheel)
+				Wheel = WheelNamed(Its.Car.Get(), Its.Which);
+				if (!Wheel)
 				{
-					Known.Wheel = Wheel;
-					Wheel->Birth = Key.Birth;
-					Wheel->Lineage = Key.Lineage;
+					if (Its.Car.IsValid()) Api->again(InMatch, Slot); // It may be made later
+					continue;
 				}
+				Its.Wheel = Wheel;
+				Wheel->Birth = Frame.shown[Slot].birth;
+				Wheel->Lineage = Frame.shown[Slot].lineage;
 			}
-			if (Active[SlotOf[Entity.parent]].bNew)
-			{
-				Arrives.FindOrAdd(Car).Add({ Known.Which, Key, Is });
-			}
-			else if (Wheel)
-			{
-				Rolls.Add({ Wheel, Is });
-			}
+			ReadWheel(Wheel->Shown, Rows.values[k], Steps);
+			Rolls.Add(Wheel);
 		}
-	}
-	for (auto It = Wheels.CreateIterator(); It; ++It)
-	{
-		if (!It->Value.bSeen)
-		{
-			It.RemoveCurrent();
-		}
-		else It->Value.bSeen = false;
-	}
+	};
+	Roll(MarkType, MarkSteps);
+	Roll(WheelType, WheelSteps);
 
 	struct FEarly
 	{
@@ -1351,23 +1500,31 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		TArray<const FProperty*> Which;
 		TSharedPtr<FStructOnScope> Values;
 	};
-	TMap<ASimulatedActor*, TArray<FEarly>> Early;
-	TMap<ASimulatedActor*, TArray<FLate>> Points;
-	Live = &IsLive;
+	TMap<uint32, TArray<FEarly>> Early; // By slot, as are these
+	TMap<uint32, TArray<FLate>> Points;
+	TMap<uint32, TArray<UClass*>> Lacks; // The components this machine isn't shown, of a new Actor's
+	for (uint32 i = 0; i < Frame.gone_count; i++)
+	{
+		const uint32 Slot = Frame.gone[i];
+		Slots[Slot].bGoes = true;
+		if (Wheels.IsValidIndex(int32(Slot))) Wheels[Slot] = {};
+	}
 	for (const FClass& Class : Classes)
 	{
-		if (Active.IsEmpty() || Class.Steps.IsEmpty() || !Api->rows(Match, Class.Type, &Section) || !Section.values)
+		purr_unreal_values Rows = {};
+		if (!Class.Steps.IsEmpty() || Class.bHides) Api->values(InMatch, Class.Type, &Rows);
+		for (uint32 k = 0; k < Rows.count; k++)
 		{
-			continue;
-		}
-		for (uint32 k = 0; k < Section.count; k++)
-		{
-			const uint32 Row = RowAt(Section, k);
-			ASimulatedActor* Actor = ActorAt(Row);
+			const uint32 Slot = Rows.slots[k];
+			ASimulatedActor* Actor = Slots[Slot].Actor.Get();
 			if (!Actor) continue;
-			const uint8* Value = Section.values + SIZE_T(k) * Section.stride;
-			void* Of = AsOne(Actor, Class.Class);
-			if (!Of && Active[SlotOf[Row]].bNew)
+			UObject* Is = AsOne(Actor, Class.Class);
+			if (USimulatedComponent* Part = Class.bHides ? Cast<USimulatedComponent>(Is) : nullptr)
+			{
+				Part->bUnseen = false;
+			}
+			void* Of = Is;
+			if (!Of && Slots[Slot].bNew)
 			{
 				// Its Blueprint gives it that component as it finishes spawning
 				TSharedPtr<FStructOnScope> Values = MakeShared<FStructOnScope>(Class.Class);
@@ -1377,61 +1534,118 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 					Which.Add(Step.Property);
 				}
 				Of = Values->GetStructMemory();
-				Early.FindOrAdd(Actor).Add({ Class.Class, MoveTemp(Which), Values });
+				Early.FindOrAdd(Slot).Add({ Class.Class, MoveTemp(Which), Values });
 			}
-			Late = Active[SlotOf[Row]].bNew && Arrives.Num() ? &Points.FindOrAdd(Actor) : nullptr;
+			if (!Of)
+			{
+				Api->again(InMatch, Slot); // The component may be given to it later
+				continue;
+			}
+			Late = Slots[Slot].bNew && Arrives.Num() ? &Points.FindOrAdd(Slot) : nullptr;
 			for (const FStep& Step : Class.Steps)
 			{
-				if (Of && Step.Field.offset + Step.Field.size <= Section.stride)
+				if (Step.Field.offset + Step.Field.size <= Rows.stride)
 				{
-					Copy(Step.Property, Step.Property->ContainerPtrToValuePtr<void>(Of), Value + Step.Field.offset, Step.Field.size, Step.Field.element_size, Step.Field.key_size);
+					Copy(Step.Property, Step.Property->ContainerPtrToValuePtr<void>(Of), Rows.values[k] + Step.Field.offset, Step.Field.size, Step.Field.element_size, Step.Field.key_size);
 				}
 			}
 		}
-	}
-	Live = nullptr;
-	for (const FActorRow& Entry : Active)
-	{
-		if (ASimulatedActor* Actor = Entry.Actor)
+		const uint32* Lost = nullptr;
+		const uint32 LostCount = Class.bHides ? Api->lost(InMatch, Class.Type, &Lost) : 0;
+		for (uint32 k = 0; k < LostCount; k++)
 		{
-			Actor->bMine = Entry.bMine;
-			Actor->OwnerId = FPlayerID();
-			FTransform At;
-			if (!Entry.bNew && Place(Entry.Row, At))
+			const FSlot& Its = Slots[Lost[k]];
+			if (USimulatedComponent* Part = Cast<USimulatedComponent>(AsOne(Its.Actor.Get(), Class.Class)))
 			{
-				Actor->SetActorTransform(At, false, nullptr, ETeleportType::TeleportPhysics);
+				Unshow(Class, Part);
+			}
+			if (Its.bNew) // Its Blueprint may give it one yet
+			{
+				Lacks.FindOrAdd(Lost[k]).Add(Class.Class);
 			}
 		}
 	}
-	for (const FRolls& One : Rolls)
+	for (uint32 i = 0; i < Frame.gone_count; i++)
 	{
-		One.Wheel->Show(One.Is);
+		Slots[Frame.gone[i]].bGoes = false;
 	}
-	purr_unreal_field Player;
-	const uint32 Owner = Api->type(Match, "Owner");
-	if (!Active.IsEmpty() && Owner != PURR_UNREAL_NONE && Api->field(Match, Owner, "player", &Player) && Api->rows(Match, Owner, &Section))
+	for (uint32 i = 0; i < Frame.owned_count; i++)
 	{
-		for (uint32 k = 0; k < Section.count; k++)
+		if (ASimulatedActor* Actor = Slots[Frame.owned[i]].Actor.Get())
 		{
-			if (ASimulatedActor* Actor = ActorAt(RowAt(Section, k)))
-			{
-				Take(Section.values + SIZE_T(k) * Section.stride + Player.offset, Player.size, Actor->OwnerId.Number);
-			}
+			Actor->bMine = Frame.shown[Frame.owned[i]].mine != 0;
+			Actor->OwnerId.Number = Frame.shown[Frame.owned[i]].owner;
 		}
 	}
-	for (const FActorRow& Entry : Active) SlotOf[Entry.Row] = INDEX_NONE;
+	TArray<FPurrAnimators::FShows> Plays;
+	Animators.Read(InApi, InMatch, [&](uint32 Row) -> ASimulatedActor*
+	{
+		purr_unreal_entity Its;
+		return Api->entity(InMatch, Row, &Its) ? Find({ Its.birth, Its.lineage }) : nullptr;
+	}, Plays);
+	struct FOn // What an Actor is on, by its slot, and its place there. None: it's in the level
+	{
+		uint32 Slot = PURR_UNREAL_NONE;
+		FTransform At;
+	};
+	const auto OnWhat = [&](uint32 Row, FOn& On)
+	{
+		purr_unreal_place Own;
+		purr_unreal_entity Above;
+		if (!Api->place(Match, Row, &Own))
+		{
+			return false;
+		}
+		if (Own.parent != PURR_UNREAL_NONE)
+		{
+			const uint32* Slot = Api->entity(Match, Own.parent, &Above) ? SlotOf.Find(FPurrEntity{ Above.birth, Above.lineage }) : nullptr;
+			if (!Slot || !Slots[*Slot].Actor.IsValid())
+			{
+				return Place(Row, On.At); // This machine shows no Actor of that one
+			}
+			On.Slot = *Slot;
+		}
+		On.At = FTransform(FQuat(Own.rotation[0], Own.rotation[1], Own.rotation[2], Own.rotation[3]),
+			FVector(Own.position[0], Own.position[1], Own.position[2]), FVector(Own.scale[0], Own.scale[1], Own.scale[2]));
+		return true;
+	};
+	TMap<uint32, FOn> Ons; // Of those that come now, or that go on one that does
+	Moved.Append(Frame.moved, int32(Frame.moved_count));
+	for (const uint32 Slot : Moved)
+	{
+		ASimulatedActor* Actor = Slots[Slot].Actor.Get();
+		const uint32 Row = Frame.shown[Slot].row;
+		FOn On;
+		if (!Actor || !OnWhat(Row, On))
+		{
+			continue;
+		}
+		const bool bOn = On.Slot != PURR_UNREAL_NONE;
+		const bool bComes = bOn && Slots[On.Slot].bNew;
+		if (bComes)
+		{
+			Ons.Add(Slot, On);
+		}
+		if ((bComes || !PutOn(Actor, bOn ? Slots[On.Slot].Actor.Get() : nullptr, On.At)) && bOn && Place(Row, On.At))
+		{
+			PutOn(Actor, nullptr, On.At);
+		}
+	}
+	for (const uint32 Slot : New)
+	{
+		if (FOn On; OnWhat(Frame.shown[Slot].row, On) && On.Slot != PURR_UNREAL_NONE)
+		{
+			Ons.Add(Slot, On);
+		}
+	}
+	for (UPurrWheelComponent* Wheel : Rolls)
+	{
+		Wheel->Show();
+	}
 	for (ASimulatedActor* Actor : Back) // In its place, with the match's values
 	{
 		Rest(Actor, false);
-	}
-	if (bHides)
-	{
-		LookForHidden(Fresh);
-	}
-	TArray<TArray<UClass*>> Lacks;
-	for (const ASimulatedActor* Actor : New)
-	{
-		Lacks.Add(LackedBy({ Actor->Birth, Actor->Lineage }));
+		Quiet(Actor);
 	}
 	Destroyed.Reset();
 	TArray<TWeakObjectPtr<ASimulatedActor>> Resting;
@@ -1440,46 +1654,58 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	Late = &Given;
 	Hear(InMatch, Calls); // By those that go too: what destroyed them may be what they hear
 	Late = nullptr;
-	for (auto It = Actors.CreateIterator(); It; ++It)
+	for (uint32 i = 0; i < Frame.gone_count; i++)
 	{
-		// Losing a class alone did not destroy the entity. Check identity only for missing Actors.
-		if (!It->Value.bSeen && !IsLive(It->Key))
+		const uint32 Slot = Frame.gone[i];
+		const FPurrEntity Entity{ Frame.shown[Slot].birth, Frame.shown[Slot].lineage };
+		const FSlot Its = Slots[Slot]; // None, for a wheel
+		TMap<uint64, TWeakObjectPtr<ASimulatedActor>>* Of = !bHides || Destroyed.Contains(Entity) ? nullptr : Its.From == Placed ? &Level : Streams.Find(Its.From);
+		if (Of) // The level's, which nothing makes again as it was: it waits there for this machine to be shown it
 		{
-			const FTrackedActor& Its = It->Value;
-			TMap<uint64, TWeakObjectPtr<ASimulatedActor>>* Of = !bHides || Destroyed.Contains(It->Key) ? nullptr : Its.From == Placed ? &Level : Streams.Find(Its.From);
-			if (Of) // The level's, which nothing makes again as it was: it waits there for this machine to be shown it
-			{
-				Of->Add(Its.Key, Its.Actor);
-			}
-			(Of ? Resting : Gone).Add(Its.Actor);
-			It.RemoveCurrent();
+			Of->Add(Its.Key, Its.Actor);
 		}
-		else It->Value.bSeen = false;
+		(Of ? Resting : Gone).Add(Its.Actor);
+		Slots[Slot] = {};
+		SlotOf.Remove(Entity);
 	}
 	Api = nullptr;
 	Match = nullptr;
 
 	// From here the game's own code runs, which reads every Actor as the match has it and may stop the match
-	for (int32 i = 0; i < New.Num(); i++)
+	const auto Finish = [&](uint32 Slot)
 	{
-		ASimulatedActor* Actor = New[i];
+		ASimulatedActor* Actor = Slots[Slot].Actor.Get();
+		Slots[Slot].bNew = false;
+		if (!Actor)
+		{
+			return; // Another's beginning destroyed it
+		}
+		const FOn* On = Ons.Find(Slot);
+		const TWeakObjectPtr<ASimulatedActor> To = On ? Slots[On->Slot].Actor : nullptr;
 		TArray<FEarly> Values;
 		TArray<FArrives> Its;
 		TArray<FLate> Pointed;
-		Early.RemoveAndCopyValue(Actor, Values);
-		Arrives.RemoveAndCopyValue(Actor, Its);
-		Points.RemoveAndCopyValue(Actor, Pointed);
-		if (Values.Num() || Its.Num() || Pointed.Num() || Lacks[i].Num())
+		TArray<UClass*> Lacked;
+		Early.RemoveAndCopyValue(Slot, Values);
+		Arrives.RemoveAndCopyValue(Slot, Its);
+		Points.RemoveAndCopyValue(Slot, Pointed);
+		Lacks.RemoveAndCopyValue(Slot, Lacked);
+		if (Values.Num() || Its.Num() || Pointed.Num() || Lacked.Num() || To.IsValid())
 		{
-			Actor->Arrive = [Actor, Values = MoveTemp(Values), Its = MoveTemp(Its), Pointed = MoveTemp(Pointed), Lacked = MoveTemp(Lacks[i])]
+			Actor->Arrive = [Actor, To, At = On ? On->At : FTransform::Identity, Values = MoveTemp(Values), Its = MoveTemp(Its), Pointed = MoveTemp(Pointed), Lacked = MoveTemp(Lacked)]
 			{
+				if (To.IsValid())
+				{
+					PutOn(Actor, To.Get(), At);
+				}
 				for (const FArrives& One : Its)
 				{
 					if (UPurrWheelComponent* Wheel = WheelNamed(Actor, One.Which))
 					{
 						Wheel->Birth = One.Entity.Birth;
 						Wheel->Lineage = One.Entity.Lineage;
-						Wheel->Show(One.Is);
+						Wheel->Shown = One.Is;
+						Wheel->Show();
 					}
 				}
 				Point(Pointed);
@@ -1502,8 +1728,31 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		}
 		Actor->FinishSpawning(Actor->GetActorTransform(), true, nullptr, ESpawnActorScaleMethod::OverrideRootScale);
 		Still(Actor);
+		Quiet(Actor);
+	};
+	for (const uint32 First : New)
+	{
+		TArray<uint32, TInlineAllocator<4>> Chain; // What it's on begins before it, so that it's there as it begins
+		for (uint32 Slot = First; Slot != PURR_UNREAL_NONE && Slots[Slot].bNew; Slot = Ons.Contains(Slot) ? Ons[Slot].Slot : PURR_UNREAL_NONE)
+		{
+			Chain.Add(Slot);
+		}
+		while (Chain.Num())
+		{
+			Finish(Chain.Pop());
+		}
+	}
+	for (const uint32 Slot : Moved)
+	{
+		const FOn* On = Ons.Find(Slot);
+		ASimulatedActor* Actor = On ? Slots[Slot].Actor.Get() : nullptr;
+		if (ASimulatedActor* To = Actor ? Slots[On->Slot].Actor.Get() : nullptr)
+		{
+			PutOn(Actor, To, On->At);
+		}
 	}
 	Point(Given);
+	FPurrAnimators::Show(Plays);
 	for (const FCall& Call : Calls)
 	{
 		if (UObject* By = Call.bStatic ? Call.Class->GetDefaultObject() : AsOne(Call.Actor.Get(), Call.Class))

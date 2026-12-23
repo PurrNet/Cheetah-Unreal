@@ -10,93 +10,23 @@
 
 void FPurrMirror::LearnHides(TConstArrayView<FString> Lines)
 {
-	Hides.Reset();
 	bHides = Lines.Contains(TEXT("hides"));
-	bLookAgain = bHides;
+	bUnclaimed = true; // Another build may hide where the last didn't
 	DestroyedEvent = bHides ? Api->type(Match, "Destroyed") : 0;
-	for (const FClass& Class : Classes)
+	for (FClass& Class : Classes)
 	{
-		if (!bHides || !Lines.Contains(TEXT("hides\t") + Purr::CodeName(*Class.Class)))
-		{
-			continue;
-		}
-		FHides& One = Hides.Add_GetRef({ Class.Class, Class.Type });
-		for (const FStep& Step : Class.Steps)
-		{
-			One.Has.Add(Step.Property);
-		}
+		Class.bHides = bHides && Lines.Contains(TEXT("hides\t") + Purr::CodeName(*Class.Class));
 	}
 }
 
 // A component this machine isn't shown has what its class or its Blueprint gives it, and nothing the match last had
-void FPurrMirror::LookForHidden(TConstArrayView<FPurrEntity> Fresh)
+void FPurrMirror::Unshow(const FClass& Class, USimulatedComponent* Part)
 {
-	TArray<FPurrEntity> All;
-	if (bLookAgain)
+	Part->bUnseen = true;
+	for (const FStep& Step : Class.Steps)
 	{
-		Actors.GenerateKeyArray(All);
-		Fresh = All;
-		bLookAgain = false;
+		Step.Property->CopyCompleteValue_InContainer(Part, Part->GetArchetype());
 	}
-	for (FHides& One : Hides)
-	{
-		TSet<FPurrEntity> Has;
-		purr_unreal_rows Section;
-		if (Api->rows(Match, One.Type, &Section))
-		{
-			Has.Reserve(int32(Section.count));
-			for (uint32 k = 0; k < Section.count; k++)
-			{
-				uint32 Row;
-				purr_unreal_entity Entity;
-				FMemory::Memcpy(&Row, Section.rows + SIZE_T(k) * sizeof Row, sizeof Row);
-				if (Api->entity(Match, Row, &Entity))
-				{
-					Has.Add({ Entity.birth, Entity.lineage });
-				}
-			}
-		}
-		auto Mark = [&](const FPurrEntity& Entity, bool bUnseen)
-		{
-			const ASimulatedActor* Actor = Find(Entity);
-			USimulatedComponent* Part = Actor ? Cast<USimulatedComponent>(Actor->FindComponentByClass(One.Class)) : nullptr;
-			if (!Part)
-			{
-				return;
-			}
-			Part->bUnseen = bUnseen;
-			for (const FProperty* Each : bUnseen ? One.Has : TArray<const FProperty*>())
-			{
-				Each->CopyCompleteValue_InContainer(Part, Part->GetArchetype());
-			}
-		};
-		for (const FPurrEntity& Entity : One.Of)
-		{
-			if (!Has.Contains(Entity)) Mark(Entity, true);
-		}
-		for (const FPurrEntity& Entity : Has)
-		{
-			if (!One.Of.Contains(Entity)) Mark(Entity, false);
-		}
-		for (const FPurrEntity& Entity : Fresh)
-		{
-			if (!Has.Contains(Entity)) Mark(Entity, true);
-		}
-		One.Of = MoveTemp(Has);
-	}
-}
-
-TArray<UClass*> FPurrMirror::LackedBy(const FPurrEntity& Entity) const
-{
-	TArray<UClass*> Lacks;
-	for (const FHides& One : Hides)
-	{
-		if (!One.Of.Contains(Entity))
-		{
-			Lacks.Add(One.Class);
-		}
-	}
-	return Lacks;
 }
 
 // At rest, one draws, collides, sounds and ticks nothing, nor do those attached to it that aren't simulated themselves
@@ -124,20 +54,25 @@ void FPurrMirror::Rest(ASimulatedActor* Actor, bool bRest)
 			One->RegisterAllComponents();
 			continue;
 		}
-		if (One->IsActorTickEnabled())
-		{
-			Actor->Paused.Add(One);
-			One->SetActorTickEnabled(false);
-		}
+		Actor->Paused.Add({ One, One->IsActorTickEnabled(), One->PrimaryActorTick.bStartWithTickEnabled != 0, One->PrimaryActorTick.IsTickFunctionRegistered() });
+		One->SetActorTickEnabled(false);
+		One->PrimaryActorTick.bStartWithTickEnabled = false; // It may begin to play while it rests, which would have it tick
 		One->UnregisterAllComponents();
 	}
 	if (!bRest)
 	{
-		for (const TWeakObjectPtr<AActor>& One : Actor->Paused)
+		for (const ASimulatedActor::FPaused& Was : Actor->Paused)
 		{
-			if (AActor* Ticked = One.Get())
+			AActor* One = Was.Actor.Get();
+			if (!One)
 			{
-				Ticked->SetActorTickEnabled(true);
+				continue;
+			}
+			One->PrimaryActorTick.bStartWithTickEnabled = Was.bStarts;
+			const bool bBegins = !Was.bBegan && Was.bStarts && One->PrimaryActorTick.IsTickFunctionRegistered();
+			if (Was.bTicked || (bBegins && !(One == Actor && Actor->bIdle)))
+			{
+				One->SetActorTickEnabled(true);
 			}
 		}
 		Actor->Paused.Reset();

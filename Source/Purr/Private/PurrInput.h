@@ -52,6 +52,12 @@ private:
 	FSentCamera Camera; // The last there was
 	uint32 CameraType = PURR_UNREAL_NONE;
 	uint32 ScreenType = PURR_UNREAL_NONE, Mouse = PURR_UNREAL_NONE, Pointing = PURR_UNREAL_NONE, Size = PURR_UNREAL_NONE, Control = PURR_UNREAL_NONE; // UnrealScreen's fields
+	struct FFinger
+	{
+		uint32 Held = PURR_UNREAL_NONE, At = PURR_UNREAL_NONE; // Where each goes in it
+		bool bHeld = false; // At any time since the last tick, so no tap is lost
+	};
+	FFinger Fingers[PURR_UNREAL_TOUCHES];
 
 	TArray<FAction> Actions;
 	uint64 Build = 0;

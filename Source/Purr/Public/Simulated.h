@@ -196,6 +196,17 @@ struct FPlayerCamera
 	static FPlayerCamera Of(FPlayerID Player) { return Purr::Outside<FPlayerCamera>(TEXT("FPlayerCamera::Of")); }
 };
 
+/** Who a trace or an overlap of the match's passes by: an Actor, {this, Mate}, a TArray of Actors, or nullptr. */
+struct FActorsToIgnore
+{
+	FActorsToIgnore() {}
+	FActorsToIgnore(TYPE_OF_NULLPTR) {}
+	FActorsToIgnore(const AActor* Actor) {}
+	FActorsToIgnore(std::initializer_list<const AActor*> Actors) {}
+	template <typename T> FActorsToIgnore(const TObjectPtr<T>& Actor) : FActorsToIgnore(static_cast<const AActor*>(Actor.Get())) {}
+	template <typename T> FActorsToIgnore(const TArray<T>& Actors) {}
+};
+
 /**
  * The match's collision as a player saw it: FMatchRewind Past; if (Match::Rewind(Past) && Past.LineTrace(Hit, From, To, this)) ...
  * Its traces and overlaps are Match's own. What has a Purr Body with Rewind ticked is where it was, and the rest where it
@@ -206,25 +217,25 @@ struct FMatchRewind
 {
 	GENERATED_BODY()
 
-	bool LineTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTrace")); }
-	bool SphereTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTrace")); }
-	bool BoxTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTrace")); }
-	bool CapsuleTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTrace")); }
-	bool LineTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTraceMulti")); }
-	bool SphereTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTraceMulti")); }
-	bool BoxTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTraceMulti")); }
-	bool CapsuleTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTraceMulti")); }
-	bool LineTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTraceForObjects")); }
-	bool SphereTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTraceForObjects")); }
-	bool BoxTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTraceForObjects")); }
-	bool CapsuleTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTraceForObjects")); }
-	bool LineTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTraceMultiForObjects")); }
-	bool SphereTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTraceMultiForObjects")); }
-	bool BoxTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTraceMultiForObjects")); }
-	bool CapsuleTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTraceMultiForObjects")); }
-	template <typename T> bool SphereOverlapActors(TArray<T>& Found, const FVector& Location, float Radius, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereOverlapActors")); }
-	template <typename T> bool BoxOverlapActors(TArray<T>& Found, const FVector& Location, const FVector& Extent, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxOverlapActors")); }
-	template <typename T> bool CapsuleOverlapActors(TArray<T>& Found, const FVector& Location, float Radius, float HalfHeight, const AActor* Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleOverlapActors")); }
+	bool LineTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTrace")); }
+	bool SphereTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTrace")); }
+	bool BoxTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTrace")); }
+	bool CapsuleTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTrace")); }
+	bool LineTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTraceMulti")); }
+	bool SphereTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTraceMulti")); }
+	bool BoxTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTraceMulti")); }
+	bool CapsuleTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTraceMulti")); }
+	bool LineTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTraceForObjects")); }
+	bool SphereTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTraceForObjects")); }
+	bool BoxTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTraceForObjects")); }
+	bool CapsuleTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTraceForObjects")); }
+	bool LineTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::LineTraceMultiForObjects")); }
+	bool SphereTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereTraceMultiForObjects")); }
+	bool BoxTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxTraceMultiForObjects")); }
+	bool CapsuleTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleTraceMultiForObjects")); }
+	template <typename T> bool SphereOverlapActors(TArray<T>& Found, const FVector& Location, float Radius, const FActorsToIgnore& Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::SphereOverlapActors")); }
+	template <typename T> bool BoxOverlapActors(TArray<T>& Found, const FVector& Location, const FVector& Extent, const FActorsToIgnore& Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::BoxOverlapActors")); }
+	template <typename T> bool CapsuleOverlapActors(TArray<T>& Found, const FVector& Location, float Radius, float HalfHeight, const FActorsToIgnore& Ignore = nullptr) const { return Purr::Outside<bool>(TEXT("FMatchRewind::CapsuleOverlapActors")); }
 };
 
 /** What FMatchNavMesh::FindPath found. */
@@ -412,6 +423,25 @@ struct FHit : public FMatchEvent
 	/** How fast they closed on each other there, in centimeters a second. */
 	UPROPERTY(BlueprintReadOnly, Category = "Hit")
 	float Speed = 0;
+};
+
+/** ON(ConstraintBroken): a Physics Constraint of the level that held this Actor broke, as its Linear or Angular Breakable says. Both of the two it held hear of it. */
+USTRUCT(BlueprintType)
+struct FConstraintBroken : public FMatchEvent
+{
+	GENERATED_BODY()
+
+	/** What it was held to. Nothing where that is the level's own, or is gone. */
+	UPROPERTY(BlueprintReadOnly, Category = "Constraint Broken")
+	TObjectPtr<ASimulatedActor> Other;
+
+	/** What the constraint held this Actor by in the step it broke in, in the units of its Linear Break Threshold. */
+	UPROPERTY(BlueprintReadOnly, Category = "Constraint Broken")
+	FVector Force = FVector::ZeroVector;
+
+	/** ...and of its Angular Break Threshold. */
+	UPROPERTY(BlueprintReadOnly, Category = "Constraint Broken")
+	FVector Torque = FVector::ZeroVector;
 };
 
 /** What Match::MoveCapsule met. */
@@ -611,6 +641,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
 	void RemoveOwnership() { Purr::OnlySimulated(TEXT("RemoveOwnership")); }
 
+	/** Destroys it in so many seconds of the match's, 0 for never. Its class's own is Initial Life Span. Simulated code only. */
+	virtual void SetLifeSpan(float InLifespan) override;
+	/** The seconds of the match's it has left, 0 where it has no end. Simulated code only. */
+	virtual float GetLifeSpan() const override { return Purr::Outside<float>(TEXT("GetLifeSpan")); }
+
+	using AActor::GetAttachedActors;
+	/** What's attached to it, of the class it's asked for: TArray<AHero*> Riders; GetAttachedActors(Riders). In simulated code and in this machine's own. */
+	template <typename T>
+	void GetAttachedActors(TArray<T>& Found, bool bResetArray = true, bool bRecursivelyIncludeAttachedActors = false) const
+	{
+		TArray<AActor*> All;
+		AActor::GetAttachedActors(All, true, bRecursivelyIncludeAttachedActors);
+		if (bResetArray) Found.Reset();
+		for (AActor* One : All)
+			if (auto* Of = Cast<std::remove_pointer_t<decltype(ToRawPtr(DeclVal<T&>()))>>(One)) Found.AddUnique(Of);
+	}
+
 	/**
 	 * Sends one of this Actor's COMMAND methods to the match, which runs it on every machine: from a button, an input
 	 * event, or anything else of this machine's. Hero->SendCommand<&AHero::Restart>(5). One WithSender isn't given who:
@@ -652,6 +699,9 @@ public:
 
 	virtual void PreInitializeComponents() override;
 
+protected:
+	virtual void RegisterActorTickFunctions(bool bRegister) override;
+
 private:
 	// What a Blueprint's event with a Match Command node is made of (K2Node_MatchCommand.cpp)
 	UFUNCTION(BlueprintCallable, CustomThunk, Category = "Cheetah", meta = (BlueprintInternalUseOnly = "true", CustomStructureParam = "Value"))
@@ -666,8 +716,14 @@ private:
 	friend void Purr::SendNamed(const ASimulatedActor& To, const FString& Name, TConstArrayView<Purr::FArgument> Arguments);
 	uint64 Birth = 0, Lineage = 0; // The entity it shows
 	bool bMine = false;
+	bool bIdle = false; // It has no Tick (FPurrMirror::Quiet)
 	bool bResting = false; // The level's, while this machine isn't shown it (PurrUnseen.cpp)
-	TArray<TWeakObjectPtr<AActor>> Paused; // ...and what of it ticked until then
+	struct FPaused
+	{
+		TWeakObjectPtr<AActor> Actor;
+		bool bTicked, bStarts, bBegan; // It ticked, it ticks from when it begins to play, and it had begun to
+	};
+	TArray<FPaused> Paused; // ...and what rests with it, as it was
 	TFunction<void()> Arrive; // Its Blueprint's components, as the match has them, once it has them and before any BeginPlay
 };
 
@@ -717,6 +773,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void RegisterComponentTickFunctions(bool bRegister) override;
 
 private:
 	UFUNCTION(BlueprintCallable, CustomThunk, Category = "Cheetah", meta = (BlueprintInternalUseOnly = "true", CustomStructureParam = "Value"))
@@ -728,6 +785,7 @@ private:
 	friend class FPurrMirror;
 	friend class ASimulatedActor;
 	bool bUnseen = false; // This machine isn't shown it, and it has its class's own values
+	bool bIdle = false; // It has no Tick
 };
 
 /**
@@ -909,6 +967,8 @@ namespace Match
 	inline float UnscaledDeltaTime() { return Purr::Outside<float>(TEXT("Match::UnscaledDeltaTime")); }
 	/** Seconds since the match began, whatever the time scale was. */
 	inline float UnscaledTime() { return Purr::Outside<float>(TEXT("Match::UnscaledTime")); }
+	/** Seconds of Match::Time() since simulated code last opened a level, or since the match began. */
+	inline float TimeSinceLevelLoad() { return Purr::Outside<float>(TEXT("Match::TimeSinceLevelLoad")); }
 	/** The tick's own length, as UnscaledDeltaTime. */
 	inline float Dt() { return Purr::Outside<float>(TEXT("Match::Dt")); }
 	/** The ticks' own seconds, as UnscaledTime. */
@@ -937,22 +997,22 @@ namespace Match
 	 * The first of the match's collision from Start to End that blocks Channel. Where it met is in Hit's ImpactPoint,
 	 * ImpactNormal, Location, Distance and Time, and GetActor() is nothing for scenery.
 	 */
-	inline bool LineTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	inline bool LineTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
 	{
 		return Purr::Outside<bool>(TEXT("Match::LineTrace"));
 	}
 	/** ...of a ball that goes there. */
-	inline bool SphereTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	inline bool SphereTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
 	{
 		return Purr::Outside<bool>(TEXT("Match::SphereTrace"));
 	}
 	/** ...of a box that goes there, turned so. HalfSize is half its size. */
-	inline bool BoxTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	inline bool BoxTrace(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
 	{
 		return Purr::Outside<bool>(TEXT("Match::BoxTrace"));
 	}
 	/** ...of an upright capsule that goes there. HalfHeight is with its round ends. */
-	inline bool CapsuleTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	inline bool CapsuleTrace(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
 	{
 		return Purr::Outside<bool>(TEXT("Match::CapsuleTrace"));
 	}
@@ -961,22 +1021,22 @@ namespace Match
 	 * What overlaps Channel from Start to End, nearest first, up to the first that blocks it, which is last. Says whether
 	 * something blocked it: Hits may have what it only overlapped, its bBlockingHit false, when nothing did.
 	 */
-	inline bool LineTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	inline bool LineTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
 	{
 		return Purr::Outside<bool>(TEXT("Match::LineTraceMulti"));
 	}
 	/** ...of a ball that goes there. */
-	inline bool SphereTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	inline bool SphereTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
 	{
 		return Purr::Outside<bool>(TEXT("Match::SphereTraceMulti"));
 	}
 	/** ...of a box that goes there, turned so. HalfSize is half its size. */
-	inline bool BoxTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	inline bool BoxTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
 	{
 		return Purr::Outside<bool>(TEXT("Match::BoxTraceMulti"));
 	}
 	/** ...of an upright capsule that goes there. HalfHeight is with its round ends. */
-	inline bool CapsuleTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const AActor* Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
+	inline bool CapsuleTraceMulti(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FActorsToIgnore& Ignore = nullptr, ECollisionChannel Channel = ECC_Visibility)
 	{
 		return Purr::Outside<bool>(TEXT("Match::CapsuleTraceMulti"));
 	}
@@ -985,43 +1045,43 @@ namespace Match
 	 * The first of these kinds of object from Start to End, whatever it answers to a channel: ECC_Pawn,
 	 * ECC_TO_BITFIELD(ECC_Pawn) | ECC_TO_BITFIELD(ECC_Vehicle), or FCollisionObjectQueryParams::AllDynamicObjects.
 	 */
-	inline bool LineTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	inline bool LineTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr)
 	{
 		return Purr::Outside<bool>(TEXT("Match::LineTraceForObjects"));
 	}
 	/** ...of a ball that goes there. */
-	inline bool SphereTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	inline bool SphereTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr)
 	{
 		return Purr::Outside<bool>(TEXT("Match::SphereTraceForObjects"));
 	}
 	/** ...of a box that goes there, turned so. HalfSize is half its size. */
-	inline bool BoxTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	inline bool BoxTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr)
 	{
 		return Purr::Outside<bool>(TEXT("Match::BoxTraceForObjects"));
 	}
 	/** ...of an upright capsule that goes there. HalfHeight is with its round ends. */
-	inline bool CapsuleTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	inline bool CapsuleTraceForObjects(FHitResult& Hit, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr)
 	{
 		return Purr::Outside<bool>(TEXT("Match::CapsuleTraceForObjects"));
 	}
 
 	/** Each of these kinds of object from Start to End, nearest first. */
-	inline bool LineTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	inline bool LineTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr)
 	{
 		return Purr::Outside<bool>(TEXT("Match::LineTraceMultiForObjects"));
 	}
 	/** ...of a ball that goes there. */
-	inline bool SphereTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	inline bool SphereTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr)
 	{
 		return Purr::Outside<bool>(TEXT("Match::SphereTraceMultiForObjects"));
 	}
 	/** ...of a box that goes there, turned so. HalfSize is half its size. */
-	inline bool BoxTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	inline bool BoxTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, const FVector& HalfSize, const FRotator& Orientation, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr)
 	{
 		return Purr::Outside<bool>(TEXT("Match::BoxTraceMultiForObjects"));
 	}
 	/** ...of an upright capsule that goes there. HalfHeight is with its round ends. */
-	inline bool CapsuleTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const AActor* Ignore = nullptr)
+	inline bool CapsuleTraceMultiForObjects(TArray<FHitResult>& Hits, const FVector& Start, const FVector& End, float Radius, float HalfHeight, const FCollisionObjectQueryParams& Objects, const FActorsToIgnore& Ignore = nullptr)
 	{
 		return Purr::Outside<bool>(TEXT("Match::CapsuleTraceMultiForObjects"));
 	}
@@ -1032,19 +1092,19 @@ namespace Match
 	 * once, in an order that is the same on every machine and isn't by how near it is. Passes by Ignore.
 	 */
 	template <typename T>
-	bool SphereOverlapActors(TArray<T>& Found, const FVector& Location, float Radius, const AActor* Ignore = nullptr)
+	bool SphereOverlapActors(TArray<T>& Found, const FVector& Location, float Radius, const FActorsToIgnore& Ignore = nullptr)
 	{
 		return Purr::Outside<bool>(TEXT("Match::SphereOverlapActors"));
 	}
 	/** ...a box along the world's axes meets. Extent is half its size. */
 	template <typename T>
-	bool BoxOverlapActors(TArray<T>& Found, const FVector& Location, const FVector& Extent, const AActor* Ignore = nullptr)
+	bool BoxOverlapActors(TArray<T>& Found, const FVector& Location, const FVector& Extent, const FActorsToIgnore& Ignore = nullptr)
 	{
 		return Purr::Outside<bool>(TEXT("Match::BoxOverlapActors"));
 	}
 	/** ...an upright capsule meets. HalfHeight is with its round ends. */
 	template <typename T>
-	bool CapsuleOverlapActors(TArray<T>& Found, const FVector& Location, float Radius, float HalfHeight, const AActor* Ignore = nullptr)
+	bool CapsuleOverlapActors(TArray<T>& Found, const FVector& Location, float Radius, float HalfHeight, const FActorsToIgnore& Ignore = nullptr)
 	{
 		return Purr::Outside<bool>(TEXT("Match::CapsuleOverlapActors"));
 	}
@@ -1179,6 +1239,11 @@ namespace Input
 	inline bool GetHitResultAtScreenPosition(const FVector2D& ScreenPosition, ECollisionChannel Channel, bool bTraceComplex, FHitResult& Hit) { return Purr::Outside<bool>(TEXT("Input::GetHitResultAtScreenPosition")); }
 	inline bool GetMousePosition(float& LocationX, float& LocationY) { return Purr::Outside<bool>(TEXT("Input::GetMousePosition")); }
 	inline bool GetMousePosition(double& LocationX, double& LocationY) { return Purr::Outside<bool>(TEXT("Input::GetMousePosition")); }
+	/** Where a finger is on the screen, or last was, and whether it's down. Pressed and let go are the keys EKeys::TouchKeys[ETouchIndex::Touch1]. */
+	inline void GetInputTouchState(ETouchIndex::Type FingerIndex, float& LocationX, float& LocationY, bool& bIsCurrentlyPressed) { Purr::OnlySimulated(TEXT("Input::GetInputTouchState")); }
+	inline void GetInputTouchState(ETouchIndex::Type FingerIndex, double& LocationX, double& LocationY, bool& bIsCurrentlyPressed) { Purr::OnlySimulated(TEXT("Input::GetInputTouchState")); }
+	/** The first of the match's collision under a finger that's down. */
+	inline bool GetHitResultUnderFinger(ETouchIndex::Type FingerIndex, ECollisionChannel Channel, bool bTraceComplex, FHitResult& Hit) { return Purr::Outside<bool>(TEXT("Input::GetHitResultUnderFinger")); }
 	inline void GetViewportSize(int32& SizeX, int32& SizeY) { Purr::OnlySimulated(TEXT("Input::GetViewportSize")); }
 	/** Where the camera is, and the way it looks. */
 	inline void GetPlayerViewPoint(FVector& Location, FRotator& Rotation) { Purr::OnlySimulated(TEXT("Input::GetPlayerViewPoint")); }

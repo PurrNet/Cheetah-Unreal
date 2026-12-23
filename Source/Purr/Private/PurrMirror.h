@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "PurrAnimatorsShown.h"
 #include "PurrMatch.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/StructOnScope.h"
@@ -9,11 +10,13 @@
 class ASimulatedActor;
 class FObjectPropertyBase;
 class UPurrWheelComponent;
+class USimulatedComponent;
 namespace Purr { struct FWheelState; }
 
 /**
  * The match's simulated Actors as Unreal's: one spawned for each entity of a simulated class (or the level's own, for
- * what the level put there), its UPROPERTYs and place the match's each frame, destroyed as the entity goes.
+ * what the level put there), its UPROPERTYs and place the match's, destroyed as the entity goes. An Actor is written
+ * where the match changed it, and otherwise not looked at (purr_unreal.h, "Showing classes").
  */
 class FPurrMirror
 {
@@ -22,19 +25,24 @@ public:
 	FPurrMirror(UWorld* InWorld, const FString& InFolder);
 	~FPurrMirror();
 
-	/** Whether this frame's entities show anything. Place: an entity's, by its row. */
-	void Update(const purr_unreal_api& Api, purr_unreal_match* Match, TFunctionRef<bool(const FPurrEntity&)> IsLive,
-		TFunctionRef<bool(uint32, FTransform&)> Place);
+	/** What of this frame is other than the last's, on its Actors. Place: an entity's, by its row. */
+	void Update(const purr_unreal_api& Api, purr_unreal_match* Match, TFunctionRef<bool(uint32, FTransform&)> Place);
 
 	/** The bytes of a UPROPERTY, as purr/embed.h's purr_embed_match_field takes them, and where they go. False: Why, or nothing where it isn't the match's. */
-	bool Give(const purr_unreal_api& InApi, const purr_unreal_match* InMatch, const UObject& Of, const FProperty& Property, TFunctionRef<bool(uint32, uint32, const FPurrEntity&, TConstArrayView<uint8>)> To, FString& Why);
+	bool Give(const purr_unreal_api& InApi, purr_unreal_match* InMatch, const UObject& Of, const FProperty& Property, TFunctionRef<bool(uint32, uint32, const FPurrEntity&, TConstArrayView<uint8>)> To, FString& Why);
 
-	ASimulatedActor* Find(const FPurrEntity& Entity) const { return Actors.FindRef(Entity).Actor.Get(); }
+	ASimulatedActor* Find(const FPurrEntity& Entity) const
+	{
+		const uint32* Slot = SlotOf.Find(Entity);
+		return Slot ? Slots[*Slot].Actor.Get() : nullptr;
+	}
 
 	/** A streamed level Unreal has shown: the next Update finds the Actors of its scene among Shown (notes/unreal/scene-loads.md). */
 	void StreamShown(int32 Stream, const ULevel& Shown);
 	/** Unreal let go of it: its scene's Actors wait for it again. */
 	void StreamGone(int32 Stream) { Streams.Remove(Stream); }
+	/** Another match begins in this level: its Actors show that one's. */
+	void Again();
 
 private:
 	FString Folder; // The build's
@@ -48,6 +56,7 @@ private:
 		UClass* Class;
 		uint32 Type;
 		TArray<FStep> Steps;
+		bool bHides = false; // A component some players may not be shown
 	};
 
 	struct FHeard // A UFUNCTION that hears an event on this machine: ON(Damage, Local), ON_CHANGED(Hp, Local)
@@ -81,7 +90,6 @@ private:
 		TWeakObjectPtr<UPurrWheelComponent> Wheel; // None until its Actor's Blueprint has made it
 		TWeakObjectPtr<ASimulatedActor> Car;
 		uint64 Which = 0;
-		bool bSeen = false;
 	};
 	struct FWheelStep // A value of a row, and where Purr::FWheelState has it
 	{
@@ -95,12 +103,15 @@ private:
 		uint64 Which;
 	};
 
-	void Learn(const purr_unreal_api& Api, const purr_unreal_match* Match);
+	void Learn(const purr_unreal_api& Api, purr_unreal_match* Match);
 	void LearnWheels();
 	static void ReadWheel(Purr::FWheelState& To, const uint8* From, const TArray<FWheelStep>& Steps);
 	static void Point(const TArray<FLate>& At);
+	const FTrackedWheel* WheelOf(const FPurrEntity& Entity) const;
 	void Replaced(const TMap<UObject*, UObject*>& By);
 	void LearnCommands(TConstArrayView<FString> Lines) const;
+	bool IsIdle(const UClass* Class);
+	void Quiet(ASimulatedActor* Actor);
 	TArray<FStep> StepsOf(const UStruct* Type, uint32 Id) const;
 	bool Write(const FProperty* Property, const void* From, uint8* To, uint32 Size, uint32 ElementSize, TArray<TArray<uint8>>& Entries, uint32 KeySize = 0);
 	void Copy(const FProperty* Property, void* To, const uint8* From, uint32 Size, uint32 ElementSize, uint32 KeySize = 0);
@@ -110,18 +121,11 @@ private:
 	const TArray<FStep>& StepsOfStruct(const UScriptStruct* Struct);
 
 	// What this machine isn't shown (PurrUnseen.cpp)
-	struct FHides // A component some players may not be shown, and the Actors this machine last had one of
-	{
-		UClass* Class;
-		uint32 Type;
-		TArray<const FProperty*> Has;
-		TSet<FPurrEntity> Of;
-	};
 	void LearnHides(TConstArrayView<FString> Lines);
-	void LookForHidden(TConstArrayView<FPurrEntity> Fresh);
-	/** The components of a new Actor's that this machine isn't shown, marked as it gets them. */
-	TArray<UClass*> LackedBy(const FPurrEntity& Entity) const;
+	static void Unshow(const FClass& Class, USimulatedComponent* Part);
 	static void Rest(ASimulatedActor* Actor, bool bRest);
+
+	FPurrAnimators Animators;
 
 	const purr_unreal_api* Api = nullptr;      // While Update runs
 	const purr_unreal_match* Match = nullptr;
@@ -135,29 +139,32 @@ private:
 	TArray<FShown> ViewCalls;
 	TMap<const UScriptStruct*, TArray<FStep>> Structs;
 	TMap<FString, FString> Owned;              // Our types that are a package's in the match, and "Type.Property": by its names
+	TSet<FString> Idle;                        // The C++ classes that have no Tick
+	TMap<const UClass*, bool> Idles;           // IsIdle, of those asked
 	TMap<uint64, TWeakObjectPtr<ASimulatedActor>> Level; // Those no entity has claimed yet
 	// Each streamed level Unreal shows, by its number, and its Actors no entity has claimed yet. One it doesn't show
 	// keeps its scene's Actors waiting
 	TMap<int32, TMap<uint64, TWeakObjectPtr<ASimulatedActor>>> Streams;
-	struct FTrackedActor
+	bool bUnclaimed = true; // Some may be left in these that nothing has looked at
+	enum : int32 { Spawned = -2, Placed = -1 };
+	struct FSlot // What shows an entity, by the number the bridge gave it for as long as it's there
 	{
 		TWeakObjectPtr<ASimulatedActor> Actor;
-		bool bSeen = false;
+		bool bNew = false; // Still spawning: what its Blueprint gives it isn't there yet
+		bool bGoes = false;
 		int32 From = Spawned; // The streamed level that has it, or one of these
 		uint64 Key = 0;       // Its own there
 	};
-	enum : int32 { Spawned = -2, Placed = -1 };
-	TMap<FPurrEntity, FTrackedActor> Actors;
-	TMap<FPurrEntity, FTrackedWheel> Wheels;
+	TArray<FSlot> Slots;
+	TArray<TWeakObjectPtr<ASimulatedActor>> Stale; // Those the match before this one spawned, which go with the next Update
+	TMap<FPurrEntity, uint32> SlotOf;
+	TArray<FTrackedWheel> Wheels;                // By slot too, for a slot that's a wheel's
+	TMap<FPurrEntity, FTrackedWheel> Coming;     // Of this frame, those whose Actors haven't their components yet
 	uint32 WheelType = PURR_UNREAL_NONE, MarkType = PURR_UNREAL_NONE; // Box3D.Wheel, and which of its Actor's it is
 	uint32 WhichAt = 0;
 	TArray<FWheelStep> WheelSteps, MarkSteps;
-	TArray<FLate>* Late = nullptr;             // Where Copy says them, of what stays where it is
-	const TFunctionRef<bool(const FPurrEntity&)>* Live = nullptr; // While values are written: which entities the match still has
-	bool bHides = false;                // Simulated code hides something, so a level's Actor with no entity may have one yet
-	bool bLookAgain = false;
+	TArray<FLate>* Late = nullptr;               // Where Copy says them, of what stays where it is
+	bool bHides = false;         // Simulated code hides something, so a level's Actor with no entity may have one yet
 	uint32 DestroyedEvent = 0;
-	TArray<FHides> Hides;
-	TSet<FPurrEntity> Destroyed;        // In this frame, by what the match says
-	TArray<int32> SlotOf; // Packet row to this frame's compact Actor list. Clear only the entries used.
+	TSet<FPurrEntity> Destroyed; // In this frame, by what the match says
 };

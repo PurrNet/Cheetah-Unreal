@@ -1,5 +1,6 @@
 #include "PurrBlueprints.h"
 
+#include "Algo/AnyOf.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
@@ -8,16 +9,21 @@
 #include "HAL/FileManager.h"
 #include "Internationalization/Regex.h"
 #include "K2Node_CustomEvent.h"
+#include "K2Node_FunctionEntry.h"
+#include "K2Node_MacroInstance.h"
 #include "K2Node_MatchCommand.h"
 #include "K2Node_MatchEvent.h"
 #include "K2Node_MatchViewCall.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/FileHelper.h"
+#include "Misc/ScopeExit.h"
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
+#include "PurrAnimator.h"
 #include "PurrBody.h"
 #include "PurrWheel.h"
+#include "PurrGraphShown.h"
 #include "PurrGraphWriter.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
@@ -32,7 +38,7 @@ namespace
 
 	UBlueprint* BlueprintOf(const UClass* Class)
 	{
-		return Purr::IsSimulated(Class) ? Cast<UBlueprint>(Class->ClassGeneratedBy) : nullptr;
+		return Purr::IsSimulated(Class) || FPurrBlueprints::IsLibrary(Class) ? Cast<UBlueprint>(Class->ClassGeneratedBy) : nullptr;
 	}
 
 	struct FSimulatedEvent
@@ -145,6 +151,12 @@ namespace
 	}
 }
 
+bool FPurrBlueprints::IsLibrary(const UClass* Class)
+{
+	const UBlueprint* Blueprint = Class ? Cast<UBlueprint>(Class->ClassGeneratedBy) : nullptr;
+	return Blueprint && Blueprint->BlueprintType == BPTYPE_FunctionLibrary;
+}
+
 void FPurrBlueprints::SayOf(const UEdGraphNode* Node, const FString& Why, bool bError)
 {
 	UEdGraphNode* On = const_cast<UEdGraphNode*>(Node);
@@ -171,7 +183,9 @@ void FPurrBlueprints::SayOf(const UEdGraphNode* Node, const FString& Why, bool b
 void FPurrBlueprints::Fail(const UEdGraphNode* Node, const FString& Why) const
 {
 	bFailed = true;
-	SayOf(Node, Why, true);
+	const UEdGraphNode* Drawn = FPurrGraphWriter::Real(Node); // One of Unreal's own macros is said on the node that is one
+	SayOf(Drawn, Drawn == Node || !Drawn->IsA<UK2Node_MacroInstance>() ? Why
+		: FString::Printf(TEXT("Its '%s': %s"), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString(), *Why), true);
 }
 
 bool FPurrBlueprints::Say(const FString& Whole) const
@@ -181,7 +195,7 @@ bool FPurrBlueprints::Say(const FString& Whole) const
 	FRegexMatcher Found(Form, Whole);
 	const FNodes* Nodes = Found.FindNext() ? Written.Find(Found.GetCaptureGroup(1)) : nullptr;
 	const int32 Line = Nodes ? FCString::Atoi(*Found.GetCaptureGroup(2)) - 1 : INDEX_NONE;
-	const UEdGraphNode* Node = Nodes && Nodes->IsValidIndex(Line) ? (*Nodes)[Line].Get() : nullptr;
+	const UEdGraphNode* Node = Nodes && Nodes->IsValidIndex(Line) ? (*Nodes)[Line].Node.Get() : nullptr;
 	if (!Node)
 	{
 		return false;
@@ -192,8 +206,19 @@ bool FPurrBlueprints::Say(const FString& Whole) const
 	{
 		return true; // An output with no wire, which is nothing to mend in a graph
 	}
+	const FString& Own = (*Nodes)[Line].Why;
+	if (bError && !Own.IsEmpty() && Why.RemoveFromStart(TEXT("PUE0006: ")))
+	{
+		SayOf(Node, TEXT("PUE0006: ") + Own, true);
+		return true;
+	}
 	TArray<FString> Lines;
 	Whole.ParseIntoArrayLines(Lines);
+	FString Bar, Drawn;
+	if (Why.StartsWith(TEXT("PUE0000: ")) && Lines.IsValidIndex(1) && Lines[1].Split(TEXT("| "), &Bar, &Drawn))
+	{
+		Why += LINE_TERMINATOR + Drawn.TrimStartAndEnd(); // The line to report
+	}
 	for (FString& More : Lines) // The C++ it was written as says nothing to who drew it
 	{
 		More.TrimStartInline();
@@ -244,6 +269,32 @@ void FPurrBlueprints::Need(const UClass* Class, FName Function, const UEdGraphNo
 			return;
 		}
 	}
+}
+
+bool FPurrBlueprints::Has(const UClass* Class, FName Function) const
+{
+	const UBlueprint* Blueprint = BlueprintOf(Class);
+	return Blueprint && (FindFunction(Blueprint, Function) || FindEvent(Blueprint, Function));
+}
+
+const UEdGraphNode* FPurrBlueprints::EntryOf(const UClass* Class, FName Function)
+{
+	const UBlueprint* Blueprint = BlueprintOf(Class);
+	const UEdGraph* Graph = Blueprint ? FindFunction(Blueprint, Function) : nullptr;
+	const TObjectPtr<UEdGraphNode>* Entry = Graph ? Graph->Nodes.FindByPredicate([](const UEdGraphNode* Node) { return Cast<UK2Node_FunctionEntry>(Node) != nullptr; }) : nullptr;
+	return Entry ? Entry->Get() : Blueprint ? FindEvent(Blueprint, Function) : nullptr;
+}
+
+FPurrBlueprints::ERuns FPurrBlueprints::WhoRuns(const UClass* Class, const UEdGraphNode* Event) const
+{
+	if (const UK2Node_MatchEvent* Heard = Cast<UK2Node_MatchEvent>(Event))
+	{
+		return Heard->bLocal ? ERuns::Machine : ERuns::Match;
+	}
+	const FName Name = CastChecked<UK2Node_Event>(Event)->GetFunctionName();
+	const bool bMatch = Known.Contains({ Class, Name }) || Algo::AnyOf(SimulatedEvents, [Name](const FSimulatedEvent& Is) { return Name == Is.Name; });
+	const UK2Node_MatchCommand* Asks = UK2Node_MatchCommand::Of(Event);
+	return bMatch ? ERuns::Match : Asks && !Asks->bLocal ? ERuns::Sent : ERuns::Machine;
 }
 
 void FPurrBlueprints::AddHeld(const UStruct* Type, const void* In)
@@ -391,10 +442,10 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 {
 	const UClass* Own = Class.Blueprint->GeneratedClass;
 	FString Out;
-	auto Put = [&](const FString& Line, const UEdGraphNode* Node = nullptr)
+	auto Put = [&](const FString& Line, const UEdGraphNode* Node = nullptr, const FString& Why = FString())
 	{
 		Out += Line + TEXT("\n");
-		Nodes.Add(Node);
+		Nodes.Add({ Node, Why });
 	};
 	Put(FString::Printf(TEXT("// Generated from the Blueprint %s by the Cheetah plugin. Do not edit: edit the Blueprint."), *Class.Blueprint->GetPathName()));
 	Put(FString::Printf(TEXT("UCLASS() class %s : public %s"), *Purr::CodeName(*Own), *Purr::CodeName(*Own->GetSuperClass())));
@@ -416,6 +467,18 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 	{
 		Put(TEXT("	UPROPERTY() FMatchTask ") + Wait + TEXT(";"));
 	}
+	TArray<FString> Timers = Class.Timers.Array();
+	Timers.Sort();
+	for (const FString& Timer : Timers)
+	{
+		Put(TEXT("	UPROPERTY() FTimerHandle ") + Timer + TEXT(";"));
+	}
+	TMap<FString, FString> Remembers = Class.Remembers;
+	Remembers.KeySort(TLess<FString>());
+	for (const TPair<FString, FString>& One : Remembers)
+	{
+		Put(TEXT("	UPROPERTY() ") + One.Value + TEXT(" ") + One.Key + TEXT(";"));
+	}
 	if (const USimpleConstructionScript* Made = Class.Blueprint->SimpleConstructionScript)
 	{
 		for (const USCS_Node* Node : Made->GetAllNodes())
@@ -423,6 +486,10 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 			if (Node->ComponentClass && Node->ComponentClass->IsChildOf(UPurrBodyComponent::StaticClass()))
 			{
 				Put(FString::Printf(TEXT("	UPROPERTY() UPurrBodyComponent* %s;"), *Purr::CodeName(Node->GetVariableName().ToString())));
+			}
+			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(UPurrAnimatorComponent::StaticClass()))
+			{
+				Put(FString::Printf(TEXT("	UPROPERTY() UPurrAnimatorComponent* %s;"), *Purr::CodeName(Node->GetVariableName().ToString())));
 			}
 			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(UPurrWheelComponent::StaticClass()))
 			{
@@ -438,7 +505,7 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 	{
 		for (const FLine& Line : Method.Lines)
 		{
-			Put(TEXT("	") + Line.Text, Line.Node.Get());
+			Put(TEXT("	") + Line.Text, Line.Node.Get(), Line.Why);
 		}
 	}
 	Put(TEXT("};"));
@@ -447,6 +514,10 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 
 bool FPurrBlueprints::Write(UWorld* Level, const FString& Folder)
 {
+	ON_SCOPE_EXIT
+	{
+		FPurrGraphWriter::Forget();
+	};
 	for (const TWeakObjectPtr<UEdGraphNode>& Node : Marked)
 	{
 		if (UEdGraphNode* On = Node.Get())
@@ -497,6 +568,7 @@ bool FPurrBlueprints::Write(UWorld* Level, const FString& Folder)
 		WriteHeard(Class);
 		WriteOverrides(Class);
 	}
+	FPurrShownGraphs(*this).Write();
 	// A machine is declared where its node runs: one whose node no simulated graph reaches isn't there to restart or read
 	for (const TPair<const UEdGraphNode*, const UEdGraphNode*>& Call : MachineCalls)
 	{

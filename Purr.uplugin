@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "0.36.0",
+	"VersionName": "0.37.0",
 	"FriendlyName": "PurrNet Cheetah",
 	"Description": "Multiplayer games with prediction and rollback, written as ordinary Unreal classes.",
 	"Category": "Networking",
@@ -13,6 +13,11 @@
 		{ "Name": "PurrGraph", "Type": "UncookedOnly", "LoadingPhase": "Default", "PlatformAllowList": [ "Win64", "Linux", "Mac" ] },
 		{ "Name": "PurrEditor", "Type": "Editor", "LoadingPhase": "Default", "PlatformAllowList": [ "Win64", "Linux", "Mac" ] }
 	],
+	"PreBuildSteps": {
+		"Win64": [ "if exist \"$(ProjectDir)\\Intermediate\\PurrShared.bat\" call \"$(ProjectDir)\\Intermediate\\PurrShared.bat\"" ],
+		"Linux": [ "if [ -f \"$(ProjectDir)/Intermediate/PurrShared.sh\" ]; then sh \"$(ProjectDir)/Intermediate/PurrShared.sh\"; fi" ],
+		"Mac": [ "if [ -f \"$(ProjectDir)/Intermediate/PurrShared.sh\" ]; then sh \"$(ProjectDir)/Intermediate/PurrShared.sh\"; fi" ]
+	},
 	"Plugins": [
 		{ "Name": "EnhancedInput", "Enabled": true }
 	]

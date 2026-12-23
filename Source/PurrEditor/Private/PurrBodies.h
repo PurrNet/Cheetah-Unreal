@@ -3,8 +3,11 @@
 #include "CoreMinimal.h"
 
 class FPreviewScene;
+class FPurrAnimBake;
+class UBodySetup;
 class UPrimitiveComponent;
 class UPurrWheelComponent;
+class UStaticMesh;
 
 /** The level's collision as the match's: each simulated Actor's body and shapes, and the scenery they meet. */
 class FPurrBodies
@@ -23,6 +26,9 @@ public:
 
 	/** Whether a simulated Actor of the level has a UPurrBodyComponent or a UPurrWheelComponent, on its class or added to it alone. */
 	static bool Any(UWorld* Level);
+	static bool Any(const UClass* Class);
+	/** Whether physics alone moves it in the match, so that it's attached to nothing there, as in Unreal. */
+	static bool Simulates(const AActor* Actor);
 	/** The channels that are kinds of object, a bit each: Unreal's six and the project's own, and not those only a trace asks on. */
 	static int64 Objects();
 
@@ -35,6 +41,12 @@ public:
 	/** The classes whose code gives a body its shape in the match, by UPurrBodyComponent::SetMesh, as Purr::CodeName has them. */
 	TSet<FString> Meshes;
 
+	/** The classes whose bodies code changes what they meet, by SetCollisionResponseToChannel and the two like it (compiler/unreal/filters.inc). */
+	TSet<FString> Changed;
+
+	/** Who has the poses an Actor's hit shapes go by, null where the match has none. Each Actor is given to it before Of. */
+	const FPurrAnimBake* Animators = nullptr;
+
 	/** Whether one of those asked for so far keeps its past for Match::Rewind (UPurrBodyComponent::bRewind). */
 	bool bRewinds = false;
 
@@ -46,6 +58,8 @@ public:
 	FString Scenery(UWorld* Level);
 	/** The shapes past an entity's first of a kind, each an entity of its own. After everything else is asked for. */
 	FString Parts() const;
+	/** The big meshes and Landscapes it names, each a file beside the text, which Parts declares. Said as those are asked for. */
+	mutable TMap<FString, TArray<uint8>> Files;
 
 private:
 	struct FShape
@@ -54,15 +68,25 @@ private:
 		FString Fields;
 		int64 Category = 1, Mask = -1;
 		FString Beside; // Another component there
+		FString Rides;  // ...that says which bone it goes with
 	};
 	void Shapes(const UPrimitiveComponent* From, const FTransform& At, const FTransform& In, TArray<FShape>& Out, bool bStatic) const;
+	/** Of a body of it. Bone: the match's number of the one it goes with, where an animator plays that. */
+	void Shapes(const UPrimitiveComponent* From, UBodySetup* Setup, const FTransform& At, const FTransform& In, int32 Bone, TArray<FShape>& Out, bool bStatic) const;
+	/** The name of a file of these bytes, which it keeps. */
+	FString File(const TCHAR* Called, TArray<uint8>&& Bytes, const TCHAR* Kind) const;
+	/** A mesh's triangles as a MeshCollider's fields, worked out once however many places have it; empty where it has none the match can. */
+	FString Triangles(UStaticMesh* Model) const;
 	void Put(const TArray<FShape>& Shapes, TArray<FString>& Out);
-	bool Shaped(const AActor* Actor) const;
+	/** Whether its class is one of those, or a component's of it. */
+	static bool IsOf(const AActor* Actor, const TSet<FString>& Classes);
 	static void Roll(const AActor* Actor, bool bBody, int64 Category, TArray<FWheel>& Out);
 
+	mutable TMap<const UStaticMesh*, FString> Meshed; // Triangles' answers
 	TArray<FString> More;
 	TSet<int32> InLevel, Spawned; // Of More: which the level's Actors have, and which those spawned at a scale do
 	bool bMaking = false;         // The Actor being written is Make's
+	bool bOpen = false;           // ...and is of Changed: each shape is there and says how it answers, whatever it answers now
 	TUniquePtr<FPreviewScene> Scene;
 	TWeakObjectPtr<AActor> Sample; // The one Make made last
 };

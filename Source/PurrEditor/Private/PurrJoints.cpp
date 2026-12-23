@@ -7,25 +7,13 @@
 #include "PurrBody.h"
 #include "PurrCharacterMovement.h"
 #include "PurrModule.h"
+#include "PurrText.h"
 #include "Simulated.h"
+
+using namespace PurrText;
 
 namespace
 {
-	FString Number(double Value)
-	{
-		return FMath::IsFinite(Value) ? FString::Printf(TEXT("%.9g"), Value) : FString(TEXT("0"));
-	}
-
-	FString Vector(const FVector& V)
-	{
-		return FString::Printf(TEXT("float3(%s, %s, %s)"), *Number(V.X), *Number(V.Y), *Number(V.Z));
-	}
-
-	FString Turn(const FQuat& Q)
-	{
-		return FString::Printf(TEXT("quaternion(%s, %s, %s, %s)"), *Number(Q.X), *Number(Q.Y), *Number(Q.Z), *Number(Q.W));
-	}
-
 	const TCHAR* Nth(int32 k)
 	{
 		return k ? TEXT("B") : TEXT("A");

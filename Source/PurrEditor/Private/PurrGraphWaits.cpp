@@ -32,7 +32,7 @@ bool FPurrGraphWriter::IsStream(const UEdGraphNode* Node)
 
 FString FPurrGraphWriter::TaskOf(const UEdGraphNode* Delay)
 {
-	return TEXT("Waits_") + Purr::CodeName(Delay->GetGraph()->GetName() + TEXT("_") + Delay->GetName());
+	return TEXT("Waits_") + Purr::CodeName(Named(Delay));
 }
 
 // A value by the name the method that gives it has for it

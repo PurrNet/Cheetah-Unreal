@@ -14,4 +14,7 @@ namespace Purr
 
 	/** Add_VectorVector and its like: the operator, where the match has it for their type. */
 	PURREDITOR_API const TCHAR* OperatorOf(const FString& Function);
+
+	/** `Said` as C++ writes it: TEXT("..."). */
+	FString Quoted(const FString& Said);
 }

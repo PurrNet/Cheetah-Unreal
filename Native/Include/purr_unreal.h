@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PURR_UNREAL_VERSION 16u
+#define PURR_UNREAL_VERSION 19u
 
 typedef struct purr_unreal_match purr_unreal_match;
 
@@ -19,7 +19,11 @@ typedef struct purr_unreal_status {
     uint32_t state, reason, player, ping_ms, verified_tick, predicted_tick, again_ticks, resyncs;
     uint32_t disconnects; // Matches left, lost or never joined, counted: one more says `reason` and `message` are new
     uint8_t server, open, quit, in_match;
-    uint8_t consensus, purr_pad[3]; // 1 while a Consensus room opens, 2 in one, whose match has no host among its players
+    uint8_t consensus; // 1 while a Consensus room opens, 2 in one, whose match has no host among its players
+    // The next frame or request starts a match, which `opening` can say more of first: 1 for one of its own, 2 for the one
+    // of the Consensus room that the match this machine runs is being opened in
+    uint8_t start_held;
+    uint16_t match; // The match this machine is in or last was, counted: another once one is started, joined or taken over
     char room[256];    // "" for none
     char message[256]; // Why the last match ended, where something was said
 } purr_unreal_status;
@@ -74,6 +78,44 @@ typedef struct purr_unreal_field {
     uint32_t offset, size, element_size, key_size;
 } purr_unreal_field;
 
+// An entity's own place, under its parent's
+typedef struct purr_unreal_place {
+    float position[3], rotation[4], scale[3];
+    uint32_t parent; // Its row, or PURR_UNREAL_NONE
+} purr_unreal_place;
+
+// Showing classes: a frame costs what changed in it, however many entities there are. `follow` says which classes, and
+// each frame `changes` says who came, who went and what of the others is other than when it was last asked, by slot: a
+// number an entity has from when it comes until it has gone. For one that came, make what shows it and `hold` its slot;
+// until then it's said to have come again each time. `values` then has a class's rows to copy: those that changed, and
+// every one of an entity newly held, which is said whole the next time too. `again` says one whole the next time. `lost`
+// says which slots held have no row of a class any more, and of those said whole which have none.
+typedef struct purr_unreal_class {
+    uint32_t type;
+    bool part;   // An entity isn't shown for having this one alone: a component's class
+    bool refers; // It holds what shows another entity, so its rows are all said when one came or went
+} purr_unreal_class;
+
+typedef struct purr_unreal_shown {
+    uint64_t birth, lineage;
+    uint32_t row;
+    uint32_t class_index; // The last of the classes it has, as `follow` was given them, none of them a part's
+    int32_t owner;        // The player who owns it, 0 for none
+    uint8_t mine, purr_pad[3];
+} purr_unreal_shown;
+
+typedef struct purr_unreal_changes { // Until the next `changes`. Slots in the order of their rows, `gone` in their own
+    const purr_unreal_shown *shown; // By slot
+    const uint32_t *came, *gone, *moved, *owned; // `moved`: its place, its parent's or whose child it is. `owned`: `owner` or `mine`
+    uint32_t came_count, gone_count, moved_count, owned_count;
+} purr_unreal_changes;
+
+typedef struct purr_unreal_values { // Until the next `values` or `lost`. Not aligned: copied from
+    const uint32_t *slots;
+    const uint8_t *const *values; // `stride` bytes each
+    uint32_t count, stride;
+} purr_unreal_values;
+
 // An event of the match this machine heard since the last frame
 typedef struct purr_unreal_event {
     uint32_t type; // As `type` names it
@@ -118,7 +160,10 @@ typedef struct purr_unreal_travel {
     uint32_t fields_reset, entities_dropped, tasks_dropped, purr_pad;
 } purr_unreal_travel;
 
-typedef enum purr_unreal_ask { PURR_UNREAL_OPEN, PURR_UNREAL_CLOSE, PURR_UNREAL_JOIN, PURR_UNREAL_LEAVE, PURR_UNREAL_CONNECT } purr_unreal_ask;
+typedef enum purr_unreal_ask {
+    PURR_UNREAL_OPEN, PURR_UNREAL_CLOSE, PURR_UNREAL_JOIN, PURR_UNREAL_LEAVE, PURR_UNREAL_CONNECT,
+    PURR_UNREAL_KICK, PURR_UNREAL_KICK_ALL, PURR_UNREAL_BAN, PURR_UNREAL_UNBAN, PURR_UNREAL_END, // Of the match this machine runs
+} purr_unreal_ask;
 
 typedef bool (*purr_unreal_file)(void *user, const char *name, const uint8_t *data, uint64_t size);
 
@@ -138,9 +183,10 @@ typedef struct purr_unreal_api {
     // (last_error says why): the rows below are then none.
     bool (*frame)(purr_unreal_match *match, float seconds, float width, float height, const purr_unreal_input *input);
     // What the game's own Session calls do. `text`: a room's code to join, or an address to connect to (`<address>/0` has
-    // a dedicated server make a match, `<address>/<id>` joins one). `port`: to open on or connect to, 0 for the default. False
+    // a dedicated server make a match, `<address>/<id>` joins one). Who's kicked or banned reads
+    // it. `number`: the port to open on or connect to, 0 for the default, or the player to kick, ban or let in again. False
     // where it can't be asked. Whether it worked comes later, in the status
-    bool (*request)(purr_unreal_match *match, purr_unreal_ask ask, const char *text, uint32_t port);
+    bool (*request)(purr_unreal_match *match, purr_unreal_ask ask, const char *text, uint32_t number);
     const char *(*last_error)(const purr_unreal_match *match);
     void (*status)(const purr_unreal_match *match, purr_unreal_status *out);
     void (*log)(purr_unreal_match *match, purr_unreal_said said, void *user);
@@ -159,11 +205,23 @@ typedef struct purr_unreal_api {
                  uint32_t size);
 
     // For showing a class's Actors. A type by its name, PURR_UNREAL_NONE where the game has none, the same while `build`
-    // says the same
+    // says the same. What this machine alone has of a component is a type of its own: `Animator.Animated.local`
     uint64_t (*build)(const purr_unreal_match *match);
     uint32_t (*type)(const purr_unreal_match *match, const char *name);
     bool (*field)(const purr_unreal_match *match, uint32_t type, const char *name, purr_unreal_field *out);
     bool (*rows)(const purr_unreal_match *match, uint32_t component, purr_unreal_rows *out);
+    // An entity's row, by which it is: PURR_UNREAL_NONE where the last frame didn't show it. And its place: false where it
+    // has none
+    uint32_t (*find)(purr_unreal_match *match, uint64_t birth, uint64_t lineage);
+    bool (*place)(const purr_unreal_match *match, uint32_t row, purr_unreal_place *out);
+    // Showing classes, above. `follow` again when `build` says another. `anew`: nothing is held any more. `changes` once a
+    // frame, false where nothing is shown or `follow` is due
+    void (*follow)(purr_unreal_match *match, const purr_unreal_class *classes, uint32_t count, bool anew);
+    bool (*changes)(purr_unreal_match *match, purr_unreal_changes *out);
+    void (*hold)(purr_unreal_match *match, uint32_t slot);
+    void (*again)(purr_unreal_match *match, uint32_t slot);
+    void (*values)(purr_unreal_match *match, uint32_t type, purr_unreal_values *out);
+    uint32_t (*lost)(purr_unreal_match *match, uint32_t type, const uint32_t **slots); // How many. Until the next, too
     // A text's UTF-8, or a list's items, which the 4 bytes at `handle` name. False where they name none
     bool (*bytes)(const purr_unreal_match *match, const uint8_t *handle, const uint8_t **out, uint32_t *size);
 
@@ -172,6 +230,10 @@ typedef struct purr_unreal_api {
     // Sends a command to an entity, with a value for each thing it takes, in order. False, and `why` says what's wrong
     bool (*command)(purr_unreal_match *match, const char *name, uint64_t birth, uint64_t lineage, const purr_unreal_value *values,
                     uint32_t count, char *why, uint32_t capacity);
+
+    // A command the match opens with, while a start is held (purr_unreal_status.start_held): heard before anything of the
+    // match, on every machine in it, with a value for each thing it takes, plain ones alone. False, and `why`, as `command`
+    bool (*opening)(purr_unreal_match *match, const char *name, const purr_unreal_value *values, uint32_t count, char *why, uint32_t capacity);
 
     // Sets what this player's input is from now on, by its struct's name and its fields' (notes/csharp/set-input.md). One
     // left out keeps its default, or is the devices' to fill
@@ -192,6 +254,10 @@ typedef struct purr_unreal_api {
     const uint8_t *(*recording)(purr_unreal_match *match, uint32_t *size);
     bool (*replay)(purr_unreal_match *match, const uint8_t *data, uint32_t size);
     void (*replay_end)(purr_unreal_match *match);
+    // The match saved, on the machine that runs its server, its bytes until the next call, and a match begun again from
+    // those. NULL or false where it can't be. `said` has why, or what was saved or loaded and what of it was dropped
+    const uint8_t *(*checkpoint_save)(purr_unreal_match *match, uint32_t *size, char *said, uint32_t capacity);
+    bool (*checkpoint_load)(purr_unreal_match *match, const uint8_t *data, uint32_t size, char *said, uint32_t capacity);
     // Changes a field of the match, on the machine that runs its server: its bytes, then its text or list
     bool (*change)(purr_unreal_match *match, uint32_t type, uint32_t offset, uint64_t birth, uint64_t lineage, const void *value, uint32_t size);
 

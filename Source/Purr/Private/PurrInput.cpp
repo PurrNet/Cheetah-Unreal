@@ -247,6 +247,12 @@ void FPurrInput::Renew(const purr_unreal_api& Api, const purr_unreal_match* Matc
 	{
 		*Place = ScreenType != PURR_UNREAL_NONE && Api.field(Match, ScreenType, Name, &Field) ? Field.offset : PURR_UNREAL_NONE;
 	}
+	for (int32 i = 0; i < PURR_UNREAL_TOUCHES; i++)
+	{
+		const auto At = [&](const ANSICHAR* Name) { return ScreenType != PURR_UNREAL_NONE && Api.field(Match, ScreenType, TCHAR_TO_ANSI(*FString::Printf(TEXT("%hs%d"), Name, i)), &Field) ? Field.offset : PURR_UNREAL_NONE; };
+		Fingers[i].Held = At("touch");
+		Fingers[i].At = At("touchAt");
+	}
 	Learn(Api, Match);
 }
 
@@ -323,6 +329,23 @@ void FPurrInput::ReadScreen(const purr_unreal_api& Api, purr_unreal_match* Match
 		Write(Mouse, FIntPoint(FMath::TruncToInt32(X) - Seen.Min.X, FMath::TruncToInt32(Y) - Seen.Min.Y));
 	}
 	Write(Size, FIntPoint(Seen.Width(), Seen.Height()));
+	const UPlayerInput* Input = Player ? Player->PlayerInput.Get() : nullptr;
+	for (int32 i = 0; i < PURR_UNREAL_TOUCHES; i++)
+	{
+		FFinger& Finger = Fingers[i];
+		if (Finger.Held == PURR_UNREAL_NONE)
+		{
+			continue;
+		}
+		const bool bDown = Input && Input->GetTouchStates()[i].Pressure > 0, bJust = Input && Input->WasJustPressed(EKeys::TouchKeys[i]);
+		Finger.bHeld |= bDown || bJust;
+		Write(Finger.Held, uint8(Finger.bHeld));
+		if (bDown || bJust)
+		{
+			const FVector2f At = Input->GetTouchStates()[i].ViewportRelativeLocation;
+			Write(Finger.At, FIntPoint(FMath::TruncToInt32(At.X) - Seen.Min.X, FMath::TruncToInt32(At.Y) - Seen.Min.Y));
+		}
+	}
 	if (Player)
 	{
 		// From the camera's, which most often has the same: nothing is sent then
@@ -466,6 +489,10 @@ void FPurrInput::Sent(uint32 Tick)
 		for (FAction& Action : Actions)
 		{
 			Action.bHeld = false;
+		}
+		for (FFinger& Finger : Fingers)
+		{
+			Finger.bHeld = false;
 		}
 	}
 }

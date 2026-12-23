@@ -1,8 +1,11 @@
 #include "PurrBodies.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
+#include "AnimationRuntime.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
@@ -12,33 +15,24 @@
 #include "LandscapeProxy.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/PhysicsConstraintComponent.h"
+#include "PhysicsEngine/SkeletalBodySetup.h"
 #include "PreviewScene.h"
+#include "PurrAnimBake.h"
 #include "PurrBody.h"
 #include "PurrCharacterMovement.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
 #include "PurrSettings.h"
+#include "PurrText.h"
 #include "PurrWheel.h"
 #include "Simulated.h"
 
+using namespace PurrText;
+
 namespace
 {
-	FString Number(double Value)
-	{
-		return FMath::IsFinite(Value) ? FString::Printf(TEXT("%.9g"), Value) : FString(TEXT("0"));
-	}
-
-	FString Vector(const FVector& V)
-	{
-		return FString::Printf(TEXT("float3(%s, %s, %s)"), *Number(V.X), *Number(V.Y), *Number(V.Z));
-	}
-
-	FString Turn(const FQuat& Q)
-	{
-		return FString::Printf(TEXT("quaternion(%s, %s, %s, %s)"), *Number(Q.X), *Number(Q.Y), *Number(Q.Z), *Number(Q.W));
-	}
-
 	const TCHAR* Said(bool bIs)
 	{
 		return bIs ? TEXT("true") : TEXT("false");
@@ -93,11 +87,16 @@ namespace
 		return Low || Sees ? Low | Sees << 32 | Asked : 0;
 	}
 
+	void Say(TArray<uint8>& Out, const void* What, int32 Size)
+	{
+		Out.Append(static_cast<const uint8*>(What), Size);
+	}
+
 	// A Landscape's collision, a component of it at a time, as a height field: the heights its own component has at each
 	// point of its collision's grid (every `CollisionScale`th of the component's). Box3D's field stands along its y, so
 	// the body is turned for Unreal's z, its rows going along the component's -y from its far edge. Empty where the
-	// component has no Landscape, or its heights aren't loaded.
-	FString Ground(const ULandscapeHeightfieldCollisionComponent* Land)
+	// component has no Landscape, or its heights aren't loaded. `File`: what names one of its bytes.
+	FString Ground(const ULandscapeHeightfieldCollisionComponent* Land, TFunctionRef<FString(const TCHAR*, TArray<uint8>&&, const TCHAR*)> File)
 	{
 		const ALandscapeProxy* Proxy = Land->GetLandscapeProxy();
 		ULandscapeComponent* Render = Land->GetRenderComponent();
@@ -129,18 +128,9 @@ namespace
 				*Proxy->GetActorNameOrLabel(), *Land->GetName());
 			return FString();
 		}
-		double Low = 0, High = 0;
-		FString Points;
-		for (int32 i = 0; i < Heights.Num(); i++)
-		{
-			Low = i ? FMath::Min(Low, Heights[i]) : Heights[i];
-			High = i ? FMath::Max(High, Heights[i]) : Heights[i];
-			// A float's text, as a list of floats has its values
-			FString Height = Number(Heights[i]);
-			Height += Height.Contains(TEXT(".")) || Height.Contains(TEXT("e")) ? TEXT("") : TEXT(".0");
-			Points += (i ? TEXT(", ") : TEXT("")) + Height;
-		}
-		FString Holes;
+		// As Unity's export writes a terrain (notes/unity/terrain-export.md), but saying its squares are cut Unreal's way (2)
+		double Low = Heights[0], High = Heights[0];
+		TArray<uint8> Bytes, Holes;
 		if (Found.Contains(false))
 		{
 			for (int32 Row = 0; Row < Quads; Row++)
@@ -148,17 +138,29 @@ namespace
 				for (int32 Column = 0; Column < Quads; Column++)
 				{
 					const int32 At = Column + Row * Side;
-					const bool bHole = !Found[At] || !Found[At + 1] || !Found[At + Side] || !Found[At + Side + 1];
-					Holes += (Holes.IsEmpty() ? TEXT("") : TEXT(", ")) + FString(bHole ? TEXT("1") : TEXT("0"));
+					Holes.Add(!Found[At] || !Found[At + 1] || !Found[At + Side] || !Found[At + Side + 1]);
 				}
 			}
-			Holes = TEXT(", holes = [") + Holes + TEXT("]");
 		}
+		Say(Bytes, "PURRTERR", 8);
+		const uint32 Head[4] = { 2, uint32(Side), uint32(Side), uint32(Holes.Num()) };
+		const float Grid[3] = { 1, 1, 1 };
+		Say(Bytes, Head, sizeof Head);
+		Say(Bytes, Grid, sizeof Grid);
+		for (const double Height : Heights)
+		{
+			Low = FMath::Min(Low, Height);
+			High = FMath::Max(High, Height);
+			const float Is = float(Height);
+			Say(Bytes, &Is, sizeof Is);
+		}
+		Bytes.Append(Holes);
+		const FString Name = File(TEXT("UnrealTerrain"), MoveTemp(Bytes), TEXT("terrain"));
 		const UPhysicalMaterial* Is = Land->BodyInstance.GetSimplePhysicalMaterial();
 		const FQuat Up = Place.GetRotation() * FQuat(FVector(1, 0, 0), UE_HALF_PI);
-		return FString::Printf(TEXT("    Spawn(Box3D.Body { type = Box3D.BodyType.Static, position = %s, rotation = %s }, Box3D.HeightFieldCollider { heights = [%s]%s, columns = %d, rows = %d, ")
+		return FString::Printf(TEXT("    Spawn(Box3D.Body { type = Box3D.BodyType.Static, position = %s, rotation = %s }, Box3D.HeightFieldCollider { baked = %s, ")
 			TEXT("scale = float3(%s, 1, %s), minimumHeight = %s, maximumHeight = %s, friction = %s, bounce = %s }, Box3D.CollisionFilter { category = %lld, mask = %lld });\n"),
-			*Vector(Corner), *Turn(Up), *Points, *Holes, Side, Side, *Number(Step * Scale.X), *Number(Step * Scale.Y), *Number(Low), *Number(High),
+			*Vector(Corner), *Turn(Up), *Name, *Number(Step * Scale.X), *Number(Step * Scale.Y), *Number(Low), *Number(High),
 			*Number(Is ? Is->Friction : 0.7), *Number(Is ? Is->Restitution : 0.3), int64(1) << Land->GetCollisionObjectType(), MaskOf(Land));
 	}
 }
@@ -182,6 +184,23 @@ int64 FPurrBodies::Objects()
 	return Mask;
 }
 
+bool FPurrBodies::Simulates(const AActor* Actor)
+{
+	const UPurrBodyComponent* Body = Actor->FindComponentByClass<UPurrBodyComponent>();
+	return Body && Body->Type == EPurrBodyType::Dynamic && !Actor->FindComponentByClass<UPurrCharacterMovement>();
+}
+
+bool FPurrBodies::Any(const UClass* Class)
+{
+	bool bAny = false;
+	AActor::ForEachComponentOfActorClassDefault<UActorComponent>(const_cast<UClass*>(Class), [&bAny](const UActorComponent* Part)
+	{
+		bAny = Part->IsA<UPurrBodyComponent>() || Part->IsA<UPurrWheelComponent>();
+		return !bAny;
+	});
+	return bAny;
+}
+
 bool FPurrBodies::Any(UWorld* Level)
 {
 	for (TActorIterator<ASimulatedActor> Actor(Level); Actor; ++Actor)
@@ -197,11 +216,7 @@ bool FPurrBodies::Any(UWorld* Level)
 // `At`: where its geometry is. `In`: where the body is, with no scale. `bStatic`: the body is scenery's
 void FPurrBodies::Shapes(const UPrimitiveComponent* From, const FTransform& At, const FTransform& In, TArray<FShape>& Out, bool bStatic) const
 {
-	const ECollisionEnabled::Type Enabled = From->GetCollisionEnabled();
-	UBodySetup* Setup = Enabled == ECollisionEnabled::NoCollision ? nullptr : const_cast<UPrimitiveComponent*>(From)->GetBodySetup();
-	const int64 Sees = Answers(From, ECR_Overlap) & Objects();
-	const bool bSensor = !(Answers(From, ECR_Block) & Objects());
-	if (!Setup || !MaskOf(From))
+	if (From->GetCollisionEnabled() == ECollisionEnabled::NoCollision || !(bOpen || MaskOf(From)))
 	{
 		return;
 	}
@@ -211,29 +226,69 @@ void FPurrBodies::Shapes(const UPrimitiveComponent* From, const FTransform& At, 
 			*From->GetOwner()->GetActorNameOrLabel(), *From->GetName());
 		return;
 	}
+	const USkeletalMeshComponent* Skin = Cast<USkeletalMeshComponent>(From);
+	if (!Skin)
+	{
+		if (UBodySetup* Setup = const_cast<UPrimitiveComponent*>(From)->GetBodySetup())
+		{
+			Shapes(From, Setup, At, In, INDEX_NONE, Out, bStatic);
+		}
+		return;
+	}
+	// A body a bone, of its Physics Asset, where the bone is while no animation plays
+	const UPhysicsAsset* Asset = Skin->GetPhysicsAsset();
+	const USkeletalMesh* Mesh = Skin->GetSkeletalMeshAsset();
+	for (int32 i = 0; Asset && Mesh && i < Asset->SkeletalBodySetups.Num(); i++)
+	{
+		USkeletalBodySetup* Setup = Asset->SkeletalBodySetups[i];
+		const int32 Bone = Setup ? Mesh->GetRefSkeleton().FindBoneIndex(Setup->BoneName) : INDEX_NONE;
+		if (Bone != INDEX_NONE && Setup->CollisionReponse != EBodyCollisionResponse::BodyCollision_Disabled)
+		{
+			Shapes(From, Setup, FAnimationRuntime::GetComponentSpaceTransformRefPose(Mesh->GetRefSkeleton(), Bone) * At, In, Animators ? Animators->BoneOf(Skin, Setup->BoneName) : INDEX_NONE, Out, bStatic);
+		}
+	}
+}
+
+void FPurrBodies::Shapes(const UPrimitiveComponent* From, UBodySetup* Setup, const FTransform& At, const FTransform& In, int32 Bone, TArray<FShape>& Out, bool bStatic) const
+{
+	const int64 Sees = Answers(From, ECR_Overlap) & Objects();
+	const bool bSensor = !bOpen && !(Answers(From, ECR_Block) & Objects()), bRides = Bone != INDEX_NONE, bStops = CollisionEnabledHasPhysics(From->GetCollisionEnabled());
 	FShape Shape;
 	Shape.Category = int64(1) << From->GetCollisionObjectType();
-	// One that stops some kinds of object and lets others come into it is two shapes: itself, and a sensor for those
-	const int64 Twin = bTouches && !bStatic && !bSensor && From->GetGenerateOverlapEvents() ? Sees : 0;
-	Shape.Beside = Twin ? FString::Printf(TEXT("UnrealSees { kinds = %lld }"), Twin) : FString();
+	// One that stops some kinds of object and lets others come into it is two shapes: itself, and a sensor for those. So is
+	// each whose answers change (UnrealAnswer), which has both ready
+	const bool bTwin = bTouches && !bStatic && !bSensor && (Sees || bOpen) && From->GetGenerateOverlapEvents();
+	Shape.Beside = bTwin ? FString::Printf(TEXT("UnrealSees { kinds = %lld }"), Sees) : FString();
 	Shape.Category |= bSensor ? Shape.Category << 32 : 0;
 	Shape.Mask = MaskOf(From);
+	if (bOpen)
+	{
+		const int64 Blocks = Answers(From, ECR_Block) & (bStops ? -1 : ~Objects()), All = Blocks | Answers(From, ECR_Overlap) << 32;
+		Shape.Mask = All ? All | Asked : 0;
+		Shape.Beside += bStops ? TEXT("") : Shape.Beside.IsEmpty() ? TEXT("UnrealAsks { }") : TEXT(", UnrealAsks { }");
+	}
 	const UPhysicalMaterial* Is = FBodyInstance::GetSimplePhysicalMaterial(&From->BodyInstance, const_cast<UPrimitiveComponent*>(From), Setup);
 	// Unreal's density is in grams a cubic centimeter, and the match's units are centimeters and kilograms
 	const FString Friction = FString::Printf(TEXT("friction = %s, bounce = %s"), *Number(Is ? Is->Friction : 0.7), *Number(Is ? Is->Restitution : 0.3));
 	const FString Sensor = FString::Printf(TEXT(", density = 0, %s, sensor = true"), *Friction); // What weighs is what stops
-	const FString Made = bSensor ? Sensor : FString::Printf(TEXT(", density = %s, %s, sensor = false"), *Number((Is ? Is->Density : 1) * 0.001), *Friction);
+	// One that a pose moves adds no weight: the body would turn otherwise as its arms go up
+	const FString Made = bSensor ? Sensor : FString::Printf(TEXT(", density = %s, %s, sensor = false"), *Number(bRides || (bOpen && !bStops) ? 0 : (Is ? Is->Density : 1) * 0.001), *Friction);
 	const FTransform Whole = FTransform(At.GetRotation(), At.GetLocation()).GetRelativeTransform(In);
-	const FVector Scale = At.GetScale3D();
-	auto Add = [&](const TCHAR* Kind, const FString& Fields, const FVector& Center, const FQuat& Rotation, bool bTurns)
+	const FVector Scale = At.GetScale3D(), Actors = bRides ? From->GetOwner()->GetActorScale3D() : FVector::OneVector;
+	// Size: what its bone's own scale makes larger
+	auto Add = [&](const TCHAR* Kind, const FString& Fields, const FVector& Center, const FQuat& Rotation, bool bTurns, const FVector& Size)
 	{
 		Shape.Kind = Kind;
-		const FString There = Fields + TEXT(", offset = ") + Vector(Whole.TransformPosition(Center)) + (bTurns ? TEXT(", rotation = ") + Turn(Whole.GetRotation() * Rotation) : FString());
+		Shape.Rides = !bRides ? FString() : FString::Printf(TEXT("UnrealOnBone { animated = this, bone = %d, scale = %s, center = %s, axis = %s, size = %s, rest = %s }"), Bone, *Vector(Actors), *Vector(Center),
+			*Turn(Rotation), *Vector(Size), *Vector(Scale / Actors.ComponentMax(FVector(UE_SMALL_NUMBER))));
+		const bool bMoves = bRides && !FCString::Strcmp(Kind, TEXT("HullCollider")); // Cooked once, as it is on its bone
+		const FString There = Fields + (bMoves ? TEXT(", moveOffset = ") : TEXT(", offset = ")) + Vector(Whole.TransformPosition(Center))
+			+ (bTurns ? (bMoves ? TEXT(", moveRotation = ") : TEXT(", rotation = ")) + Turn(Whole.GetRotation() * Rotation) : FString());
 		Shape.Fields = There + Made;
 		Out.Add(Shape);
-		if (Twin)
+		if (bTwin)
 		{
-			Out.Add({ Kind, There + Sensor, Shape.Category | Shape.Category << 32, Twin, FString::Printf(TEXT("UnrealTwin { kind = %lld }"), Shape.Category) });
+			Out.Add({ Kind, There + Sensor, Shape.Category | Shape.Category << 32, Sees, FString::Printf(TEXT("UnrealTwin { kind = %lld }"), Shape.Category), Shape.Rides });
 		}
 	};
 	// A mesh whose collision is its triangles (Use Complex Collision As Simple): a MeshCollider of them, on scenery only,
@@ -241,56 +296,51 @@ void FPurrBodies::Shapes(const UPrimitiveComponent* From, const FTransform& At, 
 	UStaticMesh* Model = Cast<UStaticMeshComponent>(From) ? Cast<UStaticMeshComponent>(From)->GetStaticMesh() : nullptr;
 	if (Setup->CollisionTraceFlag == CTF_UseComplexAsSimple && Model)
 	{
-		FTriMeshCollisionData Data;
-		if (!bStatic || bSensor || !Model->GetPhysicsTriMeshData(&Data, false) || Data.Vertices.Num() < 3 || Data.Vertices.Num() > 65536 || Data.Indices.IsEmpty()
-			|| Data.Indices.Num() > 65536)
+		const FString Its = !bStatic || bSensor ? FString() : Triangles(Model);
+		if (Its.IsEmpty())
 		{
 			UE_LOG(LogPurr, Warning, TEXT("The match passes through %s: its mesh, %s, collides by its triangles, which the match has %s. Give it simple collision in the Static Mesh Editor (Collision > Add Box Simplified Collision), and set its Collision Complexity to Project Default."),
 				*From->GetOwner()->GetActorNameOrLabel(), *Model->GetName(), !bStatic ? TEXT("only for scenery, not a simulated Actor") : bSensor ? TEXT("only for what blocks")
-				: TEXT("only up to 65,536 points and triangles"));
+				: TEXT("only up to 1,048,576 points and triangles"));
 			return;
 		}
-		FString Points, Corners;
-		for (const FVector3f& Point : Data.Vertices)
-		{
-			Points += (Points.IsEmpty() ? TEXT("") : TEXT(", ")) + Vector(FVector(Point));
-		}
-		for (const FTriIndices& Three : Data.Indices)
-		{
-			Corners += FString::Printf(TEXT("%s%d, %d, %d"), Corners.IsEmpty() ? TEXT("") : TEXT(", "), Three.v0, Data.bFlipNormals ? Three.v2 : Three.v1, Data.bFlipNormals ? Three.v1 : Three.v2);
-		}
 		Shape.Kind = TEXT("MeshCollider");
-		Shape.Fields = FString::Printf(TEXT("vertices = [%s], indices = [%s], scale = %s, offset = %s, rotation = %s, friction = %s, bounce = %s"), *Points, *Corners, *Vector(Scale),
+		Shape.Fields = FString::Printf(TEXT("%s, scale = %s, offset = %s, rotation = %s, friction = %s, bounce = %s"), *Its, *Vector(Scale),
 			*Vector(Whole.GetLocation()), *Turn(Whole.GetRotation()), *Number(Is ? Is->Friction : 0.7), *Number(Is ? Is->Restitution : 0.3));
 		Out.Add(Shape);
 		return;
 	}
 	const FKAggregateGeom& All = Setup->AggGeom;
+	const auto Meets = [](const FKShapeElem& One) { return One.GetCollisionEnabled() != ECollisionEnabled::NoCollision; };
 	for (const FKBoxElem& One : All.BoxElems)
 	{
+		if (!Meets(One)) continue;
 		const FKBoxElem Box = One.GetFinalScaled(Scale, FTransform::Identity);
-		Add(TEXT("Box"), TEXT("size = ") + Vector(FVector(Box.X, Box.Y, Box.Z)), Box.Center, Box.Rotation.Quaternion(), true);
+		Add(TEXT("Box"), TEXT("size = ") + Vector(FVector(Box.X, Box.Y, Box.Z)), Box.Center, Box.Rotation.Quaternion(), true, FVector(Box.X, Box.Y, Box.Z));
 	}
 	for (const FKSphereElem& One : All.SphereElems)
 	{
+		if (!Meets(One)) continue;
 		const FKSphereElem Ball = One.GetFinalScaled(Scale, FTransform::Identity);
-		Add(TEXT("Sphere"), TEXT("radius = ") + Number(Ball.Radius), Ball.Center, FQuat::Identity, false);
+		Add(TEXT("Sphere"), TEXT("radius = ") + Number(Ball.Radius), Ball.Center, FQuat::Identity, false, FVector(Ball.Radius, 0, 0));
 	}
 	for (const FKSphylElem& One : All.SphylElems)
 	{
+		if (!Meets(One)) continue;
 		// Box3D's stands along its y
 		const FKSphylElem Pill = One.GetFinalScaled(Scale, FTransform::Identity);
 		Add(TEXT("Capsule"), FString::Printf(TEXT("radius = %s, height = %s"), *Number(Pill.Radius), *Number(Pill.Length + 2 * Pill.Radius)), Pill.Center,
-			Pill.Rotation.Quaternion() * FQuat(FVector(1, 0, 0), UE_HALF_PI), true);
+			Pill.Rotation.Quaternion() * FQuat(FVector(1, 0, 0), UE_HALF_PI), true, FVector(Pill.Radius, Pill.Length + 2 * Pill.Radius, 0));
 	}
 	for (const FKConvexElem& One : All.ConvexElems)
 	{
+		if (!Meets(One)) continue;
 		FString Points;
 		for (const FVector& Point : One.VertexData)
 		{
 			Points += (Points.IsEmpty() ? TEXT("") : TEXT(", ")) + Vector(One.GetTransform().TransformPosition(Point) * Scale);
 		}
-		Add(TEXT("HullCollider"), TEXT("vertices = [") + Points + TEXT("]"), FVector::ZeroVector, FQuat::Identity, true);
+		Add(TEXT("HullCollider"), TEXT("vertices = [") + Points + TEXT("]"), FVector::ZeroVector, FQuat::Identity, true, FVector::ZeroVector);
 	}
 	if (!All.GetElementCount())
 	{
@@ -303,7 +353,63 @@ void FPurrBodies::Shapes(const UPrimitiveComponent* From, const FTransform& At, 
 	}
 }
 
-// The first of each kind on the entity itself, where one filter does for them, and the rest for Parts
+FString FPurrBodies::File(const TCHAR* Called, TArray<uint8>&& Bytes, const TCHAR* Kind) const
+{
+	const FString Name = FString::Printf(TEXT("%s_%s"), Called, *FMD5::HashBytes(Bytes.GetData(), Bytes.Num()));
+	Files.Add(FString::Printf(TEXT("meshes/%s.%s"), *Name, Kind), MoveTemp(Bytes));
+	return Name;
+}
+
+FString FPurrBodies::Triangles(UStaticMesh* Model) const
+{
+	if (const FString* Had = Meshed.Find(Model))
+	{
+		return *Had;
+	}
+	FString& Its = Meshed.Add(Model);
+	constexpr int32 MeshMost = 1 << 20; // MESH_MOST (packages/box3d/bridge.c)
+	FTriMeshCollisionData Data;
+	if (!Model->GetPhysicsTriMeshData(&Data, false) || Data.Vertices.Num() < 3 || Data.Vertices.Num() > MeshMost || Data.Indices.IsEmpty() || Data.Indices.Num() > MeshMost)
+	{
+		return Its;
+	}
+	const int32 Turned = Data.bFlipNormals ? 1 : 0;
+	// A big one is a file, as Unity's export writes one (notes/unity/mesh-export.md), once for every place that names it
+	if (Data.Vertices.Num() * 12 + Data.Indices.Num() * 12 >= 4096) // As the compiler has it (KEPT_LEAST)
+	{
+		TArray<uint8> Bytes;
+		Bytes.Reserve(24 + 12 * Data.Vertices.Num() + 12 * Data.Indices.Num());
+		Say(Bytes, "PURRMESH", 8);
+		const uint32 Head[4] = { 1, uint32(Data.Vertices.Num()), uint32(Data.Indices.Num()) * 3, 0 };
+		Say(Bytes, Head, sizeof Head);
+		for (const FVector3f& Point : Data.Vertices)
+		{
+			const float Is[3] = { Point.X, Point.Y, Point.Z };
+			Say(Bytes, Is, sizeof Is);
+		}
+		for (const FTriIndices& Three : Data.Indices)
+		{
+			const int32 Is[3] = { Three.v0, Turned ? Three.v2 : Three.v1, Turned ? Three.v1 : Three.v2 };
+			Say(Bytes, Is, sizeof Is);
+		}
+		Its = TEXT("baked = ") + File(TEXT("UnrealMesh"), MoveTemp(Bytes), TEXT("mesh"));
+		return Its;
+	}
+	FString Points, Corners;
+	for (const FVector3f& Point : Data.Vertices)
+	{
+		Points += (Points.IsEmpty() ? TEXT("") : TEXT(", ")) + Vector(FVector(Point));
+	}
+	for (const FTriIndices& Three : Data.Indices)
+	{
+		Corners += FString::Printf(TEXT("%s%d, %d, %d"), Corners.IsEmpty() ? TEXT("") : TEXT(", "), Three.v0, Turned ? Three.v2 : Three.v1, Turned ? Three.v1 : Three.v2);
+	}
+	Its = TEXT("vertices = [") + Points + TEXT("], indices = [") + Corners + TEXT("]");
+	return Its;
+}
+
+// The first of each kind on the entity itself, where one filter does for them, and the rest for Parts, with every one that
+// goes with a bone
 void FPurrBodies::Put(const TArray<FShape>& Shapes, TArray<FString>& Out)
 {
 	if (Shapes.IsEmpty())
@@ -311,23 +417,40 @@ void FPurrBodies::Put(const TArray<FShape>& Shapes, TArray<FString>& Out)
 		return;
 	}
 	auto Its = [](const FShape& Shape) { return FString::Printf(TEXT("Box3D.CollisionFilter { category = %lld, mask = %lld }"), Shape.Category, Shape.Mask); };
+	const FShape* First = Shapes.FindByPredicate([](const FShape& Shape) { return Shape.Rides.IsEmpty(); });
 	TSet<FString> Has;
-	FString Rest;
+	FString Rest, Kept;
+	int32 Count = 0;
 	for (const FShape& Shape : Shapes)
 	{
 		const FString Text = FString::Printf(TEXT("Box3D.%s { %s }"), Shape.Kind, *Shape.Fields);
-		if (Shape.Category == Shapes[0].Category && Shape.Mask == Shapes[0].Mask && Shape.Beside == Shapes[0].Beside && !Has.Contains(Shape.Kind))
+		if (First && Shape.Rides.IsEmpty() && Shape.Category == First->Category && Shape.Mask == First->Mask && Shape.Beside == First->Beside && !Has.Contains(Shape.Kind))
 		{
 			Has.Add(Shape.Kind);
 			Out.Add(Text);
 			continue;
 		}
-		Rest += FString::Printf(TEXT("        Spawn(Box3D.Part { of = this }, %s, %s%s);\n"), *Text, *Its(Shape), *(Shape.Beside.IsEmpty() ? FString() : TEXT(", ") + Shape.Beside));
+		FString Which;
+		if (bOpen) // Kept, so that each may answer otherwise from now on
+		{
+			Which = FString::Printf(TEXT("Entity part%d = "), Count);
+			Kept += FString::Printf(TEXT(" its.all.Add(part%d);"), Count++);
+		}
+		Rest += FString::Printf(TEXT("        %sSpawn(Box3D.Part { of = this }, %s, %s%s%s);\n"), *Which, *Text, *Its(Shape), *(Shape.Beside.IsEmpty() ? FString() : TEXT(", ") + Shape.Beside),
+			*(Shape.Rides.IsEmpty() ? FString() : TEXT(", ") + Shape.Rides));
 	}
-	Out.Add(Its(Shapes[0]));
-	if (!Shapes[0].Beside.IsEmpty())
+	if (First)
 	{
-		Out.Add(Shapes[0].Beside);
+		Out.Add(Its(*First));
+		if (!First->Beside.IsEmpty())
+		{
+			Out.Add(First->Beside);
+		}
+	}
+	if (!Kept.IsEmpty())
+	{
+		Rest += TEXT("        world.Edit<UnrealShapes>(this, its) {") + Kept + TEXT(" }\n");
+		Out.Add(TEXT("UnrealShapes"));
 	}
 	if (!Rest.IsEmpty())
 	{
@@ -378,14 +501,13 @@ void FPurrBodies::Roll(const AActor* Actor, bool bBody, int64 Category, TArray<F
 	}
 }
 
-// Whether its own code, or a component's of it, gives it a mesh
-bool FPurrBodies::Shaped(const AActor* Actor) const
+bool FPurrBodies::IsOf(const AActor* Actor, const TSet<FString>& Classes)
 {
-	const auto Gives = [this](const UClass* Class)
+	const auto Gives = [&Classes](const UClass* Class)
 	{
 		for (; Class; Class = Class->GetSuperClass())
 		{
-			if (Meshes.Contains(Purr::CodeName(*Class)))
+			if (Classes.Contains(Purr::CodeName(*Class)))
 			{
 				return true;
 			}
@@ -399,6 +521,7 @@ TArray<FString> FPurrBodies::Of(const AActor* Actor, TArray<FWheel>& Wheels)
 {
 	Wheels.Reset();
 	bMaking = Actor == Sample.Get();
+	bOpen = !Changed.IsEmpty() && IsOf(Actor, Changed);
 	const FTransform In(Actor->GetActorQuat(), Actor->GetActorLocation());
 	TArray<FShape> Found;
 	TInlineComponentArray<UPrimitiveComponent*> Components(Actor);
@@ -412,12 +535,13 @@ TArray<FString> FPurrBodies::Of(const AActor* Actor, TArray<FWheel>& Wheels)
 	const UPurrBodyComponent* Is = Actor->FindComponentByClass<UPurrBodyComponent>();
 	TArray<FString> Out;
 	const bool bBody = Is || Found.Num() || Actor->FindComponentByClass<UPurrCharacterMovement>();
-	Roll(Actor, bBody, Found.Num() ? Found[0].Category & MAX_uint32 : int64(1) << ECC_WorldDynamic, Wheels);
+	const FShape* First = Found.FindByPredicate([](const FShape& Shape) { return Shape.Rides.IsEmpty(); });
+	Roll(Actor, bBody, First ? First->Category & MAX_uint32 : int64(1) << ECC_WorldDynamic, Wheels);
 	if (!bBody)
 	{
 		return Out;
 	}
-	if (Found.IsEmpty() && !Shaped(Actor))
+	if (Found.IsEmpty() && !IsOf(Actor, Meshes))
 	{
 		UE_LOG(LogPurr, Warning, TEXT("%s has a Purr Body and no collision, so it meets nothing. Add a Box, Sphere or Capsule Collision, or a Static Mesh with simple collision, and set its Collision Preset to one that blocks. For a shape made in the match, call its Purr Body's Set Mesh."), *Actor->GetActorNameOrLabel());
 	}
@@ -426,8 +550,8 @@ TArray<FString> FPurrBodies::Of(const AActor* Actor, TArray<FWheel>& Wheels)
 		UE_LOG(LogPurr, Warning, TEXT("%s has a Purr Character Movement and no capsule, so it walks through everything. Make its root a Capsule Collision, with the Collision Preset Pawn."), *Actor->GetActorNameOrLabel());
 	}
 	const USceneComponent* Root = Actor->GetRootComponent();
-	const bool bWalks = Actor->FindComponentByClass<UPurrCharacterMovement>() != nullptr, bDynamic = Is && Is->Type == EPurrBodyType::Dynamic && !bWalks;
-	if (Is && Is->Type == EPurrBodyType::Dynamic && bWalks)
+	const bool bDynamic = Simulates(Actor);
+	if (Is && Is->Type == EPurrBodyType::Dynamic && !bDynamic)
 	{
 		UE_LOG(LogPurr, Warning, TEXT("%s's Purr Character Movement moves it, so its Purr Body is taken for a Kinematic one. Set the Purr Body's Type to Kinematic."), *Actor->GetActorNameOrLabel());
 	}
@@ -450,6 +574,11 @@ TArray<FString> FPurrBodies::Of(const AActor* Actor, TArray<FWheel>& Wheels)
 			Said(Is->bLockXTranslation), Said(Is->bLockYTranslation), Said(Is->bLockZTranslation), Said(Is->bLockXRotation), Said(Is->bLockYRotation), Said(Is->bLockZRotation)));
 	}
 	Put(Found, Out);
+	if (bOpen && !First) // Its ground made in the match (SetMesh) stops everything until code says otherwise
+	{
+		Out.Add(FString::Printf(TEXT("Box3D.CollisionFilter { category = %lld, mask = %lld }"), int64(1) << ECC_WorldStatic, ((int64(1) << Channels) - 1) | Asked));
+	}
+	bOpen = false;
 	return Out;
 }
 
@@ -507,7 +636,7 @@ FString FPurrBodies::Scenery(UWorld* Level)
 	{
 		if (const ULandscapeHeightfieldCollisionComponent* Land = Cast<ULandscapeHeightfieldCollisionComponent>(One))
 		{
-			Out += Ground(Land);
+			Out += Ground(Land, [this](const TCHAR* Called, TArray<uint8>&& Bytes, const TCHAR* Kind) { return File(Called, MoveTemp(Bytes), Kind); });
 			continue;
 		}
 		TArray<FTransform> Places = { One->GetComponentTransform() };
@@ -538,19 +667,26 @@ FString FPurrBodies::Scenery(UWorld* Level)
 FString FPurrBodies::Parts() const
 {
 	// A class spawned at a scale has its shapes sized by it (put_rescale), its parts' too
-	auto Handler = [this](const TSet<int32>& Its, const TCHAR* Head, const TCHAR* With)
+	auto Handler = [this](const TSet<int32>& Its, const TCHAR* Name, const TCHAR* And, const TCHAR* With)
 	{
 		FString Out;
+		bool bKeeps = false;
 		for (int32 i = 0; i < More.Num(); i++)
 		{
 			if (Its.Contains(i))
 			{
+				bKeeps |= More[i].Contains(TEXT("UnrealShapes"));
 				Out += FString::Printf(TEXT("    if (parts.Which == %d)\n    {\n%s    }\n"), i, *More[i].Replace(TEXT(");\n"), With));
 			}
 		}
-		return Out.IsEmpty() ? Out : FString(Head) + TEXT("\n{\n") + Out + TEXT("}\n");
+		return Out.IsEmpty() ? Out : FString::Printf(TEXT("event(EarlySpawned) %s(PurrParts parts%s%s)\n{\n"), Name, bKeeps ? TEXT(", mut World world") : TEXT(""), And) + Out + TEXT("}\n");
 	};
-	return More.IsEmpty() ? FString() : TEXT("component PurrParts { int Which; }\n")
-		+ Handler(InLevel, bScales ? TEXT("event(EarlySpawned) PurrAddParts(PurrParts parts, without UnrealMadeAt)") : TEXT("event(EarlySpawned) PurrAddParts(PurrParts parts)"), TEXT(");\n"))
-		+ Handler(Spawned, TEXT("event(EarlySpawned) PurrAddMadeParts(PurrParts parts, UnrealMadeAt made, Transform at)"), TEXT(", made, Transform { localScale = at.localScale });\n"));
+	FString Written;
+	for (const TPair<FString, TArray<uint8>>& One : Files)
+	{
+		Written += FString::Printf(TEXT("asset List<byte> %s = \"%s\";\n"), *FPaths::GetBaseFilename(One.Key), *One.Key);
+	}
+	return More.IsEmpty() ? Written : Written + TEXT("component PurrParts { int Which; }\n")
+		+ Handler(InLevel, TEXT("PurrAddParts"), bScales ? TEXT(", without UnrealMadeAt") : TEXT(""), TEXT(");\n"))
+		+ Handler(Spawned, TEXT("PurrAddMadeParts"), TEXT(", UnrealMadeAt made, Transform at"), TEXT(", made, Transform { localScale = at.localScale });\n"));
 }

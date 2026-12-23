@@ -8,11 +8,13 @@
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PurrBuild.h"
+#include "PurrBuildRun.h"
 #include "PurrConsensus.h"
 #include "PurrEditorSettings.h"
 #include "PurrModule.h"
 #include "PurrPackage.h"
 #include "PurrReload.h"
+#include "PurrShared.h"
 #include "PurrToolchain.h"
 #include "PurrMatch.h"
 #include "SPurrTravel.h"
@@ -38,6 +40,7 @@ public:
 		{
 			FPurrConsensus::Register(Project, Build, Players, FString(), FString(), MoveTemp(Then));
 		};
+		UPurrMatch::BuildLevel = [this](const FString& Level) { return Builds(Level); };
 		if (!IsRunningCommandlet())
 		{
 			FCoreDelegates::GetOnPostEngineInit().AddRaw(this, &FPurrEditorModule::Begin);
@@ -56,6 +59,7 @@ public:
 	{
 		FPurrPackage::End();
 		UPurrMatch::Register = nullptr;
+		UPurrMatch::BuildLevel = nullptr;
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);
 		if (FSlateApplication::IsInitialized())
@@ -67,6 +71,7 @@ public:
 		FEditorDelegates::PostPIEStarted.RemoveAll(this);
 		FEditorDelegates::EndPIE.RemoveAll(this);
 		Reload.End();
+		Shared.End();
 		FCoreDelegates::GetOnPostEngineInit().RemoveAll(this);
 		FTSTicker::RemoveTicker(Ticker);
 		if (bBegan)
@@ -157,26 +162,64 @@ private:
 	{
 		UPurrMatch::KeepSeconds = GetDefault<UPurrEditorSettings>()->KeepSeconds;
 		UWorld* Level = GEditor->GetEditorWorldContext().World();
-		bWanted = FPurrBuild::IsWanted(Level);
+		const bool bWanted = FPurrBuild::IsWanted(Level);
+		Shared.Finish();
 		bFailed = bWanted && !FPurrBuild::Build(Level);
+		First = bWanted && !bFailed ? Level->GetOutermost()->GetName() : FString();
 	}
 
 	// A match that didn't build isn't played: the Output Log says why
 	void Played(bool)
 	{
+		bPlaying = true;
 		if (bFailed)
 		{
 			GEditor->RequestEndPlayMap();
 		}
-		else if (bWanted)
+		else if (!First.IsEmpty())
 		{
-			Reload.Begin();
-			FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(this, &FPurrEditorModule::Changed);
-			GEditor->OnActorMoved().AddRaw(this, &FPurrEditorModule::Moved);
+			Follow(First);
 		}
 	}
 
+	// The match of a level that the game opens in Play, as a menu does (UPurrMatch::Begin)
+	bool Builds(const FString& Level)
+	{
+		if (bFailed || !bPlaying || Reload.IsCurrent(Level)) // Play built the one it was pressed in
+		{
+			return !bFailed;
+		}
+		Unfollow();
+		const FPurrLevel Its(Level);
+		if (!Its.World())
+		{
+			UE_LOG(LogPurr, Error, TEXT("Can't read the level %s to build its match. Save it in the editor, and press Play again."), *Level);
+		}
+		bFailed = !Its.World() || !FPurrBuild::Build(Its.World());
+		if (bFailed)
+		{
+			GEditor->RequestEndPlayMap();
+			return false;
+		}
+		Follow(Level);
+		return true;
+	}
+
+	// While its match may run, what's edited of it is followed
+	void Follow(const FString& Level)
+	{
+		Reload.Begin(Level);
+		FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(this, &FPurrEditorModule::Changed);
+		GEditor->OnActorMoved().AddRaw(this, &FPurrEditorModule::Moved);
+	}
+
 	void Ended(bool)
+	{
+		bPlaying = false;
+		Unfollow();
+	}
+
+	void Unfollow()
 	{
 		FCoreUObjectDelegates::OnObjectPropertyChanged.RemoveAll(this);
 		GEditor->OnActorMoved().RemoveAll(this);
@@ -185,6 +228,7 @@ private:
 
 	void Begin()
 	{
+		Shared.Begin();
 		// Whoever chose a purr of their own needs no other
 		if (!GetDefault<UPurrEditorSettings>()->PurrPath.FilePath.IsEmpty() || !FPlatformMisc::GetEnvironmentVariable(TEXT("PURR")).IsEmpty())
 		{
@@ -192,10 +236,10 @@ private:
 		}
 		bBegan = true;
 		FPurrToolchain::The().Begin();
-		Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FPurrEditorModule::Follow), 0.2f);
+		Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FPurrEditorModule::FollowFetch), 0.2f);
 	}
 
-	bool Follow(float)
+	bool FollowFetch(float)
 	{
 		using EPhase = FPurrToolchain::EPhase;
 		const FPurrToolchain& Own = FPurrToolchain::The();
@@ -225,8 +269,10 @@ private:
 	FProgressNotificationHandle Bar;
 	bool bBegan = false;
 	bool bFailed = false;
-	bool bWanted = false;
+	bool bPlaying = false;
+	FString First; // The level Play was pressed in, whose match it built
 	FPurrReload Reload;
+	FPurrShared Shared;
 };
 
 IMPLEMENT_MODULE(FPurrEditorModule, PurrEditor)

@@ -51,6 +51,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
 	static float MatchUnscaledTime() { return Match::UnscaledTime(); }
 
+	/** Seconds of Match Time since simulated code last opened a level, or since the match began. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
+	static float MatchTimeSinceLevelLoad() { return Match::TimeSinceLevelLoad(); }
+
 	/** Ends the match for everyone, at this tick's end. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
 	static void MatchFinish() { Match::Finish(); }
@@ -71,81 +75,84 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (Keywords = "lag compensation"))
 	static bool MatchRewind(FMatchRewind& Past) { return Match::Rewind(Past); }
 
-	/** The first of the match's collision from Start to End that blocks Channel. Break Hit for where, and whose it is. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Line Trace By Channel", DefaultToSelf = "Ignore", Keywords = "raycast"))
-	static bool MatchLineTrace(FVector Start, FVector End, AActor* Ignore, FHitResult& Hit, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::LineTrace(Hit, Start, End, Ignore, Channel); }
+	/**
+	 * The first of the match's collision from Start to End that blocks Channel. Break Hit for where, and whose it is. It passes
+	 * by Ignore, and by each Actor of an array wired to Actors To Ignore (its arrow opens it).
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Line Trace By Channel", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", Keywords = "raycast"))
+	static bool MatchLineTrace(FVector Start, FVector End, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, FHitResult& Hit, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::LineTrace(Hit, Start, End, Ignore, Channel); }
 
 	/** ...of a ball that goes there. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Sphere Trace By Channel", DefaultToSelf = "Ignore", Keywords = "sweep"))
-	static bool MatchSphereTrace(FVector Start, FVector End, float Radius, AActor* Ignore, FHitResult& Hit, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::SphereTrace(Hit, Start, End, Radius, Ignore, Channel); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Sphere Trace By Channel", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", Keywords = "sweep"))
+	static bool MatchSphereTrace(FVector Start, FVector End, float Radius, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, FHitResult& Hit, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::SphereTrace(Hit, Start, End, Radius, Ignore, Channel); }
 
 	/** ...of a box that goes there, turned so. Half Size is half its size. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Box Trace By Channel", DefaultToSelf = "Ignore", Keywords = "sweep"))
-	static bool MatchBoxTrace(FVector Start, FVector End, FVector HalfSize, FRotator Orientation, AActor* Ignore, FHitResult& Hit, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::BoxTrace(Hit, Start, End, HalfSize, Orientation, Ignore, Channel); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Box Trace By Channel", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", Keywords = "sweep"))
+	static bool MatchBoxTrace(FVector Start, FVector End, FVector HalfSize, FRotator Orientation, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, FHitResult& Hit, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::BoxTrace(Hit, Start, End, HalfSize, Orientation, Ignore, Channel); }
 
 	/** ...of an upright capsule that goes there. Half Height is with its round ends. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Capsule Trace By Channel", DefaultToSelf = "Ignore", Keywords = "sweep"))
-	static bool MatchCapsuleTrace(FVector Start, FVector End, float Radius, float HalfHeight, AActor* Ignore, FHitResult& Hit, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::CapsuleTrace(Hit, Start, End, Radius, HalfHeight, Ignore, Channel); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Capsule Trace By Channel", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", Keywords = "sweep"))
+	static bool MatchCapsuleTrace(FVector Start, FVector End, float Radius, float HalfHeight, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, FHitResult& Hit, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::CapsuleTrace(Hit, Start, End, Radius, HalfHeight, Ignore, Channel); }
 
 	/** What overlaps Channel from Start to End, nearest first, up to the first that blocks it, which is last. Return Value is whether something blocked it. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Multi Line Trace By Channel", DefaultToSelf = "Ignore", Keywords = "raycast"))
-	static bool MatchLineTraceMulti(FVector Start, FVector End, AActor* Ignore, TArray<FHitResult>& Hits, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::LineTraceMulti(Hits, Start, End, Ignore, Channel); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Multi Line Trace By Channel", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", Keywords = "raycast"))
+	static bool MatchLineTraceMulti(FVector Start, FVector End, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<FHitResult>& Hits, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::LineTraceMulti(Hits, Start, End, Ignore, Channel); }
 
 	/** ...of a ball that goes there. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Multi Sphere Trace By Channel", DefaultToSelf = "Ignore", Keywords = "sweep"))
-	static bool MatchSphereTraceMulti(FVector Start, FVector End, float Radius, AActor* Ignore, TArray<FHitResult>& Hits, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::SphereTraceMulti(Hits, Start, End, Radius, Ignore, Channel); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Multi Sphere Trace By Channel", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", Keywords = "sweep"))
+	static bool MatchSphereTraceMulti(FVector Start, FVector End, float Radius, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<FHitResult>& Hits, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::SphereTraceMulti(Hits, Start, End, Radius, Ignore, Channel); }
 
 	/** ...of a box that goes there, turned so. Half Size is half its size. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Multi Box Trace By Channel", DefaultToSelf = "Ignore", Keywords = "sweep"))
-	static bool MatchBoxTraceMulti(FVector Start, FVector End, FVector HalfSize, FRotator Orientation, AActor* Ignore, TArray<FHitResult>& Hits, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::BoxTraceMulti(Hits, Start, End, HalfSize, Orientation, Ignore, Channel); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Multi Box Trace By Channel", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", Keywords = "sweep"))
+	static bool MatchBoxTraceMulti(FVector Start, FVector End, FVector HalfSize, FRotator Orientation, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<FHitResult>& Hits, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::BoxTraceMulti(Hits, Start, End, HalfSize, Orientation, Ignore, Channel); }
 
 	/** ...of an upright capsule that goes there. Half Height is with its round ends. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Multi Capsule Trace By Channel", DefaultToSelf = "Ignore", Keywords = "sweep"))
-	static bool MatchCapsuleTraceMulti(FVector Start, FVector End, float Radius, float HalfHeight, AActor* Ignore, TArray<FHitResult>& Hits, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::CapsuleTraceMulti(Hits, Start, End, Radius, HalfHeight, Ignore, Channel); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Multi Capsule Trace By Channel", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", Keywords = "sweep"))
+	static bool MatchCapsuleTraceMulti(FVector Start, FVector End, float Radius, float HalfHeight, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<FHitResult>& Hits, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::CapsuleTraceMulti(Hits, Start, End, Radius, HalfHeight, Ignore, Channel); }
 
 	/** The first of these kinds of object from Start to End, whatever it answers to a channel. Wire a Make Array to Object Types and choose them there. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Line Trace For Objects", DefaultToSelf = "Ignore", Keywords = "raycast", AutoCreateRefTerm = "ObjectTypes"))
-	static bool MatchLineTraceForObjects(FVector Start, FVector End, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, FHitResult& Hit, FMatchRewind Past) { return Match::LineTraceForObjects(Hit, Start, End, ObjectTypes, Ignore); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Line Trace For Objects", DefaultToSelf = "Ignore", Keywords = "raycast", AutoCreateRefTerm = "ObjectTypes,ActorsToIgnore"))
+	static bool MatchLineTraceForObjects(FVector Start, FVector End, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, FHitResult& Hit, FMatchRewind Past) { return Match::LineTraceForObjects(Hit, Start, End, ObjectTypes, Ignore); }
 
 	/** ...of a ball that goes there. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Sphere Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes"))
-	static bool MatchSphereTraceForObjects(FVector Start, FVector End, float Radius, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, FHitResult& Hit, FMatchRewind Past) { return Match::SphereTraceForObjects(Hit, Start, End, Radius, ObjectTypes, Ignore); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Sphere Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes,ActorsToIgnore"))
+	static bool MatchSphereTraceForObjects(FVector Start, FVector End, float Radius, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, FHitResult& Hit, FMatchRewind Past) { return Match::SphereTraceForObjects(Hit, Start, End, Radius, ObjectTypes, Ignore); }
 
 	/** ...of a box that goes there, turned so. Half Size is half its size. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Box Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes"))
-	static bool MatchBoxTraceForObjects(FVector Start, FVector End, FVector HalfSize, FRotator Orientation, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, FHitResult& Hit, FMatchRewind Past) { return Match::BoxTraceForObjects(Hit, Start, End, HalfSize, Orientation, ObjectTypes, Ignore); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Box Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes,ActorsToIgnore"))
+	static bool MatchBoxTraceForObjects(FVector Start, FVector End, FVector HalfSize, FRotator Orientation, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, FHitResult& Hit, FMatchRewind Past) { return Match::BoxTraceForObjects(Hit, Start, End, HalfSize, Orientation, ObjectTypes, Ignore); }
 
 	/** ...of an upright capsule that goes there. Half Height is with its round ends. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Capsule Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes"))
-	static bool MatchCapsuleTraceForObjects(FVector Start, FVector End, float Radius, float HalfHeight, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, FHitResult& Hit, FMatchRewind Past) { return Match::CapsuleTraceForObjects(Hit, Start, End, Radius, HalfHeight, ObjectTypes, Ignore); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Capsule Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes,ActorsToIgnore"))
+	static bool MatchCapsuleTraceForObjects(FVector Start, FVector End, float Radius, float HalfHeight, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, FHitResult& Hit, FMatchRewind Past) { return Match::CapsuleTraceForObjects(Hit, Start, End, Radius, HalfHeight, ObjectTypes, Ignore); }
 
 	/** Each of these kinds of object from Start to End, nearest first. Wire a Make Array to Object Types and choose them there. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Multi Line Trace For Objects", DefaultToSelf = "Ignore", Keywords = "raycast", AutoCreateRefTerm = "ObjectTypes"))
-	static bool MatchLineTraceMultiForObjects(FVector Start, FVector End, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, TArray<FHitResult>& Hits, FMatchRewind Past) { return Match::LineTraceMultiForObjects(Hits, Start, End, ObjectTypes, Ignore); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Multi Line Trace For Objects", DefaultToSelf = "Ignore", Keywords = "raycast", AutoCreateRefTerm = "ObjectTypes,ActorsToIgnore"))
+	static bool MatchLineTraceMultiForObjects(FVector Start, FVector End, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<FHitResult>& Hits, FMatchRewind Past) { return Match::LineTraceMultiForObjects(Hits, Start, End, ObjectTypes, Ignore); }
 
 	/** ...of a ball that goes there. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Multi Sphere Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes"))
-	static bool MatchSphereTraceMultiForObjects(FVector Start, FVector End, float Radius, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, TArray<FHitResult>& Hits, FMatchRewind Past) { return Match::SphereTraceMultiForObjects(Hits, Start, End, Radius, ObjectTypes, Ignore); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Multi Sphere Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes,ActorsToIgnore"))
+	static bool MatchSphereTraceMultiForObjects(FVector Start, FVector End, float Radius, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<FHitResult>& Hits, FMatchRewind Past) { return Match::SphereTraceMultiForObjects(Hits, Start, End, Radius, ObjectTypes, Ignore); }
 
 	/** ...of a box that goes there, turned so. Half Size is half its size. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Multi Box Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes"))
-	static bool MatchBoxTraceMultiForObjects(FVector Start, FVector End, FVector HalfSize, FRotator Orientation, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, TArray<FHitResult>& Hits, FMatchRewind Past) { return Match::BoxTraceMultiForObjects(Hits, Start, End, HalfSize, Orientation, ObjectTypes, Ignore); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Multi Box Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes,ActorsToIgnore"))
+	static bool MatchBoxTraceMultiForObjects(FVector Start, FVector End, FVector HalfSize, FRotator Orientation, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<FHitResult>& Hits, FMatchRewind Past) { return Match::BoxTraceMultiForObjects(Hits, Start, End, HalfSize, Orientation, ObjectTypes, Ignore); }
 
 	/** ...of an upright capsule that goes there. Half Height is with its round ends. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DisplayName = "Match Multi Capsule Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes"))
-	static bool MatchCapsuleTraceMultiForObjects(FVector Start, FVector End, float Radius, float HalfHeight, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, TArray<FHitResult>& Hits, FMatchRewind Past) { return Match::CapsuleTraceMultiForObjects(Hits, Start, End, Radius, HalfHeight, ObjectTypes, Ignore); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Multi Capsule Trace For Objects", DefaultToSelf = "Ignore", Keywords = "sweep", AutoCreateRefTerm = "ObjectTypes,ActorsToIgnore"))
+	static bool MatchCapsuleTraceMultiForObjects(FVector Start, FVector End, float Radius, float HalfHeight, const TArray<TEnumAsByte<EObjectTypeQuery>>& ObjectTypes, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<FHitResult>& Hits, FMatchRewind Past) { return Match::CapsuleTraceMultiForObjects(Hits, Start, End, Radius, HalfHeight, ObjectTypes, Ignore); }
 
 	/** The match's Actors of a class whose collision a ball there meets, one that only overlaps too, and whether there's any. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DefaultToSelf = "Ignore", DeterminesOutputType = "Class", DynamicOutputParam = "Found"))
-	static bool MatchSphereOverlapActors(FVector Location, float Radius, TSubclassOf<ASimulatedActor> Class, AActor* Ignore, TArray<ASimulatedActor*>& Found, FMatchRewind Past) { return Match::SphereOverlapActors(Found, Location, Radius, Ignore); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", DeterminesOutputType = "Class", DynamicOutputParam = "Found"))
+	static bool MatchSphereOverlapActors(FVector Location, float Radius, TSubclassOf<ASimulatedActor> Class, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<ASimulatedActor*>& Found, FMatchRewind Past) { return Match::SphereOverlapActors(Found, Location, Radius, Ignore); }
 
 	/** ...a box along the world's axes meets. Extent is half its size. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DefaultToSelf = "Ignore", DeterminesOutputType = "Class", DynamicOutputParam = "Found"))
-	static bool MatchBoxOverlapActors(FVector Location, FVector Extent, TSubclassOf<ASimulatedActor> Class, AActor* Ignore, TArray<ASimulatedActor*>& Found, FMatchRewind Past) { return Match::BoxOverlapActors(Found, Location, Extent, Ignore); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", DeterminesOutputType = "Class", DynamicOutputParam = "Found"))
+	static bool MatchBoxOverlapActors(FVector Location, FVector Extent, TSubclassOf<ASimulatedActor> Class, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<ASimulatedActor*>& Found, FMatchRewind Past) { return Match::BoxOverlapActors(Found, Location, Extent, Ignore); }
 
 	/** ...an upright capsule meets. Half Height is with its round ends. */
-	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past", DefaultToSelf = "Ignore", DeterminesOutputType = "Class", DynamicOutputParam = "Found"))
-	static bool MatchCapsuleOverlapActors(FVector Location, float Radius, float HalfHeight, TSubclassOf<ASimulatedActor> Class, AActor* Ignore, TArray<ASimulatedActor*>& Found, FMatchRewind Past) { return Match::CapsuleOverlapActors(Found, Location, Radius, HalfHeight, Ignore); }
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", DeterminesOutputType = "Class", DynamicOutputParam = "Found"))
+	static bool MatchCapsuleOverlapActors(FVector Location, float Radius, float HalfHeight, TSubclassOf<ASimulatedActor> Class, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<ASimulatedActor*>& Found, FMatchRewind Past) { return Match::CapsuleOverlapActors(Found, Location, Radius, HalfHeight, Ignore); }
 
 	/** Puts an Actor in the match, at this tick's end. The nodes right after it can set its variables. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match", meta = (DeterminesOutputType = "Class"))
@@ -427,6 +434,14 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Input|Camera", meta = (Keywords = "cursor"))
 	static bool MatchGetMousePosition(float& LocationX, float& LocationY) { return Input::GetMousePosition(LocationX, LocationY); }
+
+	/** Where a finger is on the player's screen, or last was, and whether it's down. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Input|Camera", meta = (Keywords = "finger"))
+	static void MatchGetInputTouchState(ETouchIndex::Type FingerIndex, float& LocationX, float& LocationY, bool& bIsCurrentlyPressed) { Input::GetInputTouchState(FingerIndex, LocationX, LocationY, bIsCurrentlyPressed); }
+
+	/** The first of the match's collision under a finger that's down, that blocks Channel. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Input|Camera", meta = (DisplayName = "Match Get Hit Result Under Finger By Channel", Keywords = "touch trace"))
+	static bool MatchGetHitResultUnderFinger(ETouchIndex::Type FingerIndex, FHitResult& HitResult, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Input::GetHitResultUnderFinger(FingerIndex, Channel, false, HitResult); }
 
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Input|Camera", meta = (Keywords = "screen"))
 	static void MatchGetViewportSize(int32& SizeX, int32& SizeY) { Input::GetViewportSize(SizeX, SizeY); }

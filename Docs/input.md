@@ -1,0 +1,369 @@
+<!-- Written by the framework's docs tool from its shared page input.md: edit that page and write it again, not this file. -->
+
+# Input in a simulated game
+
+> **Partly built in Unreal** (Host input mapped to Devices): Keyboard, mouse, gamepad, touch and UInputAction assets reach the match, and the player's camera, pointer and screen (notes/unreal/cameras.md); typed text does on Windows only.
+
+Your simulated code reads the players' input, and you write no networking for it. Each tick every player's input is
+sent. A guest predicts its own movement immediately. If its input arrives after the server ran that
+tick, the guest rolls back to the server's result. Keep steering in input. For a one-off request that
+can run on a later tick, such as buying an item, send a [command](commands.md) and check the price
+and balance when the server runs it.
+
+**A short tap can disappear from the match.** A long guest frame can delay sampling even after
+you submit the press. Network delay can also hold up the sample. If the server has already run
+every tick of a kick with the button up, the guest may show a kick the server never confirms.
+Late samples cannot change those ticks. A predicted effect can play more than once during rollback. Count kicks from
+match state or [verified events](events.md).
+
+**A held button can also stay down on the server.** If the release arrives late, the server can keep
+using the last sample it received. The 0.15 second timeout and the rules for absolute and unpredicted
+fields apply when a guest predicts another player's input. They do not expire input on the server.
+For one action per press, check for a change from up to down in the match. For an action with a
+maximum duration, enforce that limit in match ticks even if the player keeps holding the button.
+
+**A remote hold can flicker or disappear.** When a guest predicts more than 0.15 seconds ahead, the
+latest predicted tick can show a release even while incoming samples still say held. If every frame
+stays that far ahead, the guest may never see the hold in the predicted view.
+Mark a field absolute if retaining the last value suits the game, such as a
+selected tool or an aim direction. Count actual releases from verified events.
+
+For example, a raft can stop predicting forward motion but keep showing the paddle stroke.
+Copy the same button into an ordinary movement field and an absolute field for the animation.
+Drive movement only from the ordinary field. The animation then keeps the last known pose
+until the release arrives. If the animation can wait for confirmation, use verified start and
+stop events instead of sending a second field.
+
+**A guest's first tick can read false while the button is held.** The server can run the
+player's object before it has input for that tick. Until it has a sample, the button reads
+false. If the next tick reads true, both a counter starting with `previous = false` and one
+that waits for a false tick count a press. They differ only when the first tick reads true.
+
+To ignore a button held through spawn, start with the action disabled in the local controls.
+Send false until your own player object is ready and you see the button up on that device.
+Then send the button normally. Reset this rule on each spawn. A tap before you enable the
+action is ignored too.
+
+When testing two presses, check that the match read a released tick between them. Submitting a
+release and pressing again before the next sample can look like one continuous hold, even in solo play.
+
+Keep a kick in input if it only makes sense at the instant of contact. For an action that can wait,
+like a survey ping, send one reliable [command](commands.md) per press from the local controls,
+as in the cheer example. Check ownership, range and cooldown when the command runs. A delayed
+ping then uses the player's position at that later tick.
+
+## Whose input it is
+
+A method that runs for an object reads the input of **the player who owns the object**, on every machine. An object
+nobody owns reads **the host's**.
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Simulated.h"
+#include "Turret.generated.h"
+
+UCLASS()
+class ATurret : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere) float Speed = 90;
+
+	SIMULATE(WithOwner) void Turn()                      // reads the owner's keys, mouse and camera
+	{
+		const float Way = Input::IsKeyDown(EKeys::D) - Input::IsKeyDown(EKeys::A);
+		AddActorWorldRotation(FRotator(0, Way * Speed * Match::DeltaTime(), 0));
+	}
+};
+```
+
+In a game of one player that is the player's. In a game of several, give each player's object its owner where you
+make it:
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Simulated.h"
+#include "Turret.h"
+#include "TurretSpawner.generated.h"
+
+UCLASS()
+class ATurretSpawner : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere) TSubclassOf<ATurret> TurretClass;
+
+	ON(PlayerJoined) void AddPlayer(FPlayerID Player)
+	{
+		ATurret* Turret = Match::Spawn(TurretClass, GetActorLocation(), FRotator::ZeroRotator);
+		Turret->GiveOwnership(Player);                   // their input turns it
+	}
+};
+```
+
+When a player leaves, they let go of everything they held, on that tick: for an object they still own a held key or
+button goes up, as if they had released it, and an input's fields are back at their defaults. A field marked
+absolute (where they aim, the weapon they chose) keeps its last value, unless it is a button.
+To take the object out of the match, see
+[Removing it when they leave](spawning.md#removing-it-when-they-leave).
+
+A `Tick` reads **this machine's** input, this frame's: it only shows.
+
+Mark the method `SIMULATE(WithOwner)` so it runs for the Actors a player owns. One that reads input for Actors nobody owns
+reads the host's.
+
+A menu button that changes the match sends a command instead: [Commands](commands.md).
+
+## Input Actions and keys
+
+Your simulated code reads **the same Input Actions as any Unreal character's**: mappings, modifiers, triggers and rebinding
+are Enhanced Input's own. Choose the assets in Details, and add the Mapping Context in your Player Controller or Pawn as
+always. Each player sends what the actions your code reads come to, and nothing else.
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Simulated.h"
+#include "Walker.generated.h"
+
+class UInputAction;
+
+UCLASS()
+class AWalker : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere) TObjectPtr<UInputAction> MoveAction;   // an Axis2D (Vector2D) action
+	UPROPERTY(EditAnywhere) TObjectPtr<UInputAction> JumpAction;
+	UPROPERTY(EditAnywhere) float Speed = 500;
+	UPROPERTY() int32 Jumps = 0;
+
+	SIMULATE(WithOwner) void Walk()
+	{
+		const FVector2D In = Input::Axis2D(MoveAction);
+		AddActorWorldOffset(FVector(In.Y, In.X, 0) * Speed * Match::DeltaTime());
+		if (Input::Started(JumpAction)) Jumps++;
+		if (Input::IsKeyDown(EKeys::LeftShift)) AddActorWorldOffset(FVector(In.Y, In.X, 0) * Speed * Match::DeltaTime());
+	}
+};
+```
+
+| You write | The simulation reads |
+|---|---|
+| `Input::Axis(Action)`, `Axis2D`, `Axis3D` | the action's value |
+| `Input::Triggered(Action)` | each tick it is triggered |
+| `Input::Started(Action)`, `Completed(Action)` | the first of those ticks, and the one after the last |
+| `Input::IsKeyDown(EKeys::W)`, `WasKeyJustPressed`, `WasKeyJustReleased` | a key, a mouse button (`EKeys::LeftMouseButton`) or a gamepad's (`EKeys::Gamepad_FaceButton_Bottom`), with no asset |
+| `Input::Axis(EKeys::Gamepad_LeftTriggerAxis)`, `Axis2D(EKeys::Gamepad_Left2D)` | the gamepad's triggers and sticks |
+| `Input::Axis2D(EKeys::Mouse2D)`, `Axis(EKeys::MouseWheelAxis)` | what the mouse moved since the last tick |
+
+In a Blueprint they are the nodes **Match Action Axis 2D**, **Match Action Started**, **Match Is Key Down** and the rest,
+under **Cheetah > Input**.
+
+- An action left empty in Details is a warning in the Output Log, and reads as never pressed.
+- Read the mouse's movement with `EKeys::Mouse2D`, which adds up the frames of a tick. An action mapped to the mouse has only
+  the last frame's.
+- The actions need Enhanced Input's player input class, which new projects have: **Project Settings > Engine > Input > Default
+  Player Input Class**. The Output Log says so where it's another.
+
+**Refused, with what to write instead:**
+
+- **An action that isn't this Actor's own property** (another Actor's, a local): give the class a `UPROPERTY` for it.
+- **Input in a `COMMAND`**: it runs for what a player sent. Read it where you send the command, and send the answer.
+- **Input in a method that waits** (`FMatchTask`): it is one tick's. Keep what it needs in a property a `SIMULATE` method sets.
+
+## The camera and the pointer
+
+Simulated code asks where the owner looks and points with the names a Player Controller has. Their machine works
+it out, and it is sent as their input, so every machine has the same answer:
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Simulated.h"
+#include "Archer.generated.h"
+
+UCLASS()
+class AArcher : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY() FVector Target = FVector::ZeroVector;
+	UPROPERTY() FVector Aim = FVector::ForwardVector;
+
+	SIMULATE(WithOwner) void Look()
+	{
+		const FRotator Control = Input::GetControlRotation();        // the way the player aims
+		SetActorRotation(FRotator(0, Control.Yaw, 0));
+		Aim = Control.Vector();
+		FHitResult Hit;
+		if (Input::GetHitResultUnderCursor(ECC_Visibility, false, Hit)) Target = Hit.ImpactPoint;
+	}
+};
+```
+
+| Of the player whose Actor it is | |
+|---|---|
+| `GetControlRotation()` | how the Player Controller is turned |
+| `GetPlayerViewPoint(Location, Rotation)` | where the camera is, and how it is turned |
+| `GetHitResultUnderCursor(Channel, false, Hit)`, `GetHitResultAtScreenPosition(At, Channel, false, Hit)` | the first of the match's collision there |
+| `DeprojectMousePositionToWorld(From, Way)`, `DeprojectScreenPositionToWorld(X, Y, From, Way)` | the ray through a pixel. `false` while the pointer isn't over the game |
+| `ProjectWorldLocationToScreen(Place, At)` | the pixel a place is seen at. `false` behind the camera |
+| `GetMousePosition(X, Y)`, `GetViewportSize(X, Y)` | in pixels |
+
+Turn the camera in plain code, every frame, as any Player Controller or Spring Arm does. It isn't part of the match, so it
+never waits for a tick and a correction never moves a player's aim. `FPlayerCamera::Of(Player)` is any player's camera, in any
+simulated code: [Who sees what](visibility.md).
+
+When a guest joins, the match can run ticks before their first camera sample arrives: the camera is at the origin, looking
+along +X. For a shot that has to be right in those ticks, use the Actor's own `GetActorForwardVector()`.
+
+## Touch
+
+A finger is a key, `EKeys::TouchKeys[ETouchIndex::Touch1]` to `Touch10`, and has a place on the screen:
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Simulated.h"
+#include "Swiper.generated.h"
+
+UCLASS()
+class ASwiper : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY() int32 Taps = 0;
+	UPROPERTY() FVector2D Dragged = FVector2D::ZeroVector;
+	UPROPERTY() FVector2D Last = FVector2D::ZeroVector;
+	UPROPERTY() FVector Target = FVector::ZeroVector;
+
+	SIMULATE(WithOwner) void Feel()
+	{
+		float X = 0, Y = 0;
+		bool bPressed = false;
+		Input::GetInputTouchState(ETouchIndex::Touch1, X, Y, bPressed);
+		const FVector2D At(X, Y);
+		if (Input::WasKeyJustPressed(EKeys::TouchKeys[ETouchIndex::Touch1])) Taps++;
+		else if (bPressed) Dragged += At - Last;
+		Last = At;
+		FHitResult Hit;
+		if (Input::GetHitResultUnderFinger(ETouchIndex::Touch1, ECC_Visibility, false, Hit)) Target = Hit.ImpactPoint;
+	}
+};
+```
+
+Write which finger in the code, not in a variable: the player's input sends the ones your code names. **Use Mouse for Touch** in
+Project Settings > Engine > Input tries it with the mouse, as in the rest of Unreal.
+
+## Input from your own script
+
+When a value is worked out by your own code (mouse look with your own smoothing, an on-screen joystick, an aim
+assist), that code sets the input itself:
+
+Say what the input holds in a struct of its own:
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Simulated.h"
+#include "Pilot.generated.h"
+
+USTRUCT(BlueprintType)
+struct FPilotInput : public FMatchInput
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadWrite, meta = (Absolute)) float Yaw = 0;            // where they face: a guess keeps it
+	UPROPERTY(BlueprintReadWrite) FVector2D Move = FVector2D::ZeroVector;
+	UPROPERTY(BlueprintReadWrite, meta = (DontExtrapolate)) bool bJump = false;    // a guess lets go of it at once
+};
+
+UCLASS()
+class APilot : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere) float Speed = 500;
+	UPROPERTY() int32 Jumps = 0;
+	FVector2D Stick = FVector2D::ZeroVector;                                   // no UPROPERTY: this machine's own
+
+	virtual void Tick(float DeltaSeconds) override;                            // plain Unreal, every frame
+
+	SIMULATE(WithOwner) void Fly(const FPilotInput& In);                       // the owner's, on every machine
+};
+```
+
+`Tick` fills it and hands it over each frame, and `Fly` runs with it once a tick:
+
+```cpp
+#include "Pilot.h"
+
+#include "GameFramework/PlayerController.h"
+
+void APilot::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	if (!IsOwner() || !Player) return;
+	const FVector2D Wants(Player->IsInputKeyDown(EKeys::W) - Player->IsInputKeyDown(EKeys::S), Player->IsInputKeyDown(EKeys::D) - Player->IsInputKeyDown(EKeys::A));
+	Stick = FMath::Vector2DInterpTo(Stick, Wants, DeltaSeconds, 8);
+	FPilotInput In;
+	In.Yaw = Player->GetControlRotation().Yaw;
+	In.Move = Stick;
+	In.bJump = Player->IsInputKeyDown(EKeys::SpaceBar);
+	Session::SetInput(In);
+}
+
+void APilot::Fly(const FPilotInput& In)
+{
+	const FRotator Facing(0, In.Yaw, 0);
+	AddActorWorldOffset(Facing.RotateVector(FVector(In.Move.X, In.Move.Y, 0)) * Speed * Match::DeltaTime());
+	SetActorRotation(Facing);
+	if (In.bJump) Jumps++;
+}
+```
+
+- **The last value you set is what every tick sends**, until you set another. So set totals (the yaw), not what the
+  mouse moved this frame: a tick can cover several frames, or a frame several ticks.
+- **During a match, a bool stays true until sampled locally.** A sample belongs to a tick. If your
+  player object spawns later, it cannot read that earlier sample. To accept a tap during loading,
+  keep it in your local controls until your own player object is ready, then submit it once.
+  Clear the pending tap if you leave. To test startup, log the value on the object's first tick
+  as well as the frame when you pressed the button.
+- A game has one input type, of numbers, bools, vectors and enums. Simulated code can still read the devices beside it.
+- **A guest predicts other players' input** from their last samples so their objects move on without waiting.
+  A guess keeps each field for 0.15 seconds and then lets it go back to its default, as if they let go. A field that
+  says where or which (where they face, a weapon chosen) is marked absolute, and a guess keeps it however long it goes
+  on. One that a guess should let go of at once (a jump, so it isn't held down for others) is marked not to extrapolate.
+
+- The first local sample uses the values still held when the match starts. A press released in
+  the menu before the match starts does not carry over. A tap during connection can reach a
+  tick before the first frame showing your player.
+
+- `Session::SetInput` with a struct that isn't the match's input returns `false`, and the Output Log says which one is.
+- A pointer to a simulated Actor can be a field (`UPROPERTY() TObjectPtr<AHero> Target;`). A field with no `UPROPERTY` stays
+  on this machine.
+- In a Blueprint: **Set Input** (Cheetah > Input) in Event Tick, and the event **Simulated Tick (Pilot Input)**, which has the
+  struct on its **Input** pin.
+
+## Where the simulation differs
+
+- **A tick, not a frame.** A key going down is true for one tick. A tap between ticks reaches the next local sample.
+- **Whose input.** In your engine, input is this machine's. In simulated code it is the owner's, on every machine.
+
+- **One pad a machine.** A second gamepad on one machine isn't read.

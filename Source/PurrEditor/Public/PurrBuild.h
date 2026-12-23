@@ -2,7 +2,16 @@
 
 #include "CoreMinimal.h"
 
-class ASimulatedActor;
+/** A level's simulated Actors as the match has them. */
+struct FPurrLevelText
+{
+	FString Purr;                       // Starts its match, with the classes it spawns as prefabs
+	TArray<FString> Lines;              // For game.fields, after what `purr unreal` wrote: what the plugin's own side of the match reads
+	TSet<FString> Needs;                // The plugin's own components they have
+	TMap<FString, TArray<uint8>> Files; // Beside the Purr, which names them
+	TArray<FString> Errors;             // In the project's code, each by its line
+	bool bGood = true;                  // Else it was said why not
+};
 
 /** The project's simulated C++ and a level's simulated Actors, built into the match that Play runs (notes/unreal/play.md). */
 class PURREDITOR_API FPurrBuild
@@ -20,13 +29,12 @@ public:
 	/** Builds a dedicated server of a level's match, a program with no Unreal in it (notes/unreal/server.md). Program: without .exe. bPackaged: for packaged games, else for Play. */
 	static bool BuildServer(UWorld* Level, const FString& Program, bool bPackaged, bool bLinux = false);
 
-	/**
-	 * A level's simulated Actors as the Purr that starts its match, and the classes it spawns as prefabs. Fields: what
-	 * `purr unreal` wrote of what the match holds. Classes: gets a line for each prefab's class, as FPurrMirror reads them.
-	 * Own: the plugin's own components that they have.
-	 */
-	static FString LevelText(UWorld* Level, const TArray<FString>& Fields, TArray<FString>& Classes, TSet<FString>& Own);
+	/** Fields: what `purr unreal` wrote of what the match holds. */
+	static FPurrLevelText LevelText(UWorld* Level, const TArray<FString>& Fields);
 
 	/** The folder of the project's C++, read whole. */
 	static FString SourceFolder();
+
+	/** For a test: the folder that is, in place of the project's own. */
+	static FString OtherSource;
 };

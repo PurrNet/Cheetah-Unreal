@@ -308,6 +308,15 @@ USimulatedComponent* ASimulatedActor::K2_TryGetComponent(TSubclassOf<USimulatedC
 	return Part && !Part->bUnseen ? Part : nullptr;
 }
 
+// Its class's Initial Life Span is the match's, which ends it there: Unreal's BeginPlay would by this machine's clock
+void ASimulatedActor::SetLifeSpan(float)
+{
+	if (HasActorBegunPlay())
+	{
+		Purr::OnlySimulated(TEXT("SetLifeSpan"));
+	}
+}
+
 void ASimulatedActor::PreInitializeComponents()
 {
 	if (Arrive)
@@ -316,6 +325,16 @@ void ASimulatedActor::PreInitializeComponents()
 		Arrive = nullptr;
 	}
 	Super::PreInitializeComponents();
+}
+
+// As it begins to play, which has it tick, and which may be after the match first shows it: a game mode can wait
+void ASimulatedActor::RegisterActorTickFunctions(bool bRegister)
+{
+	Super::RegisterActorTickFunctions(bRegister);
+	if (bRegister && bIdle)
+	{
+		SetActorTickEnabled(false);
+	}
 }
 
 void ASimulatedActor::AddToDrawnCommand(const int32& Value)
@@ -336,6 +355,15 @@ void ASimulatedActor::SendDrawnCommand(FName Command)
 USimulatedComponent::USimulatedComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
+}
+
+void USimulatedComponent::RegisterComponentTickFunctions(bool bRegister)
+{
+	Super::RegisterComponentTickFunctions(bRegister);
+	if (bRegister && bIdle)
+	{
+		SetComponentTickEnabled(false);
+	}
 }
 
 void USimulatedComponent::BeginPlay()
