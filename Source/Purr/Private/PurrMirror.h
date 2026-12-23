@@ -9,6 +9,8 @@
 
 class ASimulatedActor;
 class FObjectPropertyBase;
+struct FPurrTimeline;
+class UPurrBodyComponent;
 class UPurrWheelComponent;
 class USimulatedComponent;
 namespace Purr { struct FWheelState; }
@@ -29,7 +31,15 @@ public:
 	void Update(const purr_unreal_api& Api, purr_unreal_match* Match, TFunctionRef<bool(uint32, FTransform&)> Place);
 
 	/** The bytes of a UPROPERTY, as purr/embed.h's purr_embed_match_field takes them, and where they go. False: Why, or nothing where it isn't the match's. */
-	bool Give(const purr_unreal_api& InApi, purr_unreal_match* InMatch, const UObject& Of, const FProperty& Property, TFunctionRef<bool(uint32, uint32, const FPurrEntity&, TConstArrayView<uint8>)> To, FString& Why);
+	using FGive = TFunctionRef<bool(uint32, uint32, const FPurrEntity&, TConstArrayView<uint8>)>;
+	bool Give(const purr_unreal_api& InApi, purr_unreal_match* InMatch, UObject& Of, const FProperty& Property, FGive To, FString& Why);
+
+#if WITH_EDITOR
+	/** A Purr Body's or a Purr Wheel's settings as the match has them, for its Details. */
+	void ShowSettings(const purr_unreal_api& InApi, purr_unreal_match* InMatch, UActorComponent& Of);
+	/** Whether a change of it in Details does something. bChanges: this machine can change the match. */
+	bool CanEdit(const UObject& Of, const FProperty& Property, bool bChanges) const;
+#endif
 
 	ASimulatedActor* Find(const FPurrEntity& Entity) const
 	{
@@ -37,8 +47,16 @@ public:
 		return Slot ? Slots[*Slot].Actor.Get() : nullptr;
 	}
 
+	/**
+	 * What each of a class's Actors has of a UPROPERTY, its own or its component's (Part), or its Location, Rotation or Transform (Purr::FieldOfPlace), into an
+	 * array of that: how many, in an order that is the same for each of its fields in a frame. INDEX_NONE where it can't: Why.
+	 */
+	int32 CopyAll(const purr_unreal_api& InApi, purr_unreal_match* InMatch, const UClass& Class, const UClass* Part, FName Field, const FArrayProperty& Into, void* To, TFunctionRef<bool(uint32, FTransform&)> Place, FString& Why);
+
 	/** A streamed level Unreal has shown: the next Update finds the Actors of its scene among Shown (notes/unreal/scene-loads.md). */
 	void StreamShown(int32 Stream, const ULevel& Shown);
+	/** A level Unreal has shown, which may be a Level Instance's: the next Update finds the match's Actors that are in one there. */
+	void InstanceShown(const ULevel& Shown);
 	/** Unreal let go of it: its scene's Actors wait for it again. */
 	void StreamGone(int32 Stream) { Streams.Remove(Stream); }
 	/** Another match begins in this level: its Actors show that one's. */
@@ -51,12 +69,19 @@ private:
 		const FProperty* Property;
 		purr_unreal_field Field;
 	};
+	struct FTag // One of the tags the match's code names, which every Actor there has a bool for (notes/unreal/tags.md)
+	{
+		FName Name;
+		purr_unreal_field Field;
+	};
 	struct FClass // A class's own UPROPERTYs, or a Blueprint's own variables. Its bases' are theirs
 	{
 		UClass* Class;
 		uint32 Type;
 		TArray<FStep> Steps;
+		TArray<FTag> Tags; // ASimulatedActor's
 		bool bHides = false; // A component some players may not be shown
+		bool bPlays = false; // One with Timelines
 	};
 
 	struct FHeard // A UFUNCTION that hears an event on this machine: ON(Damage, Local), ON_CHANGED(Hp, Local)
@@ -95,15 +120,22 @@ private:
 	{
 		uint32 From, To, Size;
 	};
-	struct FLate // A pointer to a wheel its Actor's Blueprint is about to make
+	struct FLate // A pointer to a wheel its Actor's Blueprint is about to make, or to a Timeline that is to show Plays
 	{
 		const FObjectPropertyBase* Property;
 		void* To;
 		TWeakObjectPtr<ASimulatedActor> Car;
-		uint64 Which;
+		uint64 Which = 0;
+		TSharedPtr<FPurrTimeline> Plays;
 	};
 
+	// Purr Bodies and Purr Wheels in Details (PurrInspect.cpp)
+	bool GiveBody(const UPurrBodyComponent& Body, const FPurrEntity& Entity, const FProperty& Property, FGive To, FString& Why);
+	bool GiveWheel(UPurrWheelComponent& Wheel, const FProperty& Property, FGive To, FString& Why);
+	static bool Took(bool bTaken, FString& Why);
+
 	void Learn(const purr_unreal_api& Api, purr_unreal_match* Match);
+	void LearnTags(FClass& Class, TConstArrayView<FString> Lines) const;
 	void LearnWheels();
 	static void ReadWheel(Purr::FWheelState& To, const uint8* From, const TArray<FWheelStep>& Steps);
 	static void Point(const TArray<FLate>& At);
@@ -128,7 +160,7 @@ private:
 	FPurrAnimators Animators;
 
 	const purr_unreal_api* Api = nullptr;      // While Update runs
-	const purr_unreal_match* Match = nullptr;
+	purr_unreal_match* Match = nullptr;
 	TWeakObjectPtr<UWorld> World;
 	uint64 Build = 0;                          // What Classes and Structs were learnt of
 	bool bReplaced = false;                    // A Blueprint was compiled or C++ patched since, so its UPROPERTYs are others

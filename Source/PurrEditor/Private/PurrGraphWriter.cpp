@@ -11,8 +11,10 @@
 #include "K2Node_CustomEvent.h"
 #include "K2Node_DynamicCast.h"
 #include "K2Node_ExecutionSequence.h"
+#include "K2Node_ForEachElementInEnum.h"
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
+#include "K2Node_GetDataTableRow.h"
 #include "K2Node_IfThenElse.h"
 #include "K2Node_MacroInstance.h"
 #include "K2Node_MakeArray.h"
@@ -22,11 +24,14 @@
 #include "K2Node_SetForEach.h"
 #include "K2Node_MatchCommand.h"
 #include "K2Node_MatchEvent.h"
+#include "K2Node_CopyMatchField.h"
 #include "K2Node_MatchViewCall.h"
 #include "K2Node_StateMachine.h"
 #include "K2Node_SwitchEnum.h"
 #include "K2Node_SwitchInteger.h"
+#include "K2Node_SwitchName.h"
 #include "K2Node_SwitchString.h"
+#include "K2Node_Timeline.h"
 #include "K2Node_VariableSet.h"
 #include "K2Node_VariableSetRef.h"
 #include "Kismet/GameplayStatics.h"
@@ -79,18 +84,14 @@ FString FPurrGraphWriter::Keep(const UEdGraphPin* Pin)
 	{
 		return Use(*Had, Pin);
 	}
+	const FString Type = KeptType(Pin);
+	if (Owner.Reads.Contains(Pin) && !Type.IsEmpty())
+	{
+		Owner.Gave.Add(Pin);
+		return Stored(Pin, Type);
+	}
 	const FString Name = FString::Printf(TEXT("Kept%d"), ++Made);
-	FEdGraphPinType Its = Pin->PinType;
-	if (Its.PinSubCategoryObject == AActor::StaticClass())
-	{
-		Its.PinSubCategoryObject = ASimulatedActor::StaticClass(); // What a node of Unreal's calls an Actor is one of the match's here
-	}
-	const FString Type = TypeName(Its);
-	if (Type.IsEmpty())
-	{
-		Fail(Pin->GetOwningNode(), FString::Printf(TEXT("The match can't hold what '%s' gives, %s."), *Pin->GetDisplayName().ToString(), *S::TypeToText(Pin->PinType).ToString()));
-	}
-	else
+	if (!Type.IsEmpty())
 	{
 		Held.Add(Name);
 	}
@@ -119,8 +120,12 @@ TArray<const UEdGraphPin*> FPurrGraphWriter::Ways(const UEdGraphNode* Node)
 			return { Completed };
 		}
 	}
+	if (Node->IsA<UK2Node_ForEachElementInEnum>())
+	{
+		return { FindOut(Node, TEXT("then")) };
+	}
 	TArray<const UEdGraphPin*> All;
-	if (IsDelay(Node)) // What's after one isn't after what the rest comes to
+	if (IsDelay(Node) || Node->IsA<UK2Node_Timeline>()) // What's after one isn't after what the rest comes to
 	{
 		return All;
 	}
@@ -249,6 +254,9 @@ const UEdGraphPin* FPurrGraphWriter::RunChoice(const UEdGraphNode* Node, const F
 	return Meet;
 }
 
+// What a loop reads each time round is an expression: a call run as a line ahead of it would run once
+const TCHAR* const FPurrGraphWriter::EachTime = TEXT("A pure function with more than one output can't be read each time round a loop. Set a variable to it before the loop and at the end of its body, and wire that.");
+
 const UEdGraphPin* FPurrGraphWriter::RunMacro(const UEdGraphNode* Node, const FStops& Stops)
 {
 	const FName Macro = StandardMacro(Node);
@@ -264,8 +272,6 @@ const UEdGraphPin* FPurrGraphWriter::RunMacro(const UEdGraphNode* Node, const FS
 	{
 		Breaks.Add(Node, FString::Printf(TEXT("Stop%d"), Made));
 	}
-	// What a loop reads each time round is an expression: a call run as a line ahead of it would run once
-	const TCHAR* EachTime = TEXT("A pure function with more than one output can't be read each time round a loop. Set a variable to it before the loop and at the end of its body, and wire that.");
 	if (Macro == TEXT("ForLoop") || Macro == TEXT("ForLoopWithBreak"))
 	{
 		const FString Low = In(Node, TEXT("FirstIndex"));
@@ -488,6 +494,12 @@ void FPurrGraphWriter::RunCall(const UK2Node_CallFunction* Node)
 		RunOpenLevel(Node, Name == TEXT("OpenLevelBySoftObjectPtr"));
 		return;
 	}
+	if (const UFunction* Function = Node->GetTargetFunction(); Function && Function->GetOwnerClass() == UGameplayStatics::StaticClass()
+		&& (Name == TEXT("GetActorOfClass") || Name == TEXT("GetAllActorsWithInterface") || Name == TEXT("GetAllActorsOfClass") || Name == TEXT("GetAllActorsWithTag") || Name == TEXT("GetAllActorsOfClassWithTag")))
+	{
+		RunFind(Node);
+		return;
+	}
 	if (const UFunction* Function = Node->GetTargetFunction(); Function && Function->GetOwnerClass() == UGameplayStatics::StaticClass() && Name == TEXT("GetCurrentLevelName"))
 	{
 		// Nothing where what it gives is read only by Open Level nodes, through String to Name, each of which names the level
@@ -517,7 +529,52 @@ void FPurrGraphWriter::RunCall(const UK2Node_CallFunction* Node)
 		return;
 	}
 	const FString Does = Call(Node);
+	if (Does.IsEmpty())
+	{
+		return; // A Message, which wrote its own lines
+	}
 	Put(Node, (Gives && Gives->LinkedTo.Num() ? Keep(Gives) + TEXT(" = ") : FString()) + Does + TEXT(";"));
+}
+
+// Those the match has, as simulated C++ finds them (compiler/unreal/finds.inc)
+void FPurrGraphWriter::RunFind(const UK2Node_CallFunction* Node)
+{
+	FString Takes = Me;
+	if (const UEdGraphPin* Class = Node->FindPin(TEXT("ActorClass")))
+	{
+		const UClass* Of = Class->LinkedTo.Num() ? nullptr : Cast<UClass>(Class->DefaultObject);
+		const bool bAny = Of == AActor::StaticClass();
+		if (!Of || (!bAny && !Of->IsChildOf(ASimulatedActor::StaticClass())))
+		{
+			Fail(Node, TEXT("Choose a simulated Actor's class in 'Actor Class' on the node, with no wire to it: the match keeps a list of each class it looks for, and has no other Actors."));
+			return;
+		}
+		Takes += TEXT(", ") + (bAny ? FString(TEXT("AActor")) : NameOf(Of)) + TEXT("::StaticClass()");
+	}
+	if (const UEdGraphPin* Face = Node->FindPin(TEXT("Interface")))
+	{
+		const UClass* Of = Face->LinkedTo.Num() ? nullptr : Cast<UClass>(Face->DefaultObject);
+		if (!IsFace(Of))
+		{
+			Fail(Node, TEXT("Choose one of the project's interfaces in 'Interface' on the node, with no wire to it: the match's build reads it."));
+			return;
+		}
+		Takes += TEXT(", ") + NameOfFace(Of, TEXT("U")) + TEXT("::StaticClass()");
+	}
+	if (Node->FindPin(TEXT("Tag")))
+	{
+		Takes += TEXT(", ") + In(Node, TEXT("Tag"));
+	}
+	const UEdGraphPin* All = Node->FindPin(TEXT("OutActors"), EGPD_Output), *Gives = Given(Node);
+	const FString Does = TEXT("UGameplayStatics::") + Node->FunctionReference.GetMemberName().ToString() + TEXT("(") + Takes;
+	if (All && All->LinkedTo.Num())
+	{
+		Put(Node, Does + TEXT(", ") + Keep(All) + TEXT(");"));
+	}
+	else if (!All && Gives && Gives->LinkedTo.Num())
+	{
+		Put(Node, Keep(Gives) + TEXT(" = ") + Does + TEXT(");"));
+	}
 }
 
 // Open Level (by Name), and by Object Reference: the match's, at the end of the tick and on every machine, as simulated C++'s
@@ -617,6 +674,7 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 		}
 		Running.Add(Node);
 		Ran.Add(Node);
+		Owner.Ran.Add(Node);
 		const UEdGraphPin* After = Next(Node->FindPin(S::PN_Then, EGPD_Output));
 		if (!Node->IsNodeEnabled())
 		{
@@ -645,9 +703,14 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 			{
 				if (Pin->Direction == EGPD_Input && !IsExec(Pin) && !Pin->ParentPin && Pin != Of)
 				{
-					Put(Node, Set + TEXT(".") + Pin->PinName.ToString() + TEXT(" = ") + In(Pin) + TEXT(";"));
+					Put(Node, Set + TEXT(".") + Member(Node, CastChecked<UK2Node_SetFieldsInStruct>(Node)->StructType, Pin->PinName.ToString()) + TEXT(" = ") + In(Pin) + TEXT(";"));
 				}
 			}
+		}
+		else if (const UK2Node_Timeline* Plays = Cast<UK2Node_Timeline>(Node))
+		{
+			RunTimeline(Plays, To);
+			break;
 		}
 		else if (IsDelay(Node))
 		{
@@ -665,14 +728,18 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 		}
 		else if (const UK2Node_DynamicCast* Casts = Cast<UK2Node_DynamicCast>(Node))
 		{
-			if (!Purr::IsSimulated(Casts->TargetType))
+			if (!CanCast(Casts->TargetType))
 			{
-				Fail(Node, TEXT("A simulated graph casts to the classes of simulated Actors and their simulated components."));
+				Fail(Node, NoCast);
 				break;
 			}
 			const FString Is = Keep(Casts->GetCastResultPin());
-			Put(Node, FString::Printf(TEXT("%s = Cast<%s>(%s);"), *Is, *NameOf(Casts->TargetType), *In(Casts->GetCastSourcePin())));
+			Put(Node, Is + TEXT(" = ") + this->Casts(Casts) + TEXT(";"));
 			After = RunChoice(Node, Is, Node->FindPin(S::PN_Then), Node->FindPin(S::PN_CastFailed), Stops);
+		}
+		else if (const UK2Node_GetDataTableRow* Finds = Cast<UK2Node_GetDataTableRow>(Node))
+		{
+			After = RunRow(Finds, Stops);
 		}
 		else if (const UK2Node_MultiGate* Gate = Cast<UK2Node_MultiGate>(Node))
 		{
@@ -694,7 +761,7 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 			}
 			After = Each.Num() ? Next(Each.Last()) : nullptr;
 		}
-		else if (Cast<UK2Node_SwitchEnum>(Node) || Cast<UK2Node_SwitchInteger>(Node) || Cast<UK2Node_SwitchString>(Node))
+		else if (Cast<UK2Node_SwitchEnum>(Node) || Cast<UK2Node_SwitchInteger>(Node) || Cast<UK2Node_SwitchString>(Node) || Cast<UK2Node_SwitchName>(Node))
 		{
 			TArray<const UEdGraphPin*> Arms = Ways(Node);
 			const UEdGraphPin* Is = Node->FindPin(TEXT("Selection"));
@@ -722,7 +789,7 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 				{
 					const FString Name = Arm->PinName.ToString();
 					Put(Node, Else + (Texts ? FString::Printf(TEXT("if ((%s).Equals(%s, ESearchCase::%s))"), *Of, *Purr::Quoted(Name), Texts->bIsCaseSensitive ? TEXT("CaseSensitive") : TEXT("IgnoreCase"))
-						: FString::Printf(TEXT("if (%s == %s)"), *Of, Cast<UK2Node_SwitchEnum>(Node) ? *(Type + TEXT("::") + Name) : *Name)));
+						: FString::Printf(TEXT("if (%s == %s)"), *Of, Cast<UK2Node_SwitchEnum>(Node) ? *Entry(Type, Name) : Cast<UK2Node_SwitchName>(Node) ? *Purr::Quoted(Name) : *Name)));
 					RunBlock(Node, Runs(Arm) ? Arm : nullptr, Until);
 					Else = TEXT("else ");
 				}
@@ -744,16 +811,24 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 			{
 				if (Pin->Direction == EGPD_Input && !IsExec(Pin) && !Pin->ParentPin) Gives.Add(Pin);
 			}
-			if (bState && Gives.Num())
+			if (bApart && Gives.Num())
 			{
 				Fail(Node, TEXT("A state's pin runs in a method of its own, which gives nothing back: set a variable, and return it after the State Machine node."));
 				break;
 			}
-			for (const UEdGraphPin* Pin : Gives.Num() > 1 ? Gives : TArray<const UEdGraphPin*>())
+			// C++'s own function returns what it says it does, and a Blueprint's its one output
+			const bool bNative = Overrides && Overrides->HasAnyFunctionFlags(FUNC_Native);
+			const UEdGraphPin* Returned = nullptr;
+			for (const UEdGraphPin* Pin : Gives)
 			{
+				if (bNative ? Pin->PinName == S::PN_ReturnValue : Gives.Num() == 1)
+				{
+					Returned = Pin;
+					continue;
+				}
 				Put(Node, Purr::CodeName(Pin->PinName.ToString()) + TEXT(" = ") + In(Pin) + TEXT(";")); // A reference the caller gave
 			}
-			Put(Node, Gives.Num() == 1 ? TEXT("return ") + In(Gives[0]) + TEXT(";") : FString(TEXT("return;")));
+			Put(Node, Returned ? TEXT("return ") + In(Returned) + TEXT(";") : FString(TEXT("return;")));
 			break;
 		}
 		else if (Cast<UK2Node_MacroInstance>(Node))
@@ -764,6 +839,10 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 		{
 			After = RunEach(Node);
 		}
+		else if (const UK2Node_ForEachElementInEnum* Entries = Cast<UK2Node_ForEachElementInEnum>(Node))
+		{
+			After = RunEntries(Entries);
+		}
 		else if (Cast<UK2Node_MatchCommand>(Node))
 		{
 			Fail(Node, TEXT("It makes the Custom Event it's wired to a command, so it goes right after one, with nothing between."));
@@ -772,6 +851,11 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 		else if (Cast<UK2Node_MatchViewCall>(Node))
 		{
 			Fail(Node, TEXT("It makes the Custom Event it's wired to a view call, so it goes right after one, with nothing between. Here, call that event."));
+			break;
+		}
+		else if (Cast<UK2Node_CopyMatchField>(Node))
+		{
+			Fail(Node, TEXT("It copies what this machine shows, for a graph that isn't simulated, such as Event Tick's. Here, use Match Find All and a For Each Loop."));
 			break;
 		}
 		else if (const UK2Node_StateMachine* Machine = Cast<UK2Node_StateMachine>(Node))
@@ -796,10 +880,11 @@ FString FPurrGraphWriter::Params(const UEdGraphNode* Node)
 		{
 			continue;
 		}
-		const FString Type = TypeName(Pin->PinType);
+		const FString Type = Cast<UK2Node_MatchEvent>(Node) ? FieldType(Pin->PinType) : TypeName(Pin->PinType);
 		if (Type.IsEmpty())
 		{
-			Fail(Node, FString::Printf(TEXT("The match can't take '%s', %s."), *Pin->GetDisplayName().ToString(), *S::TypeToText(Pin->PinType).ToString()));
+			const bool bActor = Pin->PinType.PinSubCategoryObject == AActor::StaticClass();
+			Fail(Node, FString::Printf(TEXT("The match can't take '%s', %s.%s"), *Pin->GetDisplayName().ToString(), *S::TypeToText(Pin->PinType).ToString(), bActor ? TEXT(" Make it a Simulated Actor.") : TEXT("")));
 			continue;
 		}
 		const bool bWhole = Pin->PinType.IsContainer() || Type == TEXT("FString") || (Cast<UK2Node_MatchEvent>(Node) && Type != TEXT("FPlayerID"));
@@ -822,6 +907,11 @@ TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Whole(const UEdGraphNode* From
 		FString Name;
 		One.Split(TEXT(" "), nullptr, &Name, ESearchCase::CaseSensitive, ESearchDir::FromEnd);
 		Methods[0].Own.Add(Name);
+	}
+	Begin(From);
+	if (const UK2Node_MatchCommand* Asks = Cast<UK2Node_MatchCommand>(From))
+	{
+		Begin(Asks->GetCommand());
 	}
 	Run(From->FindPin(S::PN_Then, EGPD_Output), {});
 	const TArray<FLine> After = Finish();
@@ -855,9 +945,11 @@ TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Heard(const UK2Node_MatchEvent
 
 TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Shown(const UK2Node_MatchViewCall* Node)
 {
-	const UK2Node_CustomEvent* Event = Node->GetViewCall();
-	return { { FString::Printf(TEXT("VIEW_CALL(%s) UFUNCTION() void %s(%s);"), Node->bVerified ? TEXT("Verified") : TEXT(""),
-		*Purr::CodeName(Event->CustomFunctionName.ToString()), *Params(Event)), Event } };
+	const UK2Node_Event* Event = Node->GetViewCall();
+	const FString Name = Purr::CodeName(Event->GetFunctionName().ToString());
+	const bool bFace = !Event->IsA<UK2Node_CustomEvent>(); // An interface's
+	return { { FString::Printf(TEXT("VIEW_CALL(%s) UFUNCTION() %svoid %s(%s)%s;"), Node->bVerified ? TEXT("Verified") : TEXT(""), bFace ? TEXT("virtual ") : TEXT(""),
+		*(bFace ? Name + TEXT("_Implementation") : Name), *Params(Event), bFace ? TEXT(" override") : TEXT("")), Event } };
 }
 
 TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Command(const UK2Node_MatchCommand* Node)
@@ -895,6 +987,21 @@ TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Function(const UEdGraph* Graph
 	{
 		Me = TEXT("nullptr");
 	}
+	if (Over) // As C++ overrides it, which purr reads as the method itself (compiler/unreal/lex.c)
+	{
+		Overrides = Over;
+		FString Gives, Why;
+		TArray<FString> Takes;
+		if (!Signature(Over, Gives, Takes, &Why))
+		{
+			Fail(Entry, Why);
+		}
+		AddLocals(Entry);
+		TArray<FLine> All = Whole(Entry, FString(), Takes);
+		All[0].Text = TEXT("virtual ") + Gives + TEXT(" ") + Purr::CodeName(Graph->GetName()) + TEXT("_Implementation(") + FString::Join(Takes, TEXT(", ")) + TEXT(")")
+			+ (Over->HasAnyFunctionFlags(FUNC_Const) ? TEXT(" const override") : TEXT(" override"));
+		return All;
+	}
 	FString Gives = TEXT("void");
 	TArray<FString> Outputs; // With more than one, each is a reference the function sets
 	if (Results.Num())
@@ -920,15 +1027,20 @@ TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Function(const UEdGraph* Graph
 	{
 		Outputs.Reset();
 	}
+	AddLocals(Entry);
+	return Whole(Entry, (bLibrary ? TEXT("static ") : TEXT("")) + Gives + TEXT(" ") + Purr::CodeName(Graph->GetName()), Outputs);
+}
+
+void FPurrGraphWriter::AddLocals(const UK2Node_FunctionEntry* Entry)
+{
 	for (const FBPVariableDescription& Local : Entry->LocalVariables)
 	{
 		const FString Type = TypeName(Local.VarType), Name = Local.VarName.ToString();
+		if (Type.IsEmpty())
+		{
+			Fail(Entry, FString::Printf(TEXT("The match can't hold the local variable '%s', %s."), *Name, *S::TypeToText(Local.VarType).ToString()));
+			continue;
+		}
 		Locals.Add(FString::Printf(TEXT("%s %s = %s;"), *Type, *Purr::CodeName(Name), *Literal(Entry, Local.VarType, Local.DefaultValue, nullptr, Name)));
 	}
-	if (Over) // As C++ overrides it, which purr reads as the method itself (compiler/unreal/lex.c)
-	{
-		return Whole(Entry, TEXT("virtual ") + Gives + TEXT(" ") + Purr::CodeName(Graph->GetName()) + TEXT("_Implementation"), Outputs,
-			Over->HasAnyFunctionFlags(FUNC_Const) ? TEXT(" const override") : TEXT(" override"));
-	}
-	return Whole(Entry, (bLibrary ? TEXT("static ") : TEXT("")) + Gives + TEXT(" ") + Purr::CodeName(Graph->GetName()), Outputs);
 }

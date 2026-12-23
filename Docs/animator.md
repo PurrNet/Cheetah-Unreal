@@ -26,8 +26,12 @@ can't play is an error on that node, which says what to draw in its place.
 Set its parameters and read its state in the match, as you would with the engine's own animator:
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "PurrAnimator.h"
 #include "Simulated.h"
+#include "Automaton.generated.h"
 
 USTRUCT() struct FSwingHit : public FMatchEvent { GENERATED_BODY() };
 

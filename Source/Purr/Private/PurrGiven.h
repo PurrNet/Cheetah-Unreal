@@ -4,6 +4,27 @@
 #include "Simulated.h"
 #include "purr_unreal.h"
 
+/** Arguments as purr_unreal.h has them, until it goes. */
+struct FPurrParts
+{
+	purr_unreal_value Of(const Purr::FArgument& One)
+	{
+		static_assert(int32(Purr::FArgument::Struct) == PURR_UNREAL_STRUCT && int32(Purr::FArgument::List) == PURR_UNREAL_LIST, "the kinds are purr_unreal.h's");
+		TArray<purr_unreal_value> Its;
+		Its.Reserve(One.Parts.Num());
+		for (const Purr::FArgument& Part : One.Parts)
+		{
+			Its.Add(Of(Part));
+		}
+		const purr_unreal_value* Parts = Its.IsEmpty() ? nullptr : Its.GetData(); // Which stays where it is as the array moves
+		if (Parts) Held.Add(MoveTemp(Its));
+		return { purr_unreal_kind(One.Kind), One.Bytes.GetData(), One.Size, One.Count, Parts };
+	}
+
+private:
+	TArray<TArray<purr_unreal_value>> Held;
+};
+
 /** The player's input that the game's own code sets (Session::SetInput), held for the match: notes/unreal/input.md. */
 class FPurrGiven
 {

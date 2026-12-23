@@ -54,8 +54,8 @@ namespace Purr
 		float Drop() const { return SuspensionDistance * TargetPosition; }
 	};
 
-	/** Which of its Actor's wheels this is, the same in the editor, in Play and in a build. */
-	PURR_API uint64 WheelKey(const UPurrWheelComponent& Wheel);
+	/** Which of its Actor's components this is, a wheel or a Physics Constraint: the same in the editor, in Play and in a build. */
+	PURR_API uint64 ComponentKey(const UActorComponent& Of);
 }
 
 /**

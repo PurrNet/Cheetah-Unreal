@@ -23,6 +23,18 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Time Travel", meta = (ClampMin = 0, ClampMax = 120, Units = "s"))
 	float KeepSeconds = 10;
 
+	/** The next Play goes on with the match from where the last one was stopped, with the code as it is now. It starts afresh, and says why, where the level changed since or others could join that match. */
+	UPROPERTY(Config, EditAnywhere, Category = "Play", meta = (DisplayName = "Resume the match in the next Play"))
+	bool bResumeMatch = false;
+
+	/** The next Play starts the match from its start, once. */
+	UFUNCTION(CallInEditor, Category = "Play")
+	void DiscardSavedMatch();
+
+	/** Say in a simulated Actor's Details what the match takes of each of its components. The Outliner's mark is a column, which its header hides. */
+	UPROPERTY(Config, EditAnywhere, Category = "Hints", meta = (DisplayName = "Hint in Details"))
+	bool bHintInDetails = true;
+
 	/** The Profiler window's Record button, as it was left. */
 	UPROPERTY(Config)
 	bool bRecordProfile = true;

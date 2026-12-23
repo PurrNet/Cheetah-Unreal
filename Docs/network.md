@@ -2,10 +2,6 @@
 
 # Where a match is played
 
-> **Partly built in Unreal** (PurrLay relay networking & project key): Open, join and leave through PurrLay with the project key work, joining by address, and Consensus rooms with builds registered by the editor and by packaging (run in Unreal on Linux). The machine that hosts kicks, bans and ends the match (notes/unreal/session.md). A transport of the host's is not built.
-
-> **Partly built in Unreal** (Headless dedicated server build & join workflow): Tools builds a level's match as a server program, which a game joins by its address; it can't run the project's authenticator.
-
 This page is about **Player Hosted** games and dedicated servers. By default a room is a
 [Consensus room](consensus.md) instead: every player is a client, and the match goes on when whoever opened it leaves.
 Pick Player Hosted for a game that needs a host: one that [checks who joins](who-joins.md),
@@ -13,13 +9,23 @@ Pick Player Hosted for a game that needs a host: one that [checks who joins](who
 
 Set it in **Project Settings > Plugins > PurrNet Cheetah > Hosting Mode**.
 
+### Start flags, for testing
+
+Two players can meet with no menu and no code. In the same settings, under **Testing**, tick **Editor** in **Start Server
+Flags** and **Standalone Game** in **Start Client Flags**. Press Play, then pick **Standalone Game** in the menu beside
+it: both windows are in one match. Clear the flags before you release, so that your menu decides.
+
 Pressing Play starts a match on this machine, with this machine as its host. `Session` opens that match to others,
 joins theirs and leaves. These are plain calls, made from a menu's buttons:
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/TextBlock.h"
 #include "PurrMatch.h"
+#include "LobbyWidget.generated.h"
 
 UCLASS()
 class ULobbyWidget : public UUserWidget
@@ -46,6 +52,8 @@ public:
 ```
 
 The room is empty until the match is open: show it every frame, not on the line after the call.
+
+A C++ widget needs Unreal's UI module: add `PublicDependencyModuleNames.Add("UMG");` to your game module's `Build.cs`.
 
 In Blueprint they are nodes of the **Purr Match** subsystem: **Open**, **Join**, **Connect To**, **Leave** and **Start**.
 
@@ -91,7 +99,11 @@ A player anywhere can join with the room code. Nobody needs to forward a port.
 Until you link your PurrNet project, Player Hosted rooms are on PurrNet's shared test relay, which is not for a released
 game.
 
-Paste the project's key in **Project Settings > Plugins > PurrNet Cheetah > Project Key**.
+1. Make a free project on [purrnet.dev](https://purrnet.dev) and paste its key in **Project Settings > Plugins > PurrNet
+   Cheetah > Project Key**.
+2. Extract [the PurrNet plugin's zip](https://github.com/PurrNet/Cheetah/releases/latest/download/purrnet-unreal-plugin.zip)
+   into `Plugins`, beside `Plugins/Purr`, and open the editor again.
+3. Sign in under **Tools > PurrNet > PurrNet Packages**. Packaging then registers each build with your project.
 
 `Open()` also listens on port 7777: a machine on the same network, or a player on this one, joins it directly with
 `ConnectTo(TEXT("192.168.1.20"))` (`TEXT("127.0.0.1")`), with no relay between them.
@@ -150,7 +162,14 @@ A dedicated server runs the match with no engine and no player in it, where play
 
 Open the level it is for and choose **Tools > PurrNet > Build Dedicated Server > For Packaged Games...**, or **For Play in the
 Editor...** for a server that the editor's Play joins: the other is refused. The server runs that one level, and a game joins it
-while that level plays.
+while that level plays. Or from a command line:
+
+```powershell
+UnrealEditor-Cmd.exe <project>.uproject -run=PurrServer -Map=/Game/Maps/Arena -Out=<path/to/server> [-Play] [-Linux]
+```
+
+A project with an [authenticator](who-joins.md) gets it beside the server, as `<server>.authenticator` and, for packaged games,
+`<server>.auth`. Copy them along with the server.
 
 A Linux server can be built on any system. It runs on Ubuntu 20.04, Debian 11 and newer with nothing to install.
 After copying it there from Windows, run `chmod +x` on it once.
@@ -162,8 +181,12 @@ room on the relay). `--help` lists the rest.
 The first player asks the server for a match with `/0`, and the others join that match by the room it names:
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "PurrMatch.h"
+#include "ServerLobbyWidget.generated.h"
 
 UCLASS()
 class UServerLobbyWidget : public UUserWidget

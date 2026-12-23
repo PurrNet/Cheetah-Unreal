@@ -47,7 +47,7 @@ void UK2Node_StateMachine::AllocateDefaultPins()
 	CreatePin(EGPD_Input, S::PC_Exec, S::PN_Execute);
 	CreatePin(EGPD_Output, S::PC_Exec, S::PN_Then);
 	UEdGraphPin* State = Enum ? CreatePin(EGPD_Input, S::PC_Byte, Enum.Get(), PN_State) : CreatePin(EGPD_Input, S::PC_Wildcard, PN_State);
-	State->PinToolTip = TEXT("A Get of one of the Blueprint's own variables of a C++ enum: the state. Set the variable to change state.");
+	State->PinToolTip = TEXT("A Get of one of the Blueprint's own variables of an enum: the state. Set the variable to change state.");
 	for (const FString& Name : States())
 	{
 		const FText Shown = Enum->GetDisplayNameTextByIndex(Enum->GetIndexByNameString(Name));
@@ -132,7 +132,7 @@ void UK2Node_StateMachine::Check(FCompilerResultsLog& MessageLog) const
 	const UEdGraphPin* State = FindPin(PN_State);
 	if (!Enum || !State || State->LinkedTo.IsEmpty())
 	{
-		MessageLog.Error(*LOCTEXT("NoState", "Wire the State pin of @@ from a Get of one of the Blueprint's own variables of a C++ enum.").ToString(), this);
+		MessageLog.Error(*LOCTEXT("NoState", "Wire the State pin of @@ from a Get of one of the Blueprint's own variables of an enum.").ToString(), this);
 		return;
 	}
 	for (const UEdGraphPin* Pin : Pins)
@@ -142,10 +142,6 @@ void UK2Node_StateMachine::Check(FCompilerResultsLog& MessageLog) const
 			MessageLog.Error(*FText::Format(LOCTEXT("Orphaned", "@@ has no {0} pin anymore, which still has wires: take them off, or wire them to a pin it has."),
 				FText::FromName(Pin->PinName)).ToString(), this);
 		}
-	}
-	if (!Enum->IsNative())
-	{
-		MessageLog.Error(*LOCTEXT("NotNative", "@@ runs over a C++ enum, UENUM(BlueprintType): the match has no Blueprint enums.").ToString(), this);
 	}
 	if (MachineName.IsNone())
 	{

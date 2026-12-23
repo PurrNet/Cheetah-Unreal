@@ -2,8 +2,6 @@
 
 # Cheats and developer tools
 
-> **Partly built in Unreal** (Developer console and development-only commands): Play uses Unreal's console. The native bridge and lowering have tests, the editor interaction still needs a live check.
-
 The match's commands are in Unreal's own console, under `cheetah`. Press the **backquote** key (the one with **~** on a US
 keyboard) in Play. Type `cheetah help` and press **Enter** to see the commands in this game. The match keeps running while you
 type.
@@ -28,7 +26,11 @@ Mark a [command](commands.md) for development and it appears in `help` automatic
 owner of a gun more ammo.
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Simulated.h"
+#include "Gun.generated.h"
 
 UCLASS()
 class AGun : public ASimulatedActor
@@ -61,10 +63,14 @@ calls the method immediately. It needs no sender, ownership or entity ID. It sen
 and replay never calls it. Keep changes to gameplay in a match command.
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/Actor.h"
 #include "Kismet/GameplayStatics.h"
 #include "Simulated.h"
+#include "CameraTools.generated.h"
 
 UCLASS()
 class ACameraTools : public AActor

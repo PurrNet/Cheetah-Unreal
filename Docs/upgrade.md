@@ -2,10 +2,6 @@
 
 # Installing and upgrading
 
-> **Partly built in Unreal** (Automatic release purr fetch into shared cache): The plugin fetches its version of purr and checks an override. The editor test covers fetch faults but does not check Play waiting for the download.
-
-> **Partly built in Unreal** (Editor / bundler live build & diagnostics): Play builds and runs the match, and the PurrNet Packages window installs the plugin; inspectors and file templates are not built.
-
 The package and the `purr` command go together: `purr` builds your game, and each version of the package fits one
 version of it. A released package downloads its own `purr` the first time it's needed, and the build waits for it.
 Each version is kept in its own folder under your local application data (`PurrNet/Cheetah/purr/`), so projects on

@@ -2,10 +2,6 @@
 
 # A whole small game: an arena shooter
 
-> **Partly built in Unreal** (Canonical Arena demo & starter project): Cheetah-Unreal ships the C++ arena with the plugins. There is no Blueprint version of the demo.
-
-> **Partly built in Unreal** (Deterministic 3D physics (Box3D)): Bodies, simple collision with its channels, which code changes as the match runs, scenery, Landscapes, a level's Physics Constraints and the break of one heard, touches, and line, sphere, box and capsule traces by channel or kind of object and overlaps (notes/unreal/traces.md), of the match as a player saw it too (notes/unreal/rewind.md); complex collision on simulated Actors, a Landscape's holes, and a constraint's motors or one in a class that code spawns are not built.
-
 Players who move with WASD, shoot with Space, take 3 hits and come back at their spawn point, a score for each, a
 HUD and a burst of particles where a shot lands. Four scripts and a scene. Each part says which rule of simulated
 code it shows. [Testing it](testing.md) plays it in a test.

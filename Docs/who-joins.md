@@ -2,8 +2,6 @@
 
 # Who may join a match
 
-> **Partly built in Unreal** (The game's check of who joins & disconnect reasons): A match a game hosts checks who joins. A dedicated server can't run the class.
-
 Out of the box anyone who has your game can join a match. To let in only people you know (a Steam account, a login, a
 password), write one class with two halves. The **joining machine** makes a proof, and the **machine that hosts** checks
 it and returns the player's account, or why they can't join.
@@ -12,11 +10,15 @@ That takes a machine that hosts, and rooms have none by default. Set **Project S
 Mode** to **Player Hosted**, or run a [dedicated server](network.md#dedicated-servers).
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "GenericPlatform/GenericPlatformHttp.h"
 #include "HttpModule.h"
 #include "Interfaces/IHttpResponse.h"
 #include "Internationalization/Regex.h"
 #include "MatchAuthenticator.h"
+#include "SteamAuth.generated.h"
 
 UCLASS()
 class USteamAuth : public UMatchAuthenticator
@@ -122,8 +124,12 @@ The check runs inside the host's game, so it can read what the game holds: a roo
 Each machine keeps an id of its own as the account, and the joining machine sends it with the password it was given:
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "MatchAuthenticator.h"
 #include "Misc/ConfigCacheIni.h"
+#include "RoomPassword.generated.h"
 
 UCLASS()
 class URoomPassword : public UMatchAuthenticator
@@ -167,8 +173,30 @@ game's frames until it returns.
 
 ## On a dedicated server
 
-A server built from Unreal has no Unreal in it, so it can't run your `UMatchAuthenticator`. Give it a program of your own that
-makes the same check, in any language:
+A dedicated server runs the same class. It has no engine in it, so the build puts a small program beside it that does, and
+the server starts that program by itself:
+
+```
+my-server(.exe)
+my-server.auth/            the program: ship it with the server
+my-server.authenticator    names it
+```
+
+Environment variables you give the server reach your check. A server built without an authenticator says so and stops,
+unless you start the executable with `--anonymous` to let anyone in.
+
+For packaged games the program is your project, packaged with no level in it (about 350 MB, and as long as packaging the
+game takes). Unreal does it as the editor goes on, and says when it's done. A server for **Play in the Editor** starts your
+editor's own program with no window instead, so it has no `.auth` folder and runs on this machine only.
+
+It's your game's own Game Instance with no level open, so its subsystems, HTTP requests and timers work. An asset is there if
+your class names it in its code or its defaults. A Shipping build logs nothing, so set `bUseLoggingInShipping = true;` in your
+`.Target.cs` to read your class's log in the server's output.
+
+For a Linux server built on Windows, your Unreal needs to package for Linux: Epic's
+[cross-compile toolchain](https://dev.epicgames.com/documentation/en-us/unreal-engine/linux-development-requirements-for-unreal-engine)
+and Linux in the launcher's options for your engine. Without them the server is built with a warning, and you can give it a
+program of your own that makes the same check, in any language:
 
 ```
 my-server --port 7777 --authenticator "node check.mjs"
@@ -178,17 +206,18 @@ The server starts it and writes a line to its standard input for each player tha
 The program answers with a line on its standard output: `purr-auth accept <id> <the account in base64>`, or
 `purr-auth deny <id> <what the player reads, in base64>`. Anything else it prints is in the server's log.
 
-Environment variables you give the server reach your check. A server built without an authenticator says so and stops,
-unless you start the executable with `--anonymous` to let anyone in.
-
 ## Show why a join failed
 
 When a machine leaves a match, is removed from one or can't join one, you can show why:
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/TextBlock.h"
 #include "PurrMatch.h"
+#include "MenuWidget.generated.h"
 
 UCLASS()
 class UMenuWidget : public UUserWidget

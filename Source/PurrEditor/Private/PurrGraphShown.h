@@ -21,13 +21,20 @@ private:
 		const UEdGraphNode* Node = nullptr;
 		FString Event; // What runs it, as its graph shows it
 		bool bBegins = false; // Begin Play, which On Spawned is the match's of
+		FString Plays;        // The Timeline of this machine's whose pin runs it, by its name
+		bool bAuto = false;   // ...which plays by itself (AutoPlay)
 	};
 
 	void Go();
 	void Then(const UEdGraphNode* Node);
 	void Look(const UEdGraphNode* Node);
+	void Asks(const UEdGraphNode* From);
+	void Told(const UEdGraphNode* Node, const UTimelineTemplate* Its);
 	void Sets(const UEdGraphNode* Node, const UK2Node_Variable* Of);
 	void Calls(const UClass* Class, FName Name, const FString& On, const UEdGraphNode* By);
+	void CallsFace(const UClass* Face, FName Name, const UEdGraphNode* By);
+	void PutCall(const UEdGraphNode* By, const FString& On, FName Name);
+	FPurrBlueprints::ERuns WhoRuns(const UClass* Class, FName Name, const UEdGraphNode* In) const;
 	void Put(const UEdGraphNode* Node, const FString& Line, const FString& Why);
 	bool On(const UEdGraphNode* Node, FString& Before, FString& Is);
 	bool Variable(const UK2Node_Variable* Node, FString& Before, FString& Is);
@@ -38,6 +45,8 @@ private:
 	FPlace At;
 	TArray<FPlace> Left;
 	TSet<const UEdGraphNode*> Seen;
+	TSet<const UEdGraphNode*> Does; // What this machine runs of the event graphs
+	TMap<const UEdGraphPin*, FString> Read; // ...the pins of others those read, and what runs what reads each
 	TMap<const UClass*, TArray<FPurrBlueprints::FLine>> Lines;
 	int32 Made = 0;
 };

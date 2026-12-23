@@ -227,7 +227,7 @@ void FPurrInput::Read(const purr_unreal_api& Api, const APlayerController* Playe
 	}
 }
 
-void FPurrInput::Renew(const purr_unreal_api& Api, const purr_unreal_match* Match)
+void FPurrInput::Renew(const purr_unreal_api& Api, purr_unreal_match* Match)
 {
 	const uint64 Now = Api.build(Match);
 	if (Now == Build)
@@ -360,7 +360,7 @@ void FPurrInput::ReadScreen(const purr_unreal_api& Api, purr_unreal_match* Match
 }
 
 // `action	AHero	MoveAction	AHero_MoveAction` for a property, `asset	/Game/Input/IA_Move.IA_Move	Asset_IA_Move_1234` for one by its path
-void FPurrInput::Learn(const purr_unreal_api& Api, const purr_unreal_match* Match)
+void FPurrInput::Learn(const purr_unreal_api& Api, purr_unreal_match* Match)
 {
 	Actions.Reset();
 	Type = Api.type(Match, "UnrealActions");

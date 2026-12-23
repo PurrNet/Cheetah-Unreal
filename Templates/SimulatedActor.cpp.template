@@ -1,0 +1,20 @@
+%COPYRIGHT_LINE%
+
+%PCH_INCLUDE_DIRECTIVE%
+%MY_HEADER_INCLUDE_DIRECTIVE%
+%ADDITIONAL_INCLUDE_DIRECTIVES%
+
+// Called every tick of the match. Match::DeltaTime() is how long one is
+void %PREFIXED_CLASS_NAME%::Step()
+{
+	%CURSORFOCUSLOCATION%
+}
+
+// Called every frame, on this machine
+void %PREFIXED_CLASS_NAME%::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+}
+
+%ADDITIONAL_MEMBER_DEFINITIONS%

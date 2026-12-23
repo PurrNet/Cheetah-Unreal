@@ -5,6 +5,9 @@
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
 #include "Engine/Blueprint.h"
+#include "Curves/CurveBase.h"
+#include "Engine/DataAsset.h"
+#include "Engine/DataTable.h"
 #include "EngineUtils.h"
 #include "HAL/FileManager.h"
 #include "Internationalization/Regex.h"
@@ -14,17 +17,23 @@
 #include "K2Node_MatchCommand.h"
 #include "K2Node_MatchEvent.h"
 #include "K2Node_MatchViewCall.h"
+#include "K2Node_StateMachine.h"
+#include "K2Node_Timeline.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/FileHelper.h"
 #include "Misc/ScopeExit.h"
 #include "Engine/SCS_Node.h"
+#include "Engine/TimelineTemplate.h"
 #include "Engine/SimpleConstructionScript.h"
+#include "PhysicsEngine/PhysicsConstraintComponent.h"
 #include "PurrAnimator.h"
+#include "PurrAssetRows.h"
 #include "PurrBody.h"
 #include "PurrWheel.h"
 #include "PurrGraphShown.h"
 #include "PurrGraphWriter.h"
+#include "PurrMessages.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
 #include "Simulated.h"
@@ -36,12 +45,32 @@ namespace
 	// The nodes that show an error or a warning of the last build's, for the next to take back
 	TArray<TWeakObjectPtr<UEdGraphNode>> Marked;
 
+	// Whether a USTRUCT's UPROPERTYs may name a class of the match's
+	bool NamesClass(const FProperty* Type)
+	{
+		if (const FClassProperty* Class = CastField<FClassProperty>(Type)) return Purr::IsSimulated(Class->MetaClass);
+		if (const FArrayProperty* Array = CastField<FArrayProperty>(Type)) return NamesClass(Array->Inner);
+		if (const FSetProperty* Set = CastField<FSetProperty>(Type)) return NamesClass(Set->ElementProp);
+		if (const FMapProperty* Map = CastField<FMapProperty>(Type)) return NamesClass(Map->KeyProp) || NamesClass(Map->ValueProp);
+		if (const FStructProperty* Struct = CastField<FStructProperty>(Type))
+		{
+			for (TFieldIterator<FProperty> It(Struct->Struct); It; ++It)
+			{
+				if (NamesClass(*It))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	// Each file's lines as they were last written, by the node each is of (NodeAt)
 	TMap<FString, TArray<TWeakObjectPtr<const UEdGraphNode>>> LastWritten;
 
 	UBlueprint* BlueprintOf(const UClass* Class)
 	{
-		return Purr::IsSimulated(Class) || FPurrBlueprints::IsLibrary(Class) ? Cast<UBlueprint>(Class->ClassGeneratedBy) : nullptr;
+		return Purr::IsSimulated(Class) || Purr::IsAsset(Class) || FPurrBlueprints::IsLibrary(Class) ? Cast<UBlueprint>(Class->ClassGeneratedBy) : nullptr;
 	}
 
 	struct FSimulatedEvent
@@ -107,12 +136,17 @@ namespace
 
 	const UEdGraph* FindFunction(const UBlueprint* Blueprint, FName Name)
 	{
-		const TObjectPtr<UEdGraph>* Found = Blueprint->FunctionGraphs.FindByPredicate([Name](const UEdGraph* Graph) { return Graph->GetFName() == Name; });
+		auto Is = [Name](const UEdGraph* Graph) { return Graph->GetFName() == Name; };
+		const TObjectPtr<UEdGraph>* Found = Blueprint->FunctionGraphs.FindByPredicate(Is);
+		for (int32 k = 0; k < Blueprint->ImplementedInterfaces.Num() && !Found; k++)
+		{
+			Found = Blueprint->ImplementedInterfaces[k].Graphs.FindByPredicate(Is);
+		}
 		return Found ? Found->Get() : nullptr;
 	}
 
-	// A simulated C++ class's UFUNCTION(BlueprintNativeEvent) of that name, which a Blueprint under it overrides as C++ does,
-	// in Name_Implementation (pick f1 of notes/unreal/surface.md)
+	// A simulated C++ class's UFUNCTION(BlueprintNativeEvent) of that name, or a data asset's, which a Blueprint under it
+	// overrides as C++ does, in Name_Implementation (pick f1 of notes/unreal/surface.md)
 	const UFunction* NativeEvent(const UClass* Class, FName Name)
 	{
 		while (BlueprintOf(Class)) // Past a Blueprint between them that overrides it too
@@ -122,7 +156,7 @@ namespace
 		const UFunction* Function = Class ? Class->FindFunctionByName(Name) : nullptr;
 		const UClass* Owner = Function ? Function->GetOwnerClass() : nullptr;
 		return Owner && Function->HasAllFunctionFlags(FUNC_BlueprintEvent | FUNC_Native) && Owner->HasAnyClassFlags(CLASS_Native) &&
-			Purr::IsSimulated(Owner) ? Function : nullptr;
+			(Purr::IsSimulated(Owner) || Purr::IsAsset(Owner)) ? Function : nullptr;
 	}
 
 	// Whether a C++ method is marked as this machine's, which Unreal has no word of: read where purr reads it
@@ -154,6 +188,102 @@ namespace
 	}
 }
 
+const UFunction* FPurrBlueprints::FaceEvent(const UClass* Class, FName Name)
+{
+	for (const UClass* Of = Class; Of; Of = Of->GetSuperClass())
+	{
+		for (const FImplementedInterface& One : Of->Interfaces)
+		{
+			const UFunction* Its = One.Class ? One.Class->FindFunctionByName(Name) : nullptr;
+			if (Its && Its->HasAnyFunctionFlags(FUNC_BlueprintEvent) && FPurrGraphWriter::IsFace(One.Class))
+			{
+				return Its;
+			}
+		}
+	}
+	return nullptr;
+}
+
+const UFunction* FPurrBlueprints::Overridden(const UClass* Class, FName Name)
+{
+	const UFunction* Native = NativeEvent(Class, Name);
+	return Native ? Native : FaceEvent(Class, Name);
+}
+
+bool FPurrBlueprints::MayCallParent(const UClass* Parent, FName Name)
+{
+	if (Parent->HasAnyClassFlags(CLASS_Native))
+	{
+		const UFunction* Its = Parent->FindFunctionByName(Name);
+		return Its && Its->HasAllFunctionFlags(FUNC_BlueprintEvent | FUNC_Native) && (Purr::IsSimulated(Parent) || FPurrGraphWriter::IsFace(Parent));
+	}
+	return Purr::IsSimulated(Parent) && !Algo::AnyOf(SimulatedEvents, [Name](const FSimulatedEvent& Is) { return Name == Is.Name; });
+}
+
+// A Blueprint's own function or event that one of a class above it stands for, and any of an interface's that graphs call
+bool FPurrBlueprints::NeedOverrides()
+{
+	TArray<FNeeded> More;
+	for (const TPair<const UClass*, FWritten>& Class : Classes)
+	{
+		auto Take = [&](FName Name)
+		{
+			if (Has(Class.Key, Name) && !Known.Contains({ Class.Key, Name }) && !IsMachines(Class.Key, Name))
+			{
+				Known.Add({ Class.Key, Name });
+				More.Add({ Class.Key, Name, nullptr });
+			}
+		};
+		for (const TPair<const UClass*, FName>& Face : Faces)
+		{
+			const UFunction* Its = FaceEvent(Class.Key, Face.Value);
+			if (Its && Its->GetOwnerClass()->GetAuthoritativeClass() == Face.Key)
+			{
+				Take(Face.Value);
+			}
+		}
+		TArray<FName> Above;
+		for (const TPair<const UClass*, FName>& Function : Known)
+		{
+			if (Class.Key != Function.Key && Class.Key->IsChildOf(Function.Key))
+			{
+				Above.Add(Function.Value);
+			}
+		}
+		for (const FName& Name : Above)
+		{
+			Take(Name);
+		}
+	}
+	More.Sort([](const FNeeded& A, const FNeeded& B) { return A.Class != B.Class ? A.Class->GetPathName() < B.Class->GetPathName() : A.Function.LexicalLess(B.Function); });
+	Functions.Append(More);
+	return More.Num() > 0;
+}
+
+// The match calls the method of the class an Actor is, as Blueprint does
+void FPurrBlueprints::MarkOverrides()
+{
+	for (const TPair<const UClass*, FName>& Function : Known)
+	{
+		if (Overridden(Function.Key, Function.Value) || IsLibrary(Function.Key))
+		{
+			continue;
+		}
+		bool bAbove = false, bUnder = false;
+		for (const TPair<const UClass*, FWritten>& Class : Classes)
+		{
+			const bool bHas = Class.Key != Function.Key && Known.Contains({ Class.Key, Function.Value });
+			bAbove |= bHas && Function.Key->IsChildOf(Class.Key);
+			bUnder |= bHas && Class.Key->IsChildOf(Function.Key);
+		}
+		FMethod* Method = Classes[Function.Key].Methods.FindByPredicate([&Function](const FMethod& One) { return One.Name == Function.Value; });
+		if (Method && (bAbove || bUnder))
+		{
+			Method->Lines[0].Text = TEXT("virtual ") + Method->Lines[0].Text + (bAbove ? TEXT(" override") : TEXT(""));
+		}
+	}
+}
+
 bool FPurrBlueprints::IsLibrary(const UClass* Class)
 {
 	const UBlueprint* Blueprint = Class ? Cast<UBlueprint>(Class->ClassGeneratedBy) : nullptr;
@@ -171,6 +301,7 @@ void FPurrBlueprints::SayOf(const UEdGraphNode* Node, const FString& Why, bool b
 		Marked.AddUnique(On);
 		On->GetGraph()->NotifyNodeChanged(On);
 	}
+	const TGuardValue<const UEdGraphNode*> Linked(FPurrMessages::Of, Node);
 	const FString Said = FString::Printf(TEXT("%s, %s, node '%s': %s"), *GetNameSafe(FBlueprintEditorUtils::FindBlueprintForNode(Node)), *Node->GetGraph()->GetName(),
 		*Node->GetNodeTitle(ENodeTitleType::ListView).ToString().Replace(TEXT("\n"), TEXT(" ")), *Why);
 	if (bError)
@@ -186,6 +317,11 @@ void FPurrBlueprints::SayOf(const UEdGraphNode* Node, const FString& Why, bool b
 void FPurrBlueprints::Fail(const UEdGraphNode* Node, const FString& Why) const
 {
 	bFailed = true;
+	if (!Node) // What a struct made in the editor starts with, which no graph says
+	{
+		UE_LOG(LogPurr, Error, TEXT("%s"), *Why);
+		return;
+	}
 	const UEdGraphNode* Drawn = FPurrGraphWriter::Real(Node); // One of Unreal's own macros is said on the node that is one
 	SayOf(Drawn, Drawn == Node || !Drawn->IsA<UK2Node_MacroInstance>() ? Why
 		: FString::Printf(TEXT("Its '%s': %s"), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString(), *Why), true);
@@ -244,6 +380,115 @@ void FPurrBlueprints::Add(const UClass* Class)
 		}
 		Classes.Add(Class).Blueprint = Blueprint;
 		Left.Add(Class);
+		FindReads(Class);
+	}
+}
+
+bool FPurrBlueprints::MayRun(const UClass* Class, const UEdGraphNode* Node)
+{
+	if (const UK2Node_MatchEvent* Heard = Cast<UK2Node_MatchEvent>(Node))
+	{
+		return !Heard->bLocal;
+	}
+	const UK2Node_Event* Event = Cast<UK2Node_Event>(Node);
+	if (!Event || UK2Node_MatchViewCall::Of(Event))
+	{
+		return false;
+	}
+	if (const UK2Node_MatchCommand* Asks = UK2Node_MatchCommand::Of(Event))
+	{
+		return !Asks->bLocal;
+	}
+	const FName Name = Event->GetFunctionName();
+	return Event->IsA<UK2Node_CustomEvent>() || Algo::AnyOf(SimulatedEvents, [Name](const FSimulatedEvent& Is) { return Name == Is.Name; }) || Overridden(Class, Name);
+}
+
+// Before anything of the class is written, as what gives a value may be written long before what reads it
+void FPurrBlueprints::FindReads(const UClass* Class)
+{
+	for (const UEdGraph* Page : Classes[Class].Blueprint->UbergraphPages)
+	{
+		TArray<UEdGraph*> Graphs = { const_cast<UEdGraph*>(Page) };
+		Page->GetAllChildrenGraphs(Graphs);
+		for (const UEdGraph* Graph : Graphs)
+		{
+			for (const UEdGraphNode* Node : Graph->Nodes)
+			{
+				const bool bMachine = Node && Node->IsA<UK2Node_StateMachine>();
+				const bool bEvent = Node && MayRun(Class, Node);
+				if (!Node || !Node->IsNodeEnabled() || !(bMachine || bEvent || Node->IsA<UK2Node_Timeline>()))
+				{
+					continue;
+				}
+				for (const UEdGraphPin* Pin : Node->Pins)
+				{
+					if (Pin->Direction == EGPD_Output && FPurrGraphWriter::IsExec(Pin) && (!bMachine || Pin->PinName != UEdGraphSchema_K2::PN_Then))
+					{
+						TSet<const UEdGraphNode*> Runs;
+						if (bEvent)
+						{
+							Runs.Add(Node); // What it's handed it has
+						}
+						FPurrGraphWriter::Walk(Pin, Runs, Reads);
+					}
+				}
+			}
+		}
+	}
+}
+
+void FPurrBlueprints::NeedTimeline(const UClass* Class, const UTimelineTemplate* Its, const UEdGraphNode* By)
+{
+	Add(Class);
+	bool bHad = false;
+	Timelines.Add(Its, &bHad);
+	if (bHad)
+	{
+		return;
+	}
+	Playing.Add({ Class, Its });
+	if (Its->bAutoPlay)
+	{
+		Fail(By, FString::Printf(TEXT("%s plays by itself as its Actor begins on each machine (AutoPlay), so it's that machine's and not the match's. Untick AutoPlay in the Timeline, and wire On Spawned (Simulated) to its Play."), *Its->GetVariableName().ToString()));
+	}
+}
+
+// Each plays after the ticks of its class, or else of the nearest above it, and after the one before it by name. In Unreal an
+// Actor's own components play in the frame its tick is in, and those of a later Tick Group after the physics
+void FPurrBlueprints::OrderTimelines(const UClass* Class, FWritten& Of) const
+{
+	auto IsLate = [](const FTimeline& One) { return One.Its->TimelineTickGroup >= TG_PostPhysics; };
+	Of.Timelines.Sort([&IsLate](const FTimeline& A, const FTimeline& B) { return IsLate(A) != IsLate(B) ? IsLate(B) : A.Tick < B.Tick; });
+	FString Marks;
+	auto After = [&Marks](const FString& What) { Marks += (Marks.IsEmpty() ? TEXT("After = ") : TEXT(", After = ")) + What; };
+	for (const UClass* At = Class; Marks.IsEmpty() && Of.Timelines.Num() && BlueprintOf(At); At = At->GetSuperClass())
+	{
+		const UBlueprint* Blueprint = BlueprintOf(At);
+		const FString Name = Purr::CodeName(*At) + TEXT("::");
+		for (const TCHAR* Event : { TEXT("SimulatedTick"), TEXT("SimulatedTickWithOwner") })
+		{
+			if (FindEvent(Blueprint, Event))
+			{
+				After(Name + Event);
+			}
+		}
+		for (const UK2Node_MatchEvent* Node : NodesOf<UK2Node_MatchEvent>(Blueprint))
+		{
+			if (Node->Hears == EMatchHeard::Input && !Node->bLocal)
+			{
+				After(Name + Node->MethodName().ToString());
+			}
+		}
+	}
+	for (const FTimeline& One : Of.Timelines)
+	{
+		if (IsLate(One))
+		{
+			After(TEXT("Stages::Physics"));
+		}
+		Of.Methods[One.Method].Lines[One.Line].Text = FString::Printf(TEXT("SIMULATE(%s) void %s()"), *Marks, *One.Tick);
+		Marks.Reset();
+		After(Purr::CodeName(*Class) + TEXT("::") + One.Tick);
 	}
 }
 
@@ -308,6 +553,90 @@ void FPurrBlueprints::AddHeld(const UStruct* Type, const void* In)
 	}
 }
 
+void FPurrBlueprints::AddAssets(const UStruct* Type)
+{
+	for (TFieldIterator<FProperty> It(Type); It; ++It)
+	{
+		AddAssets(*It);
+	}
+}
+
+void FPurrBlueprints::AddAssets(const FProperty* Property)
+{
+	if (const FArrayProperty* Array = CastField<FArrayProperty>(Property)) AddAssets(Array->Inner);
+	else if (const FSetProperty* Set = CastField<FSetProperty>(Property)) AddAssets(Set->ElementProp);
+	else if (const FMapProperty* Map = CastField<FMapProperty>(Property))
+	{
+		AddAssets(Map->KeyProp);
+		AddAssets(Map->ValueProp);
+	}
+	else if (const FStructProperty* Struct = CastField<FStructProperty>(Property)) AddAssets(Struct->Struct);
+	const FObjectProperty* Object = CastField<FObjectProperty>(Property);
+	const UClass* Class = Object && !Object->IsA<FClassProperty>() ? Object->PropertyClass->GetAuthoritativeClass() : nullptr;
+	if (!Purr::IsAsset(Class) || Class->IsChildOf(UCurveBase::StaticClass()) || Class == UDataAsset::StaticClass() || Class == UPrimaryDataAsset::StaticClass()) // No Blueprint is a curve's
+	{
+		return;
+	}
+	if (Class->IsChildOf(UDataTable::StaticClass()))
+	{
+		AddTables();
+		return;
+	}
+	Add(Class);
+	bool bHad = false;
+	const UClass* Family = FPurrAssetRows::FamilyOf(Class);
+	Families.Add(Family, &bHad);
+	if (bHad)
+	{
+		return;
+	}
+	for (const UObject* One : FPurrAssetRows::Of(Family))
+	{
+		Add(One->GetClass());
+		AddHeld(One->GetClass(), One);
+		AddAssets(One->GetClass());
+	}
+}
+
+// Which rows C++ asks for is known once it's read, after this: all of C++'s USTRUCTs, and one made in the editor where a graph
+// names it
+void FPurrBlueprints::AddTables()
+{
+	bool bHad = false;
+	Families.Add(UDataTable::StaticClass(), &bHad);
+	for (const FPurrAssetRows::FTable& One : bHad ? TArray<FPurrAssetRows::FTable>() : FPurrAssetRows::Tables())
+	{
+		if (One.Row && One.Row->IsNative())
+		{
+			AddRows(*One.Row);
+		}
+	}
+}
+
+void FPurrBlueprints::AddRows(const UScriptStruct& Row)
+{
+	bool bHad = false;
+	Families.Add(&Row, &bHad);
+	if (bHad)
+	{
+		return;
+	}
+	AddAssets(&Row);
+	bool bNames = false; // Else its tables aren't loaded for this
+	for (TFieldIterator<FProperty> It(&Row); It; ++It)
+	{
+		bNames |= NamesClass(*It);
+	}
+	for (const FPurrAssetRows::FTable& One : bNames ? FPurrAssetRows::Tables() : TArray<FPurrAssetRows::FTable>())
+	{
+		const UDataTable* Table = One.Row && One.Row->IsChildOf(&Row) ? One.Load() : nullptr;
+		for (const TPair<FName, uint8*>& Its : Table ? Table->GetRowMap() : TMap<FName, uint8*>())
+		{
+			AddHeld(Table->GetRowStruct(), Its.Value);
+		}
+	}
+}
+
 void FPurrBlueprints::AddParts(const UClass* Class)
 {
 	if (!Class->IsChildOf(ASimulatedActor::StaticClass()))
@@ -359,9 +688,9 @@ void FPurrBlueprints::WriteHeard(const UClass* Class)
 	}
 	for (const UK2Node_MatchViewCall* Shown : NodesOf<UK2Node_MatchViewCall>(Blueprint))
 	{
-		if (const UK2Node_CustomEvent* Event = Shown->GetViewCall())
+		if (const UK2Node_Event* Event = Shown->GetViewCall())
 		{
-			FMethod Method = { Event->CustomFunctionName, FPurrGraphWriter(*this).Shown(Shown) };
+			FMethod Method = { Event->GetFunctionName(), FPurrGraphWriter(*this).Shown(Shown) };
 			Classes[Class].Methods.Add(MoveTemp(Method));
 		}
 	}
@@ -369,6 +698,7 @@ void FPurrBlueprints::WriteHeard(const UClass* Class)
 	{
 		const FString Name = Node->MethodName().ToString();
 		const bool bTick = Node->Hears == EMatchHeard::Input;
+		FPurrGraphWriter(*this).Says(Node, Node->Event, bTick);
 		const TCHAR* On = Node->Hears == EMatchHeard::Changed ? TEXT("ON_CHANGED") : TEXT("ON");
 		FString Mark = bTick ? FString() : Node->EventName();
 		auto AddMark = [&Mark](const FString& More) { Mark += (Mark.IsEmpty() ? TEXT("") : TEXT(", ")) + More; };
@@ -406,19 +736,36 @@ void FPurrBlueprints::WriteHeard(const UClass* Class)
 
 void FPurrBlueprints::WriteOverrides(const UClass* Class)
 {
-	const UBlueprint* Blueprint = Classes[Class].Blueprint;
+	auto Write = [&](FName Name)
+	{
+		if (Has(Class, Name) && !IsMachines(Class, Name))
+		{
+			bool bHad = false;
+			Known.Add({ Class, Name }, &bHad);
+			if (!bHad)
+			{
+				Functions.Add({ Class, Name, nullptr });
+			}
+		}
+	};
 	for (TFieldIterator<UFunction> It(Class->GetSuperClass()); It; ++It)
 	{
-		const FName Name = It->GetFName();
-		if (!NativeEvent(Class, Name) || (!FindFunction(Blueprint, Name) && !FindEvent(Blueprint, Name)) || IsMachines(Class, Name))
+		if (NativeEvent(Class, It->GetFName()))
 		{
-			continue;
+			Write(It->GetFName());
 		}
-		bool bHad = false;
-		Known.Add({ Class, Name }, &bHad);
-		if (!bHad)
+	}
+	for (const UClass* Of = Class; Of; Of = Of->GetSuperClass()) // C++ may call a C++ interface's
+	{
+		for (const FImplementedInterface& One : Of->Interfaces)
 		{
-			Functions.Add({ Class, Name, nullptr });
+			for (TFieldIterator<UFunction> It(One.Class && One.Class->HasAnyClassFlags(CLASS_Native) && FPurrGraphWriter::IsFace(One.Class) ? One.Class.Get() : nullptr); It; ++It)
+			{
+				if (It->HasAnyFunctionFlags(FUNC_BlueprintEvent))
+				{
+					Write(It->GetFName());
+				}
+			}
 		}
 	}
 }
@@ -427,7 +774,7 @@ void FPurrBlueprints::WriteFunction(const FNeeded& Needed)
 {
 	const UBlueprint* Blueprint = Classes[Needed.Class].Blueprint;
 	const UEdGraph* Graph = FindFunction(Blueprint, Needed.Function);
-	const UFunction* Over = NativeEvent(Needed.Class, Needed.Function);
+	const UFunction* Over = Overridden(Needed.Class, Needed.Function);
 	const FString Name = Purr::CodeName(Needed.Function.ToString());
 	const FString Tail = !Over ? FString() : Over->HasAnyFunctionFlags(FUNC_Const) ? TEXT(" const override") : TEXT(" override");
 	FMethod Method = { Needed.Function, Graph ? FPurrGraphWriter(*this).Function(Graph, Over)
@@ -451,14 +798,22 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 		Nodes.Add({ Node, Why });
 	};
 	Put(FString::Printf(TEXT("// Generated from the Blueprint %s by the Cheetah plugin. Do not edit: edit the Blueprint."), *Class.Blueprint->GetPathName()));
-	Put(FString::Printf(TEXT("UCLASS() class %s : public %s"), *Purr::CodeName(*Own), *Purr::CodeName(*Own->GetSuperClass())));
+	FString Has;
+	for (const FImplementedInterface& One : Own->Interfaces)
+	{
+		if (FPurrGraphWriter::IsFace(One.Class) && !Own->GetSuperClass()->ImplementsInterface(One.Class))
+		{
+			Has += TEXT(", public ") + FPurrGraphWriter::NameOfFace(One.Class);
+		}
+	}
+	Put(FString::Printf(TEXT("UCLASS() class %s : public %s%s"), *Purr::CodeName(*Own), *Purr::CodeName(*Own->GetSuperClass()), *Has));
 	Put(TEXT("{"));
 	Put(TEXT("	GENERATED_BODY()"));
 	Put(TEXT("public:"));
 	for (const FBPVariableDescription& Variable : Class.Blueprint->NewVariables)
 	{
 		const bool bAction = FPurrGraphWriter::IsAction(Variable.VarType);
-		const FString Type = bAction ? FString(TEXT("UInputAction*")) : FPurrGraphWriter::TypeName(Variable.VarType);
+		const FString Type = bAction ? FString(TEXT("UInputAction*")) : FPurrGraphWriter::FieldType(Variable.VarType);
 		// A Transient one, and one of a type only Unreal has, is this machine's
 		const bool bLocal = (Variable.PropertyFlags & CPF_Transient) || Type.IsEmpty();
 		Put(FString::Printf(TEXT("	%s%s %s;"), bLocal ? TEXT("") : TEXT("UPROPERTY() "), Type.IsEmpty() ? TEXT("FUnrealOnly") : *Type, *Purr::CodeName(Variable.VarName.ToString())));
@@ -476,11 +831,11 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 	{
 		Put(TEXT("	UPROPERTY() FTimerHandle ") + Timer + TEXT(";"));
 	}
-	TMap<FString, FString> Remembers = Class.Remembers;
+	TMap<FString, FRemembered> Remembers = Class.Remembers;
 	Remembers.KeySort(TLess<FString>());
-	for (const TPair<FString, FString>& One : Remembers)
+	for (const TPair<FString, FRemembered>& One : Remembers)
 	{
-		Put(TEXT("	UPROPERTY() ") + One.Value + TEXT(" ") + One.Key + TEXT(";"));
+		Put(TEXT("	UPROPERTY() ") + One.Value.Type + TEXT(" ") + One.Key + TEXT(";"), One.Value.Node.Get());
 	}
 	if (const USimpleConstructionScript* Made = Class.Blueprint->SimpleConstructionScript)
 	{
@@ -497,6 +852,10 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(UPurrWheelComponent::StaticClass()))
 			{
 				Put(FString::Printf(TEXT("	UPROPERTY() UPurrWheelComponent* %s;"), *Purr::CodeName(Node->GetVariableName().ToString())));
+			}
+			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(UPhysicsConstraintComponent::StaticClass()))
+			{
+				Put(FString::Printf(TEXT("	UPROPERTY() UPhysicsConstraintComponent* %s;"), *Purr::CodeName(Node->GetVariableName().ToString())));
 			}
 			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(USimulatedComponent::StaticClass()))
 			{
@@ -515,12 +874,42 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 	return Out;
 }
 
-bool FPurrBlueprints::Write(UWorld* Level, const FString& Folder)
+void FPurrBlueprints::AddPlaced(UWorld* Level)
+{
+	for (TActorIterator<ASimulatedActor> Actor(Level); Actor; ++Actor)
+	{
+		Add(Actor->GetClass());
+		AddHeld(Actor->GetClass(), *Actor);
+		Actor->ForEachComponent<USimulatedComponent>(false, [this](const USimulatedComponent* Part)
+		{
+			Add(Part->GetClass());
+			AddHeld(Part->GetClass(), Part);
+		});
+	}
+}
+
+bool FPurrBlueprints::Knows(UWorld* Level) const
+{
+	FPurrBlueprints Its;
+	Its.AddPlaced(Level);
+	for (const TPair<const UClass*, FWritten>& One : Its.Classes)
+	{
+		if (!Classes.Contains(One.Key))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool FPurrBlueprints::Write(TConstArrayView<UWorld*> Levels, const FString& Folder)
 {
 	ON_SCOPE_EXIT
 	{
 		FPurrGraphWriter::Forget();
+		FPurrGraphWriter::ForgetTypes();
 	};
+	FPurrGraphWriter::ForgetTypes();
 	for (const TWeakObjectPtr<UEdGraphNode>& Node : Marked)
 	{
 		if (UEdGraphNode* On = Node.Get())
@@ -532,29 +921,34 @@ bool FPurrBlueprints::Write(UWorld* Level, const FString& Folder)
 	}
 	Marked.Reset();
 
-	for (TActorIterator<ASimulatedActor> Actor(Level); Actor; ++Actor)
+	for (UWorld* Level : Levels)
 	{
-		Add(Actor->GetClass());
-		AddHeld(Actor->GetClass(), *Actor);
-		Actor->ForEachComponent<USimulatedComponent>(false, [this](const USimulatedComponent* Part)
-		{
-			Add(Part->GetClass());
-			AddHeld(Part->GetClass(), Part);
-		});
+		AddPlaced(Level);
 	}
 	for (TObjectIterator<UClass> It; It; ++It)
 	{
 		if (Purr::IsSimulated(*It) && It->HasAnyClassFlags(CLASS_Native))
 		{
 			AddHeld(*It, It->GetDefaultObject());
+			AddAssets(*It);
 			AddParts(*It);
 		}
 	}
-	while (Left.Num() || Functions.Num())
+	while (Left.Num() || Functions.Num() || Playing.Num() || NeedOverrides())
 	{
+		if (Playing.Num())
+		{
+			const TPair<const UClass*, const UTimelineTemplate*> One = Playing.Pop();
+			FPurrGraphWriter::WriteTimeline(*this, One.Key, One.Value);
+			continue;
+		}
 		if (Functions.Num())
 		{
 			WriteFunction(Functions.Pop());
+			continue;
+		}
+		if (Left.IsEmpty())
+		{
 			continue;
 		}
 		const UClass* Class = Left.Pop();
@@ -566,10 +960,29 @@ bool FPurrBlueprints::Write(UWorld* Level, const FString& Folder)
 			continue;
 		}
 		AddHeld(Class, Class->GetDefaultObject());
+		AddAssets(Class);
 		AddParts(Class);
 		WriteEvents(Class);
 		WriteHeard(Class);
 		WriteOverrides(Class);
+	}
+	for (TPair<const UClass*, FWritten>& Class : Classes)
+	{
+		OrderTimelines(Class.Key, Class.Value);
+	}
+	for (const TPair<const UTimelineTemplate*, const UEdGraphNode*>& Read : TracksRead)
+	{
+		if (!Played.Contains(Read.Key))
+		{
+			Fail(Read.Value, TEXT("A simulated graph reads this Timeline's tracks and none plays it, so each would stay 0. Wire its Play after a simulated event, as On Spawned (Simulated) is."));
+		}
+	}
+	for (const UEdGraphPin* Pin : Wants)
+	{
+		if (!Gave.Contains(Pin))
+		{
+			Fail(Pin->GetOwningNode(), FString::Printf(TEXT("A simulated graph reads its '%s', and nothing of the match's runs this node, so there would be nothing there. Run it from a simulated event, or send the match what it gives here with a command."), *Pin->GetDisplayName().ToString()));
+		}
 	}
 	FPurrShownGraphs(*this).Write();
 	// A machine is declared where its node runs: one whose node no simulated graph reaches isn't there to restart or read
@@ -580,38 +993,32 @@ bool FPurrBlueprints::Write(UWorld* Level, const FString& Folder)
 			Fail(Call.Key, TEXT("Its State Machine node never runs in the match: wire it after a simulated event, or into a function one calls."));
 		}
 	}
-	// Every method is its class's own in the match, so one that another stands in for would be the wrong one
-	for (const TPair<const UClass*, FName>& Function : Known)
-	{
-		for (const TPair<const UClass*, FWritten>& Class : Classes)
-		{
-			// A C++ native event's overrides are virtual methods, which the match does choose between
-			const UEdGraph* Other = Class.Key != Function.Key && Class.Key->IsChildOf(Function.Key) && !NativeEvent(Function.Key, Function.Value)
-				? FindFunction(Class.Value.Blueprint, Function.Value) : nullptr;
-			if (Other && Other->Nodes.Num())
-			{
-				Fail(Other->Nodes[0], FString::Printf(TEXT("%s overrides %s's, which simulated graphs call: the match can't choose between the two yet. Give it a name of its own."),
-					*Function.Value.ToString(), *Classes[Function.Key].Blueprint->GetName()));
-			}
-		}
-	}
+	MarkOverrides();
 
 	IFileManager::Get().DeleteDirectory(*Folder, false, true);
+	auto Save = [&](const FString& Text, const FString& Name)
+	{
+		if (!FFileHelper::SaveStringToFile(Text, *(Folder / Name), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+		{
+			bFailed = true;
+			UE_LOG(LogPurr, Error, TEXT("Can't write %s. Check that the disk has room and the folder isn't read-only."), *(Folder / Name));
+		}
+	};
 	for (TPair<const UClass*, FWritten>& Class : Classes)
 	{
 		// In the same order each time, so nothing is built again for it
 		Class.Value.Methods.Sort([](const FMethod& A, const FMethod& B) { return A.Name.LexicalLess(B.Name); });
 		const FString Name = Purr::CodeName(*Class.Key) + TEXT(".h");
-		if (!FFileHelper::SaveStringToFile(Text(Class.Value, Written.Add(Name)), *(Folder / Name), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
-		{
-			bFailed = true;
-			UE_LOG(LogPurr, Error, TEXT("Can't write %s. Check that the disk has room and the folder isn't read-only."), *(Folder / Name));
-		}
+		Save(Text(Class.Value, Written.Add(Name)), Name);
 		TArray<TWeakObjectPtr<const UEdGraphNode>>& Lines = LastWritten.Add(Name);
 		for (const FFrom& Line : Written[Name])
 		{
 			Lines.Add(Line.Node);
 		}
+	}
+	if (const FString Types = FPurrGraphWriter(*this).EditorTypes(); !Types.IsEmpty())
+	{
+		Save(Types, TEXT("PurrTypes.h"));
 	}
 	return !bFailed;
 }

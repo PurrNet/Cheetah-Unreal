@@ -5,17 +5,18 @@
 #include "Engine/World.h"
 #include "HAL/FileManager.h"
 #include "Interfaces/ITargetPlatform.h"
+#include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "PurrBuild.h"
+#include "PurrBuildRun.h"
 #include "PurrConsensus.h"
 #include "PurrMatch.h"
 #include "PurrModule.h"
 #include "PurrSettings.h"
 #include "UObject/ICookInfo.h"
 #include "UObject/Package.h"
-#include "UObject/StrongObjectPtr.h"
 
 namespace
 {
@@ -36,7 +37,8 @@ namespace
 		{
 			const FAssetPackageData* Data = Cooked.GetAssetPackageData(Asset.PackageName);
 			const FString Name = Asset.PackageName.ToString();
-			if (Asset.AssetClassPath == UWorld::StaticClass()->GetClassPathName() && Data && Data->DiskSize >= 0 && !Name.StartsWith(TEXT("/Engine/")))
+			// Not the pieces that the cook makes of a World Partition
+			if (Asset.AssetClassPath == UWorld::StaticClass()->GetClassPathName() && !(Asset.PackageFlags & PKG_CookGenerated) && Data && Data->DiskSize >= 0)
 			{
 				Levels.AddUnique(Name);
 			}
@@ -109,28 +111,39 @@ namespace
 		}
 	}
 
-	void Package(const FString& Name, const FString& System, const FString& How, const FString& End)
+	// A level the match goes to by its name is one Unreal's cook may know nothing of
+	bool HasLevels(const FString& Name, const FString& Built, const TArray<FString>& Levels)
 	{
-		UPackage* Package = LoadPackage(nullptr, *Name, LOAD_None);
-		TStrongObjectPtr<UWorld> World(Package ? UWorld::FindWorldInPackage(Package) : nullptr);
-		if (!World)
+		TArray<FString> Fields;
+		FFileHelper::LoadFileToStringArray(Fields, *(Built / TEXT("game.fields")));
+		const TArray<FString> Without = FPurrBuild::LeftOut(Fields, TSet<FString>(Levels));
+		for (const FString& One : Without)
+		{
+			UE_LOG(LogPurr, Error, TEXT("The match of %s goes to the level %s, which isn't in the game. Add it to Project Settings > Packaging > List of maps to include in a packaged build, and package the game again."), *Name, *One);
+		}
+		return Without.IsEmpty();
+	}
+
+	void Package(const FString& Name, const TArray<FString>& Levels, const FString& System, const FString& How, const FString& End)
+	{
+		UPackage* Held = FindPackage(nullptr, *Name);
+		const UWorld* Was = Held ? UWorld::FindWorldInPackage(Held) : nullptr;
+		if (Was && Was->GetWorldPartition() && !Was->bIsWorldInitialized)
+		{
+			UE_LOG(LogPurr, Error, TEXT("The match of %s can't be built: the cook still holds the World Partition as it cooked it, with its Actors moved into pieces. Find what keeps %s loaded as the project cooks (a commandlet's or a plugin's reference to it), and package the game again."), *Name, *Name);
+			return;
+		}
+		const FPurrLevel Level(Name);
+		if (!Level.World())
 		{
 			return; // The cook has said why
 		}
-		const bool bMade = !World->bIsWorldInitialized;
-		if (bMade)
-		{
-			World->WorldType = EWorldType::Editor;
-			World->InitWorld(UWorld::InitializationValues().AllowAudioPlayback(false).CreatePhysicsScene(false).RequiresHitProxies(false)
-				.CreateNavigation(false).CreateAISystem(false).ShouldSimulatePhysics(false).SetTransactional(false));
-			World->UpdateWorldComponents(true, false);
-		}
-		if (FPurrBuild::IsWanted(World.Get()))
+		if (FPurrBuild::IsWanted(Level.World()))
 		{
 			const FString Key = UPurrMatch::StagedName(Name), Work = FPaths::ProjectIntermediateDir() / TEXT("PurrPackage") / System / Key;
-			if (FPurrBuild::Build(World.Get(), Work / TEXT("Source"), Work / TEXT("Blueprints"), Work / TEXT("Built"), How))
+			if (FPurrBuild::Build(Level.World(), Work / TEXT("Source"), Work / TEXT("Blueprints"), Work / TEXT("Built"), How))
 			{
-				if (Stage(Work / TEXT("Built"), UPurrMatch::StagedFolder() / Key, End))
+				if (HasLevels(Name, Work / TEXT("Built"), Levels) && Stage(Work / TEXT("Built"), UPurrMatch::StagedFolder() / Key, End))
 				{
 					Register(Name, Work / TEXT("Built"), System);
 				}
@@ -139,10 +152,6 @@ namespace
 			{
 				UE_LOG(LogPurr, Error, TEXT("The match of %s didn't build, so the game isn't whole. Fix what's above, and package it again."), *Name);
 			}
-		}
-		if (bMade)
-		{
-			World->CleanupWorld();
 		}
 	}
 
@@ -153,31 +162,48 @@ namespace
 			return;
 		}
 		// Always there, as the plugin's Config/Game.ini has it staged
-		IFileManager::Get().DeleteDirectory(*UPurrMatch::StagedFolder(), false, true);
+		const bool bNoMatches = FCString::Strifind(FCommandLine::Get(), FPurrPackage::NoMatches) != nullptr;
+		if (!bNoMatches)
+		{
+			IFileManager::Get().DeleteDirectory(*UPurrMatch::StagedFolder(), false, true);
+		}
 		IFileManager::Get().MakeDirectory(*UPurrMatch::StagedFolder(), true);
+		if (bNoMatches)
+		{
+			return;
+		}
 		const TArray<const ITargetPlatform*> Platforms = Cook.GetSessionPlatforms();
 		if (Platforms.Num() > 1)
 		{
 			UE_LOG(LogPurr, Error, TEXT("The match is packaged for one platform at a time, and this cook has %d. Package each on its own."), Platforms.Num());
 			return;
 		}
+		// Each level is read from its file again: the cook has moved a World Partition's Actors into the pieces it made
+		CollectGarbage(IsRunningCommandlet() ? RF_NoFlags : GARBAGE_COLLECTION_KEEPFLAGS);
 		for (const ITargetPlatform* Platform : Platforms)
 		{
 			const FString System = Platform->IniPlatformName(), Here = FPlatformProperties::IniPlatformName();
 			const bool bLinux = System == TEXT("Linux");
-			for (const FString& Level : LevelsOf(Cook, Platform))
+			const TArray<FString> Levels = LevelsOf(Cook, Platform);
+			for (const FString& Level : Levels)
 			{
+				if (Level.StartsWith(TEXT("/Engine/")))
+				{
+					continue;
+				}
 				if (System != Here && !bLinux)
 				{
 					UE_LOG(LogPurr, Error, TEXT("The match of %s can't be built for %s here. Package for it on %s, or for Windows or Linux."), *Level, *System, *System);
 					return;
 				}
-				Package(Level, System, FString(TEXT(" --release")) + (bLinux && System != Here ? TEXT(" --linux") : TEXT("")),
+				Package(Level, Levels, System,FString(TEXT(" --release")) + (bLinux && System != Here ? TEXT(" --linux") : TEXT("")),
 					System == TEXT("Windows") ? TEXT(".dll") : System == TEXT("Mac") ? TEXT(".dylib") : TEXT(".so"));
 			}
 		}
 	}
 }
+
+const TCHAR* const FPurrPackage::NoMatches = TEXT("-PurrNoMatches");
 
 void FPurrPackage::Begin()
 {

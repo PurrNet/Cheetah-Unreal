@@ -142,7 +142,7 @@ public:
 ```
 
 A field-change handler takes nothing, what the field **was** (as `OnRep_Hp(int32 OldHp)` does), or what it was and what it is
-now. It hears a number, a `bool`, an enum, a vector, a rotation, an `FPlayerID`, a pointer to a simulated Actor, or a
+now. It hears a number, a `bool`, an enum, a vector, a rotation, a color, an `FPlayerID`, a pointer to a simulated Actor, or a
 `USTRUCT` of those. In a Blueprint, **On Heat Changed (Simulated)** and **(Local)** are its events, listed for each variable.
 
 ## A line left in the match
@@ -173,7 +173,7 @@ call. Write it for an effect several places start, or one with more than a line 
 
 Mark it and make it a `UFUNCTION()`, as Unreal finds it by its name. In a Blueprint it's a Custom Event with a **Match View
 Call** node right after it. A `BlueprintImplementableEvent` that's marked is one a Blueprint draws and the match's C++ calls.
-It takes `FString`, `FVector`, `FRotator`, an `FPlayerID` and pointers to simulated Actors too.
+It takes `FString`, vectors, rotations, colors, an `FPlayerID`, pointers to simulated Actors and a `USTRUCT` of those too.
 
 ```cpp
 USTRUCT()
@@ -226,7 +226,8 @@ public:
 
 A view over many Actors is a loop in any Actor's `Tick`, a HUD's or a subsystem's: they are Actors of the level, so
 `for (TActorIterator<AKnight> It(GetWorld()); It; ++It)` finds each knight this machine shows, with its match fields as this
-frame has them. For thousands of them, `UPurrMatch::CopyTo` reads one field of them all in one call.
+frame has them. For thousands of them, `UPurrMatch::CopyTo` reads one field of them all in one call, and in a
+Blueprint the **Copy Match Field** node does.
 
 ## What a view doesn't do
 

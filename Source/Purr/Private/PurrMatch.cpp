@@ -13,14 +13,18 @@
 #include "GameFramework/PlayerController.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
+#include "LevelInstance/LevelInstanceInterface.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "PurrBody.h"
 #include "PurrGiven.h"
 #include "PurrInput.h"
 #include "PurrMirror.h"
 #include "PurrModule.h"
 #include "PurrSettings.h"
+#include "PurrStarts.h"
+#include "PurrWheel.h"
 #include "Serialization/MemoryReader.h"
 #include "Simulated.h"
 
@@ -32,7 +36,7 @@ namespace
 		return *FPurrModule::Native(Why); // A match runs, so it was loaded
 	}
 
-	void Hear(void*, purr_unreal_log_kind Kind, const char* Text, uint32_t Size)
+	void Hear(void* Of, purr_unreal_log_kind Kind, const char* Text, uint32_t Size)
 	{
 		const FString Line = FString::ConstructFromPtrSize(reinterpret_cast<const UTF8CHAR*>(Text), int32(Size));
 		switch (Kind)
@@ -40,19 +44,28 @@ namespace
 		case PURR_UNREAL_LOG_ERROR: UE_LOG(LogPurr, Error, TEXT("%s"), *Line); break;
 		case PURR_UNREAL_LOG_WARNING: UE_LOG(LogPurr, Warning, TEXT("%s"), *Line); break;
 		case PURR_UNREAL_LOG_GAME: UE_LOG(LogPurr, Log, TEXT("%s"), *Line); break;
-		case PURR_UNREAL_LOG_NOTE: break; // The Output Log is for what needs fixing
+		// The Output Log is for what needs fixing
+		case PURR_UNREAL_LOG_NOTE: if (UPurrMatch::Edits) UPurrMatch::Edits->TookIn(*static_cast<UPurrMatch*>(Of), FString()); break;
+		case PURR_UNREAL_LOG_OVER: if (UPurrMatch::Edits) UPurrMatch::Edits->TookIn(*static_cast<UPurrMatch*>(Of), Line); break;
 		}
 	}
 }
 
 bool UPurrMatch::Start(const FString& Folder)
 {
+	// With nothing said it's the match this machine was in, or else the one of its level
+	const UWorld* Here = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	const FString Place = Match && Folder.IsEmpty() ? MatchFolder : FPaths::ConvertRelativePathToFull(!Folder.IsEmpty() ? Folder
+		: FPlatformProperties::RequiresCookedData() && Here ? StagedFolder() / StagedName(Here->GetOutermost()->GetName()) : FPaths::GetPath(LevelFile()));
+	if (Match && Place == MatchFolder && StatusNow().disconnects && GetState() == EPurrSessionState::Offline)
+	{
+		return Ask(PURR_UNREAL_START, FString(), 0); // It left one, or couldn't join it
+	}
 	if (Match)
 	{
 		UE_LOG(LogPurr, Error, TEXT("The match is already running. Call Stop before starting another."));
 		return false;
 	}
-	const FString Place = FPaths::ConvertRelativePathToFull(Folder.IsEmpty() ? FPaths::GetPath(LevelFile()) : Folder);
 	FString Why;
 	const purr_unreal_api* Api = FPurrModule::Native(Why);
 	if (Api)
@@ -60,7 +73,8 @@ bool UPurrMatch::Start(const FString& Folder)
 		const UPurrSettings* Settings = GetDefault<UPurrSettings>();
 		char Words[2048] = "";
 		Match = Api->open(TCHAR_TO_UTF8(*Place), TCHAR_TO_UTF8(*Settings->ProjectKey.TrimStartAndEnd()),
-			Settings->HostingMode == EPurrHostingMode::Consensus, TCHAR_TO_UTF8(*Settings->Region.TrimStartAndEnd()), Words, sizeof Words);
+			Settings->HostingMode == EPurrHostingMode::Consensus, TCHAR_TO_UTF8(*Settings->Region.TrimStartAndEnd()),
+			TCHAR_TO_UTF8(FPurrStarts::Any() ? *FPurrStarts::Room() : TEXT("")), Words, sizeof Words);
 		Why = UTF8_TO_TCHAR(Words);
 	}
 	if (!Match)
@@ -100,21 +114,15 @@ bool UPurrMatch::Start(const FString& Folder)
 		KeepTicks(KeepSeconds);
 	}
 	SetDesyncCheck(GetDefault<UPurrSettings>()->bDesyncCheck);
-	const TSoftClassPtr<UMatchAuthenticator>& Named = GetDefault<UPurrSettings>()->Authenticator;
-	bChecksJoins = !Named.IsNull();
+	bChecksJoins = !GetDefault<UPurrSettings>()->Authenticator.IsNull();
 	if (bChecksJoins)
 	{
-		UClass* Class = Named.LoadSynchronous();
-		if (Class && !Class->HasAnyClassFlags(CLASS_Abstract))
-		{
-			Authenticator = NewObject<UMatchAuthenticator>(this, Class);
-		}
-		else
-		{
-			UE_LOG(LogPurr, Error, TEXT("The authenticator %s %s, so nobody can join this game's matches. Choose another in Project Settings > Plugins > PurrNet Cheetah > Authenticator."),
-				*Named.ToString(), Class ? TEXT("is abstract") : TEXT("isn't in the project"));
-		}
+		MakeAuthenticator();
 		Native().authenticates(Match, true);
+	}
+	if (Edits)
+	{
+		Edits->Began(*this, Place);
 	}
 	return true;
 }
@@ -161,6 +169,33 @@ void UPurrMatch::ReadLevels()
 }
 
 TFunction<bool(const FString&)> UPurrMatch::BuildLevel;
+TFunction<void(UPurrMatch&)> UPurrMatch::Starting;
+IPurrEdits* UPurrMatch::Edits = nullptr;
+
+void UPurrMatch::ShareEdits(const FString& Machine, bool bAccepts)
+{
+	Native().share(Match, TCHAR_TO_UTF8(*Machine), bAccepts);
+}
+
+bool UPurrMatch::SayOfEdits(uint32 Word, TConstArrayView<uint8> Bytes)
+{
+	return Native().share_say(Match, Word, Bytes.GetData(), uint32(Bytes.Num()));
+}
+
+void UPurrMatch::TakeBuildsFrom(const FString& Folder)
+{
+	Native().builds_from(Match, Folder.IsEmpty() ? nullptr : TCHAR_TO_UTF8(*Folder));
+}
+
+void UPurrMatch::FollowEdits()
+{
+	const uint8* Bytes = nullptr;
+	uint32 Size = 0;
+	while (const uint32 Event = Edits && Match ? Native().share_next(Match, &Bytes, &Size) : 0)
+	{
+		Edits->Told(*this, Event, TArray<uint8>(Bytes, int32(Size))); // Its answer may bring the next, which these go with
+	}
+}
 TFunction<void(const FString&, const FString&, int32, TFunction<void(const FString&)>)> UPurrMatch::Register;
 
 // A Consensus room takes the builds registered with its project: this one is, by the editor, while the room waits for it
@@ -190,6 +225,33 @@ void UPurrMatch::RegisterBuild()
 	});
 }
 
+bool UPurrMatch::MakeAuthenticator()
+{
+	const TSoftClassPtr<UMatchAuthenticator>& Named = GetDefault<UPurrSettings>()->Authenticator;
+	UClass* Class = Named.LoadSynchronous();
+	if (Class && !Class->HasAnyClassFlags(CLASS_Abstract))
+	{
+		Authenticator = NewObject<UMatchAuthenticator>(this, Class);
+		return true;
+	}
+	UE_LOG(LogPurr, Error, TEXT("The authenticator %s %s, so nobody can join this game's matches. Choose another in Project Settings > Plugins > PurrNet Cheetah > Authenticator."),
+		*Named.ToString(), Class ? TEXT("is abstract") : TEXT("isn't in the project"));
+	return false;
+}
+
+bool UPurrMatch::CheckFor(FAnswers Answers)
+{
+	Checks = MoveTemp(Answers);
+	return MakeAuthenticator();
+}
+
+void UPurrMatch::CheckPlayer(uint64 Id, TConstArrayView<uint8> Payload)
+{
+	FJoiningPlayer Player;
+	Player.Id = Id;
+	Authenticator->ValidateClientPayload(FString::ConstructFromPtrSize(reinterpret_cast<const UTF8CHAR*>(Payload.GetData()), Payload.Num()), Player);
+}
+
 // Who joins, where the project names an authenticator: what the match asks of it now. notes/authentication.md
 void UPurrMatch::Authenticate()
 {
@@ -212,9 +274,7 @@ void UPurrMatch::Authenticate()
 	{
 		if (Authenticator)
 		{
-			FJoiningPlayer Player;
-			Player.Id = Id;
-			Authenticator->ValidateClientPayload(FString::ConstructFromPtrSize(reinterpret_cast<const UTF8CHAR*>(Proof), int32(Size)), Player);
+			CheckPlayer(Id, MakeArrayView(Proof, int32(Size)));
 		}
 		else
 		{
@@ -225,6 +285,10 @@ void UPurrMatch::Authenticate()
 
 void UPurrMatch::Prove(const FString* Payload, const FString& Message)
 {
+	if (!Match) // A dedicated server's check, which has no player of its own to prove
+	{
+		return;
+	}
 	if (Payload)
 	{
 		const FTCHARToUTF8 Bytes(**Payload, Payload->Len());
@@ -238,6 +302,11 @@ void UPurrMatch::Prove(const FString* Payload, const FString& Message)
 
 void UPurrMatch::Answer(uint64 Player, const FString& Account, const FString& Message)
 {
+	if (Checks)
+	{
+		Checks(Player, Account, Message);
+		return;
+	}
 	const FTCHARToUTF8 Bytes(*Account, Account.Len());
 	Native().check_answer(Match, Player, Account.IsEmpty() ? nullptr : Bytes.Get(), uint32(Bytes.Length()), TCHAR_TO_UTF8(*Message));
 }
@@ -273,18 +342,19 @@ void UPurrMatch::IndexShortcuts(const FString& Saved)
 	}
 }
 
-void UPurrMatch::ConsoleShortcuts(const APlayerController* Player, purr_unreal_input& Devices)
+bool UPurrMatch::ConsoleShortcuts(const APlayerController* Player, purr_unreal_input& Devices)
 {
+	const uint64 Was = ViewFrame;
 	const UPlayerInput* Keyboard = Player ? Player->PlayerInput.Get() : nullptr;
 	if (!Keyboard || Keyboard->IsPressed(EKeys::LeftShift) || Keyboard->IsPressed(EKeys::RightShift) ||
 		Keyboard->IsPressed(EKeys::LeftAlt) || Keyboard->IsPressed(EKeys::RightAlt) ||
 		Keyboard->IsPressed(EKeys::LeftControl) || Keyboard->IsPressed(EKeys::RightControl) ||
-		Keyboard->IsPressed(EKeys::LeftCommand) || Keyboard->IsPressed(EKeys::RightCommand)) return;
+		Keyboard->IsPressed(EKeys::LeftCommand) || Keyboard->IsPressed(EKeys::RightCommand)) return true;
 	static const FKey Keys[] = { EKeys::F1, EKeys::F2, EKeys::F3, EKeys::F4, EKeys::F5, EKeys::F6,
 		EKeys::F7, EKeys::F8, EKeys::F9, EKeys::F10, EKeys::F11, EKeys::F12 };
 	const purr_unreal_api& Api = Native();
 	const int32 First = Api.key("f1");
-	for (const int32 Index : BoundKeys)
+	for (const int32 Index : TArray<int32>(BoundKeys)) // A copy, as a command may stop the match
 	{
 		const int32 Bit = First + Index;
 		if (First >= 0 && Bit < 128) Devices.keys[Bit / 8] &= uint8(~(1u << (Bit % 8)));
@@ -295,7 +365,9 @@ void UPurrMatch::ConsoleShortcuts(const APlayerController* Player, purr_unreal_i
 		bool bSuccess = false;
 		const FString Answer = *Reply == '~' ? InvokeLocal(UTF8_TO_TCHAR(Reply + 1), bSuccess) : FString(UTF8_TO_TCHAR(Reply));
 		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 2.6f, FColor(130, 235, 205), Key + TEXT("   ") + Answer);
+		if (ViewFrame != Was) return false; // Stop counts one
 	}
+	return true;
 }
 
 void UPurrMatch::RegisterConsole()
@@ -374,6 +446,10 @@ void UPurrMatch::Stop()
 #endif
 	if (Match)
 	{
+		if (Edits)
+		{
+			Edits->Ended(*this);
+		}
 		Native().close(Match);
 		Given.Reset(); // It may point at that match's Actors
 	}
@@ -384,9 +460,11 @@ void UPurrMatch::Stop()
 	Shown.Reset();
 }
 
+bool UPurrMatch::bOptimized = false;
+
 FString UPurrMatch::LevelFile()
 {
-	return FPaths::ProjectIntermediateDir() / TEXT("Purr/level.txt");
+	return FPaths::ProjectIntermediateDir() / (bOptimized ? TEXT("PurrOptimized/level.txt") : TEXT("Purr/level.txt"));
 }
 
 FString UPurrMatch::StagedFolder()
@@ -409,6 +487,38 @@ void UPurrMatch::Initialize(FSubsystemCollectionBase& Collection)
 			Begin(Ready.World);
 		}
 	});
+	if (GEngine)
+	{
+		GEngine->OnTravelFailure().AddWeakLambda(this, [this](UWorld* World, ETravelFailure::Type, const FString& Why)
+		{
+			// Unreal has opened its default level by now where it had let the last one go, which ended the match here
+			if (!Sought.IsEmpty() && Why.Contains(FPackageName::GetShortName(Sought)) && World && World->GetGameInstance() == GetGameInstance())
+			{
+				UE_LOG(LogPurr, Error, TEXT("Unreal couldn't open the level %s, which the match went on to. If this game is packaged, add the level to Project Settings > Packaging > List of maps to include in a packaged build, and package it again."), *Sought);
+				Sought.Reset();
+				Opening.Reset();
+			}
+		});
+	}
+	FWorldDelegates::LevelAddedToWorld.AddWeakLambda(this, [this](ULevel* Level, UWorld* World)
+	{
+		if (Mirror && Level && World && World->GetGameInstance() == GetGameInstance())
+		{
+			Mirror->InstanceShown(*Level);
+		}
+	});
+}
+
+// Whether a level has simulated Actors of its own, or a Level Instance that may hold some and that Unreal loads once it's begun
+static bool Has(UWorld* World, bool& bMay)
+{
+	const bool bHas = bool(TActorIterator<ASimulatedActor>(World));
+	for (TActorIterator<AActor> Actor(World); Actor && !bHas && !bMay; ++Actor)
+	{
+		const ILevelInstanceInterface* One = Cast<ILevelInstanceInterface>(*Actor);
+		bMay = One && One->IsLoadingEnabled();
+	}
+	return bHas;
 }
 
 // A level with simulated Actors plays its match
@@ -419,6 +529,7 @@ void UPurrMatch::Begin(UWorld* World)
 	if (Match && !Opening.IsEmpty() && FPackageName::GetShortName(Level).Equals(FPackageName::GetShortName(Opening), ESearchCase::IgnoreCase))
 	{
 		Opening.Reset();
+		Sought.Reset();
 		Given.Reset(); // It may point at the last level's Actors
 		Shown.Reset();
 		StreamsLoaded.Reset(); // Unreal let go of them with the last level, as the match did
@@ -434,7 +545,9 @@ void UPurrMatch::Begin(UWorld* World)
 		}
 		Stop();
 	}
-	if (!TActorIterator<ASimulatedActor>(World))
+	bool bMay = false;
+	const bool bHas = Has(World, bMay);
+	if (!bHas && !bMay)
 	{
 		return;
 	}
@@ -443,11 +556,15 @@ void UPurrMatch::Begin(UWorld* World)
 		const FString Place = StagedFolder() / StagedName(Level);
 		if (!FPaths::DirectoryExists(Place))
 		{
-			UE_LOG(LogPurr, Error, TEXT("This game was packaged without the match of the level %s. Package it again, and look for Purr's errors in the cook's log."), *Level);
+			if (bHas)
+			{
+				UE_LOG(LogPurr, Error, TEXT("This game was packaged without the match of the level %s. Package it again, and look for Purr's errors in the cook's log."), *Level);
+			}
 			return;
 		}
 		Stop();
 		Start(Place);
+		AskByFlags();
 		return;
 	}
 	Stop(); // Before a build, which a match that runs would take in
@@ -459,19 +576,68 @@ void UPurrMatch::Begin(UWorld* World)
 	const bool bBuilt = FFileHelper::LoadFileToString(Of, *LevelFile(), FFileHelper::EHashOptions::None, FILEREAD_Silent);
 	if (Of != Level)
 	{
-		if (bBuilt || !GIsEditor) // Else its build failed, and the editor said why
+		if (bHas && (bBuilt || !GIsEditor)) // Else its build failed, and the editor said why
 		{
 			UE_LOG(LogPurr, Error, TEXT("This level, %s, has no match: the editor last built %s. Open this level in the editor, press Play once, and start the game again."),
 				*Level, bBuilt ? *(TEXT("the one of ") + Of) : TEXT("none"));
 		}
 		return;
 	}
-	Start(FString());
+	if (Start(FString()) && Starting && World->IsPlayInEditor())
+	{
+		Starting(*this);
+	}
+	AskByFlags();
+}
+
+// What the start flags have this game ask as its first match starts, where its own code has asked nothing
+void UPurrMatch::AskByFlags()
+{
+	const UPurrSettings* Settings = GetDefault<UPurrSettings>();
+	if (!Match || bFlagsAsked)
+	{
+		return;
+	}
+	bFlagsAsked = true;
+	if (!Early.IsSet() && FPurrStarts::Has(Settings->StartServerFlags))
+	{
+		Early.Emplace().What = PURR_UNREAL_OPEN;
+	}
+	else if (!Early.IsSet() && FPurrStarts::Has(Settings->StartClientFlags))
+	{
+		Early = TestRoomAsked();
+	}
+}
+
+// A Consensus room has no host, so whoever comes first makes it, and to open it is to join it
+UPurrMatch::FAsked UPurrMatch::TestRoomAsked()
+{
+	if (GetDefault<UPurrSettings>()->HostingMode == EPurrHostingMode::Consensus)
+	{
+		return FAsked{ PURR_UNREAL_OPEN };
+	}
+	return FPurrStarts::HostsHere() ? FAsked{ PURR_UNREAL_CONNECT, TEXT("127.0.0.1"), FPurrStarts::Port } : FAsked{ PURR_UNREAL_JOIN, FPurrStarts::Room() };
+}
+
+bool UPurrMatch::HasTestRoom()
+{
+	return FPurrStarts::Any();
+}
+
+bool UPurrMatch::JoinTestRoom()
+{
+	const FAsked Asked = TestRoomAsked();
+	return Ask(Asked.What, Asked.Text, Asked.Port);
 }
 
 void UPurrMatch::Deinitialize()
 {
 	FWorldDelegates::OnWorldInitializedActors.RemoveAll(this);
+	FWorldDelegates::LevelAddedToWorld.RemoveAll(this);
+	if (GEngine)
+	{
+		GEngine->OnTravelFailure().RemoveAll(this);
+	}
 	Stop();
 	Super::Deinitialize();
 }
@@ -556,7 +722,7 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	{
 		Input->Read(Api, Player, Devices);
 #if !UE_BUILD_SHIPPING
-		if (!BoundKeys.IsEmpty()) ConsoleShortcuts(Player, Devices);
+		if (!BoundKeys.IsEmpty() && !ConsoleShortcuts(Player, Devices)) return; // Another match's frames are the next ones
 #endif
 		Input->ReadActions(Api, Match, Player, GetTickableGameObjectWorld());
 	}
@@ -589,7 +755,7 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	}
 #endif
 	Input->Sent(StatusNow().predicted_tick);
-	Api.log(Match, Hear, nullptr);
+	Api.log(Match, Hear, this);
 	const FString Problem = bRead ? FString() : FString(UTF8_TO_TCHAR(Api.last_error(Match)));
 	if (!Problem.IsEmpty() && Problem != Said)
 	{
@@ -621,6 +787,19 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	{
 		FollowStreams(Api); // ...and a streamed level's wait for it
 		Its->Update(Api, Match, [this](uint32 Row, FTransform& Place) { return PlaceOfRow(Row, Place); });
+#if WITH_EDITOR
+		for (int32 i = Inspected.Num() - 1; Match && i >= 0; i--)
+		{
+			if (UActorComponent* Part = Inspected[i].Get())
+			{
+				Its->ShowSettings(Api, Match, *Part);
+			}
+			else
+			{
+				Inspected.RemoveAtSwap(i);
+			}
+		}
+#endif
 	}
 	if (bTimed)
 	{
@@ -632,6 +811,7 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	if (Match)
 	{
 		RegisterBuild();
+		FollowEdits();
 	}
 
 	// Last, as a handler may stop the match or ask for another
@@ -659,8 +839,9 @@ bool UPurrMatch::FollowLevel(const purr_unreal_api& Api)
 			ReadLevels();
 		}
 		LevelsOf = Now;
+		bOpensLevels = Api.type(Match, "UnrealLevel") != 0; // Also where it opens none but its own again
 	}
-	const uint32 Type = Levels.Num() > 1 ? Api.type(Match, "UnrealLevel") : 0;
+	const uint32 Type = bOpensLevels ? Api.type(Match, "UnrealLevel") : 0;
 	purr_unreal_rows Section;
 	purr_unreal_field Which;
 	purr_unreal_entity Entity;
@@ -693,7 +874,7 @@ bool UPurrMatch::FollowLevel(const purr_unreal_api& Api)
 		return false;
 	}
 	LevelNumber = Level;
-	Opening = Levels[Level];
+	Opening = Sought = Levels[Level];
 	UGameplayStatics::OpenLevel(GetTickableGameObjectWorld(), FName(*Opening));
 	return true;
 }
@@ -935,13 +1116,58 @@ bool UPurrMatch::LoadCheckpoint(const TArray<uint8>& Bytes, FString& Message)
 	return bLoaded;
 }
 
-bool UPurrMatch::Change(const UObject& Of, const FProperty& Property, FString& Why)
+#if WITH_EDITOR
+static bool HasSettings(const UActorComponent* Part)
 {
-	return Match && Mirror && Mirror->Give(Native(), Match, Of, Property, [this](uint32 Type, uint32 Offset, const FPurrEntity& Entity, TConstArrayView<uint8> Value)
+	return Part && (Part->IsA<UPurrBodyComponent>() || Part->IsA<UPurrWheelComponent>());
+}
+#endif
+
+bool UPurrMatch::Change(UObject& Of, const FProperty& Property, FString& Why)
+{
+	const bool bTaken = Match && Mirror && Mirror->Give(Native(), Match, Of, Property, [this](uint32 Type, uint32 Offset, const FPurrEntity& Entity, TConstArrayView<uint8> Value)
 	{
 		return Native().change(Match, Type, Offset, Entity.Birth, Entity.Lineage, Value.GetData(), uint32(Value.Num()));
 	}, Why);
+#if WITH_EDITOR
+	// One that's refused is put back, and what's taken is shown with the next frame
+	if (UActorComponent* Part = Cast<UActorComponent>(&Of); HasSettings(Part) && Match && Mirror)
+	{
+		Inspected.AddUnique(Part);
+		if (!bTaken)
+		{
+			Mirror->ShowSettings(Native(), Match, *Part);
+		}
+	}
+#endif
+	return bTaken;
 }
+
+#if WITH_EDITOR
+
+void UPurrMatch::Inspect(AActor& Actor)
+{
+	for (UActorComponent* Part : Actor.GetComponents())
+	{
+		if (Match && Mirror && HasSettings(Part))
+		{
+			Inspected.AddUnique(Part);
+			Mirror->ShowSettings(Native(), Match, *Part);
+		}
+	}
+}
+
+bool UPurrMatch::CanChange() const
+{
+	return Match && StatusNow().in_match && IsServer() && GetTravel().State != FPurrTravel::EState::Replay;
+}
+
+bool UPurrMatch::CanEdit(const UObject& Of, const FProperty& Property) const
+{
+	return !Match || !Mirror || Mirror->CanEdit(Of, Property, CanChange());
+}
+
+#endif
 
 bool UPurrMatch::PlaceOfRow(uint32 Row, FTransform& OutPlace) const
 {
@@ -987,6 +1213,16 @@ bool UPurrMatch::ColumnBytes(const ANSICHAR* Component, const ANSICHAR* Field, u
 	Count = int32(Column.count);
 	Stride = Column.stride;
 	return true;
+}
+
+int32 UPurrMatch::CopyField(const UClass& Class, const UClass* Component, FName Field, const FArrayProperty& Into, void* To, FString& Why) const
+{
+	if (!Match || !Mirror)
+	{
+		FScriptArrayHelper(&Into, To).EmptyValues();
+		return 0;
+	}
+	return Mirror->CopyAll(Native(), Match, Class, Component, Field, Into, To, [this](uint32 Row, FTransform& Place) { return PlaceOfRow(Row, Place); }, Why);
 }
 
 TArray<FPurrEntity> UPurrMatch::FindAll(const ANSICHAR* Component) const
@@ -1041,11 +1277,11 @@ bool UPurrMatch::Command(const FPurrEntity& Entity, const FString& Name, TConstA
 		Why = TEXT("no match is running");
 		return false;
 	}
-	static_assert(int32(Purr::FArgument::Struct) == PURR_UNREAL_STRUCT && int32(Purr::FArgument::List) == PURR_UNREAL_LIST, "the kinds are purr_unreal.h's");
 	TArray<purr_unreal_value, TInlineAllocator<8>> Values;
+	FPurrParts Parts;
 	for (const Purr::FArgument& One : Arguments)
 	{
-		Values.Add({ purr_unreal_kind(One.Kind), One.Bytes.GetData(), One.Size, One.Count, One.Parts.IsEmpty() ? nullptr : One.Parts.GetData() }); // Inline, its data is never null itself
+		Values.Add(Parts.Of(One));
 	}
 	char Words[512] = "";
 	const bool bSent = Native().command(Match, TCHAR_TO_UTF8(*Name), Entity.Birth, Entity.Lineage, Values.GetData(), uint32(Values.Num()), Words, sizeof Words);
@@ -1126,6 +1362,12 @@ EPurrSessionState UPurrMatch::GetState() const
 	return EPurrSessionState(StatusNow().state);
 }
 
+int32 UPurrMatch::GetPing() const
+{
+	const purr_unreal_status Now = StatusNow();
+	return EPurrSessionState(Now.state) == EPurrSessionState::Connected && !Now.server ? int32(Now.ping_ms) : 0;
+}
+
 bool UPurrMatch::IsServer() const
 {
 	return StatusNow().server != 0;
@@ -1158,6 +1400,10 @@ bool UPurrMatch::Ask(int32 What, const FString& Text, int32 Number)
 			UE_LOG(LogPurr, Error, TEXT("%s: no match is running. A level with simulated Actors starts one: check IsRunning first."), What == PURR_UNREAL_CLOSE ? TEXT("Close") : TEXT("Leave"));
 		}
 		return bTakesBack;
+	}
+	if (bStarts)
+	{
+		Early.Reset(); // The start flags', for a first frame that has this instead
 	}
 	const purr_unreal_api& Api = Native();
 	const bool bAsked = Api.request(Match, purr_unreal_ask(What), TCHAR_TO_UTF8(*Text), uint32(Number));

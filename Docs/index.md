@@ -36,6 +36,11 @@ joining. Then read [Simulated scripts](scripts.md).
 | [Text and numbers](text.md) | Text and numbers written the same on every machine |
 | [What this machine saved](saved.md) | A high score or a setting, this machine's and out of the match |
 
+| Page | What it answers |
+|---|---|
+| [Read-only data assets](scriptable-objects.md) | A `UDataAsset`'s values read in simulated code |
+| [Curves](curves.md) | A curve's asset, or one drawn in Details, read in simulated code |
+
 ## The world
 
 | Page | What it answers |

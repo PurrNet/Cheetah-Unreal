@@ -27,7 +27,11 @@ code in the game writes the scale, the match tracks scaled time, scaled delta, f
 game that never writes the scale pays nothing for it.
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Simulated.h"
+#include "MatchClock.generated.h"
 
 UCLASS()
 class AMatchClock : public ASimulatedActor
@@ -93,7 +97,11 @@ When the game reaches its win condition, store the outcome in simulated fields a
 `Match.Finish()`. This marks the current tick as the last one.
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Simulated.h"
+#include "Race.generated.h"
 
 UCLASS()
 class ARace : public ASimulatedActor
@@ -136,7 +144,9 @@ level holds the pause:
 ```cpp
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Simulated.h"
+#include "MatchPause.generated.h"
 
 UCLASS()
 class AMatchPause : public ASimulatedActor
@@ -156,10 +166,14 @@ public:
 The menu is this machine's own. Use this class as the level's Player Controller:
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "MatchPause.h"
+#include "PausePlayer.generated.h"
 
 UCLASS()
 class APausePlayer : public APlayerController

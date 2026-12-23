@@ -10,6 +10,11 @@ namespace PurrText
 		return FMath::IsFinite(Value) ? FString::Printf(TEXT("%.9g"), Value) : FString(TEXT("0"));
 	}
 
+	inline const TCHAR* Said(bool bIs)
+	{
+		return bIs ? TEXT("true") : TEXT("false");
+	}
+
 	/** One of a list of floats has a point. */
 	inline FString Float(double Value)
 	{

@@ -35,11 +35,13 @@ FString FPurrGraphWriter::TaskOf(const UEdGraphNode* Delay)
 	return TEXT("Waits_") + Purr::CodeName(Named(Delay));
 }
 
-// A value by the name the method that gives it has for it
+// A value by the name the method that gives it has for it. (*Row1): a row of a Data Table, by a pointer to it (PurrGraphTables.cpp)
 FString FPurrGraphWriter::Use(const FString& Name, const UEdGraphPin* Pin)
 {
-	Methods[Current].Uses.Add(Name);
-	Types.Add(Name, TypeName(Pin->PinType));
+	const bool bRow = Name.StartsWith(TEXT("(*"));
+	const FString Local = bRow ? Name.Mid(2, Name.Len() - 3) : Name, Type = TypeName(Pin->PinType);
+	Methods[Current].Uses.Add(Local);
+	Types.Add(Local, bRow ? TEXT("const ") + Type + TEXT("*") : Type);
 	return Name;
 }
 

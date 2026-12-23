@@ -8,4 +8,7 @@ class FPurrPackage
 public:
 	static void Begin();
 	static void End();
+
+	/** A cook told this has no match built for it: one of the project's authenticator alone (FPurrServerAuth). */
+	static const TCHAR* const NoMatches;
 };

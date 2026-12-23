@@ -2,16 +2,18 @@
 
 # When a join is refused
 
-> **Partly built in Unreal** (The game's check of who joins & disconnect reasons): A match a game hosts checks who joins. A dedicated server can't run the class.
-
 Two machines play one match only when their builds of the game are one simulation. When they aren't, the host turns
 the joiner away, and the joiner reads one sentence that names what differs and what to do. The game hears it as a
 disconnect with the reason "wrong build", and its message is that sentence:
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/TextBlock.h"
 #include "PurrMatch.h"
+#include "JoinPanel.generated.h"
 
 UCLASS()
 class UJoinPanel : public UUserWidget

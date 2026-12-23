@@ -61,7 +61,8 @@ public:
 
 A handler takes the event, or nothing where it reads none of it (`ON(Struck) void Flinch()`). `ON` names the event without
 its `F`. In a Blueprint, **On Struck (Simulated)** is its event, listed under Cheetah with one for each `FMatchEvent` of
-the project, and **Match Send** sends one.
+the project, and **Match Send** sends one. With no C++, make a Structure in the Content Browser: wire its Make node to
+**Match Send To**, and hear it with **On S_Struck (Simulated)**, or **(Local)** for this machine's sounds and effects.
 
 ## To the whole match
 

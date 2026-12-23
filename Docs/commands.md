@@ -87,9 +87,9 @@ nothing, and the Output Log says why.
 
 ## What a command can carry
 
-Numbers, `bool`, enums, `FString`, vectors, rotations, an `FPlayerID`, a simulated Actor, and a `USTRUCT` of yours with those
-(no text in it). A `TArray` of any of them but `FString` can be sent too: several orders as a `TArray<FOrder>`, each with an
-item and how many. A `TMap` and a `TSet` can't.
+Numbers, `bool`, enums, `FString`, vectors, rotations, colors, an `FPlayerID`, a simulated Actor, a `USTRUCT` of yours with those,
+and a `TArray` of them, in the struct too: several orders as a `TArray<FOrder>`, each with an item and how many. What's in a
+`TArray` can't contain text or another `TArray`. A `TMap` and a `TSet` can't be sent.
 
 Use [input](input.md) for a held control such as throttle. The match samples it every tick.
 For a discrete action such as switching tracks, send one command when the player presses the button.

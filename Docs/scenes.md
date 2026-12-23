@@ -8,12 +8,16 @@ simulated objects are the match's, placed as the scene places them, with the val
 - **The level you press Play in** starts the match: its simulated Actors are the match's, and so is its plain collision
   (static meshes, brushes, a Landscape), which needs no class of yours. Press Play in any level that has a simulated Actor.
 - **A packaged game** starts it in the level it opens. A level with no simulated Actor (a menu) starts none: the match
-  starts as the menu opens a level that has some, or by `Session::Open()` and `Session::Join(Code)`
-  (see [Playing over a network](network.md)).
+  starts as the menu opens a level that has some. To play with others from a menu, call `Open()` or `Join(Code)` of
+  `UPurrMatch`, then open the level: the match starts there, in that room (see [Playing over a network](network.md)).
 - **A level simulated code opens** (`UGameplayStatics::OpenLevel`) is the match's: opened on every machine at one tick, and
   the match goes on ([Restarting, the next level, and scenes beside each other](scene-loads.md)).
 - **What simulated code spawns** (a `TSubclassOf` set in Details) is read too: a Blueprint's values are its Details, and
   its components come with it (see [Spawning](spawning.md)).
+- **A World Partition** is in the match whole, whichever regions you have loaded in the editor and whatever streams in as
+  you play. Simulated Actors in it are always loaded (**Is Spatially Loaded** is off), and one on a Data Layer that isn't
+  activated as the level opens is left out, which a warning says: spawn that one with `Match::Spawn` instead.
+- **Level Instances** hold simulated Actors as any level does, and one level shown twice has two of each.
 
 ## Starting over
 

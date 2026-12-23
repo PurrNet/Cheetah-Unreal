@@ -15,6 +15,21 @@ enum class EPurrHostingMode : uint8
 	Consensus,
 };
 
+/** The games that the start flags name. */
+UENUM(meta = (Bitflags, UseEnumValuesAsMaskValuesInEditor = "true"))
+enum class EPurrStartFlags : uint8
+{
+	None = 0 UMETA(Hidden),
+	/** The editor, when you press Play. */
+	Editor = 1,
+	/** Another game of this project beside the editor: Play as Standalone Game, a further player with a process of its own, or the editor's program run with -game. */
+	StandaloneGame = 2,
+	/** A packaged game with a window. */
+	ClientBuild = 4,
+	/** A packaged game that draws nothing: a server's, or one run with -nullrhi. */
+	ServerBuild = 8,
+};
+
 /** Project Settings > Plugins > PurrNet Cheetah. */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "PurrNet Cheetah"))
 class PURR_API UPurrSettings : public UDeveloperSettings
@@ -59,6 +74,14 @@ public:
 	/** The class that checks who may join a match. None: anyone who has the game. */
 	UPROPERTY(Config, EditAnywhere, Category = "Online")
 	TSoftClassPtr<UMatchAuthenticator> Authenticator;
+
+	/** The games that open their match by themselves as it starts, in your own test room, so you test two players with no menu. A game both name hosts. Clear them before you release a game whose menu opens its matches. */
+	UPROPERTY(Config, EditAnywhere, Category = "Testing", meta = (Bitmask, BitmaskEnum = "/Script/Purr.EPurrStartFlags"))
+	int32 StartServerFlags = 0;
+
+	/** The games that join that match by themselves as they start. With Consensus nobody hosts: whoever starts first opens the room, and the others join it. */
+	UPROPERTY(Config, EditAnywhere, Category = "Testing", meta = (Bitmask, BitmaskEnum = "/Script/Purr.EPurrStartFlags"))
+	int32 StartClientFlags = 0;
 
 	/**
 	 * Runs each tick of the match twice, and says in the Output Log where the two came out differently: what would desync

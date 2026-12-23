@@ -8,8 +8,12 @@ the tick that asked for it, so every player sees the same scenes. It is rolled b
 anything else simulated code does.
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Kismet/GameplayStatics.h"
 #include "Simulated.h"
+#include "Arena.generated.h"
 
 UCLASS()
 class AArena : public ASimulatedActor
@@ -26,6 +30,9 @@ public:
 
 In a simulated graph they are the nodes **Open Level (by Name)** and **Open Level (by Object Reference)**, with the level typed or
 chosen on the node. Wire **Get Current Level Name** to Level Name to open the same one again.
+
+A packaged game has only the levels Unreal is told to package, and a name in code tells it nothing. Add each one to
+**Project Settings > Packaging > List of maps to include in a packaged build**. Packaging says which one is missing.
 
 ## A scene loaded alone
 
@@ -50,7 +57,11 @@ the scene that was loaded:
 and the plugin spawns it in each level after. The copy the next level brings destroys itself:
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Simulated.h"
+#include "Score.generated.h"
 
 UCLASS()
 class AScore : public ASimulatedActor
@@ -83,8 +94,12 @@ the Actor stays in its level: keep the one it's attached to, or detach it first.
 Opening another level lets go of each level loaded this way.
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Kismet/GameplayStatics.h"
 #include "Simulated.h"
+#include "Shop.generated.h"
 
 UCLASS()
 class AShop : public ASimulatedActor
@@ -105,8 +120,12 @@ never waits for that, and `bShouldBlockOnLoad` changes nothing.
 The match has the level whole at the end of the tick that asked for it. Wait for the next tick, and its Actors are there:
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Kismet/GameplayStatics.h"
 #include "Simulated.h"
+#include "Door.generated.h"
 
 UCLASS()
 class ADoor : public ASimulatedActor
@@ -141,9 +160,13 @@ every machine, and it goes back with a rollback. `Match::TimeSinceLevelLoad()` i
 `Match::Time()` is the match's time. `GetStreamingLevel(...)->IsLevelLoaded()` says whether the match has a level beside it.
 
 ```cpp
+#pragma once
+
+#include "CoreMinimal.h"
 #include "Engine/LevelStreaming.h"
 #include "Kismet/GameplayStatics.h"
 #include "Simulated.h"
+#include "Waves.generated.h"
 
 UCLASS()
 class AWaves : public ASimulatedActor

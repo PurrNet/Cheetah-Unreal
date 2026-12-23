@@ -2,13 +2,20 @@
 
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
+#include "Curves/CurveBase.h"
+#include "Engine/DataAsset.h"
+#include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
 #include "Hash/CityHash.h"
+#include "InputAction.h"
+#include "PurrAssets.h"
+#include "PurrCurves.h"
 #include "PurrMatch.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
 #include "PurrSettings.h"
 #include "PurrWheel.h"
+#include "WorldPartition/ActorInstanceGuids.h"
 
 void Purr::OnlySimulated(const TCHAR* What)
 {
@@ -62,13 +69,59 @@ void Purr::PackActor(FArgument& To, const UPurrWheelComponent* Wheel)
 	To.Add(Key);
 }
 
-void Purr::PackObject(FArgument& To, const UObject* Object)
+static void PackAsset(Purr::FArgument& To, const UObject* Asset)
+{
+	int32 Number;
+	if (!FPurrAssets::Number(Asset, Number))
+	{
+		UE_LOG(LogPurr, Error, TEXT("The match has no %s, so it's sent as none. The match has the %s saved in the project's Content as it was built: pick one of those, or build the match again if it's new."), *Asset->GetName(), Asset->IsA<UCurveBase>() ? TEXT("curves") : Asset->IsA<UDataTable>() ? TEXT("Data Tables") : TEXT("data assets"));
+	}
+	To.Add(Number);
+}
+
+void Purr::PackActor(FArgument& To, const UDataAsset* Asset)
+{
+	PackAsset(To, Asset);
+}
+
+void Purr::PackActor(FArgument& To, const UDataTable* Table)
+{
+	PackAsset(To, Table);
+}
+
+void Purr::PackActor(FArgument& To, const UCurveBase* Curve)
+{
+	PackAsset(To, Curve);
+}
+
+void Purr::PackCurve(FArgument& To, const UScriptStruct& Struct, const void* Value, bool bSay)
+{
+	int32 Number;
+	if (!FPurrAssets::Number(Struct, Value, Number) && bSay)
+	{
+		const UCurveBase* Its = FPurrCurve(Struct, Value).Object;
+		UE_LOG(LogPurr, Error, TEXT("The match has no curve like this %s%s, so it's sent as none. The match has the curves saved in the project's Content and drawn in Details as it was built: send one of those, or a number that says which."),
+			*Struct.GetStructCPPName(), Its ? *(TEXT(", ") + Its->GetName()) : TEXT(""));
+	}
+	To.Add(Number);
+}
+
+void Purr::PackObject(FArgument& To, const UClass* Type, const UObject* Object)
 {
 	if (const UPurrWheelComponent* Wheel = Cast<UPurrWheelComponent>(Object))
 	{
 		PackActor(To, Wheel);
 	}
+	else if (IsAsset(Type))
+	{
+		PackAsset(To, Object);
+	}
 	else PackActor(To, ActorOf(Object));
+}
+
+void Purr::PackInterface(FArgument& To, const UObject* Is)
+{
+	PackActor(To, ActorOf(Is));
 }
 
 bool Purr::IsSimulated(const UClass* Class)
@@ -76,15 +129,49 @@ bool Purr::IsSimulated(const UClass* Class)
 	return Class && (Class->IsChildOf(ASimulatedActor::StaticClass()) || Class->IsChildOf(USimulatedComponent::StaticClass()));
 }
 
+bool Purr::IsAsset(const UClass* Class)
+{
+	return Class && (Class->IsChildOf(UCurveBase::StaticClass()) || Class->IsChildOf(UDataTable::StaticClass()) || (Class->IsChildOf(UDataAsset::StaticClass()) && !Class->IsChildOf(UInputAction::StaticClass()))); // One of those is what a player does
+}
+
 bool Purr::IsPointedAt(const UClass* Class)
 {
-	return IsSimulated(Class) || (Class && Class->IsChildOf(UPurrWheelComponent::StaticClass()));
+	return IsSimulated(Class) || IsAsset(Class) || (Class && Class->IsChildOf(UPurrWheelComponent::StaticClass()));
+}
+
+UObject* Purr::AsInterface(ASimulatedActor* Actor, const UClass* Interface)
+{
+	if (!Actor || !Interface || Actor->GetClass()->ImplementsInterface(Interface))
+	{
+		return Interface ? Actor : nullptr;
+	}
+	for (UActorComponent* Part : Actor->GetComponents())
+	{
+		if (Part && Part->IsA<USimulatedComponent>() && Part->GetClass()->ImplementsInterface(Interface))
+		{
+			return Part;
+		}
+	}
+	return nullptr;
+}
+
+void Purr::SetInterface(const FInterfaceProperty& Type, void* To, UObject* Is)
+{
+	FScriptInterface Value;
+	Value.SetObject(Is);
+	Value.SetInterface(Is ? Is->GetInterfaceAddress(Type.InterfaceClass) : nullptr); // Null where a Blueprint implements it
+	Type.SetPropertyValue(To, Value);
 }
 
 const ASimulatedActor* Purr::ActorOf(const UObject* Object)
 {
 	const USimulatedComponent* Part = Cast<USimulatedComponent>(Object);
 	return Part ? Part->GetOwner() : Cast<ASimulatedActor>(Object);
+}
+
+void Purr::PackText(FArgument& To, FName Name)
+{
+	PackText(To, NameText(Name));
 }
 
 void Purr::PackText(FArgument& To, const FString& Text)
@@ -98,68 +185,78 @@ void Purr::PackText(FArgument& To, const FString& Text)
 bool Purr::IsMath(const UScriptStruct* Struct)
 {
 	static const TSet<FName> Known = { NAME_Vector, NAME_Vector2D, NAME_Vector4, NAME_IntPoint, NAME_IntVector, NAME_Rotator, NAME_Quat };
-	return Struct == FPlayerID::StaticStruct() || (Struct && Known.Contains(Struct->GetFName()));
+	return Struct == FPlayerID::StaticStruct() || FPurrCurve::IsOne(Struct) || (Struct && Known.Contains(Struct->GetFName()));
+}
+
+// Whether a list in a command can have such items: text and lists in one have no bound its count could set
+static bool IsItem(const FProperty& Type)
+{
+	if (const FStructProperty* Struct = CastField<FStructProperty>(&Type); Struct && !Purr::IsMath(Struct->Struct))
+	{
+		for (TFieldIterator<FProperty> It(Struct->Struct); It; ++It)
+		{
+			if (!IsItem(**It)) return false;
+		}
+	}
+	return !Type.IsA<FStrProperty>() && !Type.IsA<FNameProperty>() && !Type.IsA<FArrayProperty>();
+}
+
+bool Purr::IsSent(const FProperty& Type)
+{
+	if (Type.ArrayDim != 1) return false;
+	if (Type.IsA<FInterfaceProperty>()) return true;
+	if (const FObjectProperty* Object = CastField<FObjectProperty>(&Type)) return IsPointedAt(Object->PropertyClass);
+	if (const FArrayProperty* Array = CastField<FArrayProperty>(&Type)) return IsItem(*Array->Inner) && IsSent(*Array->Inner);
+	if (const FStructProperty* Struct = CastField<FStructProperty>(&Type))
+	{
+		if (IsMath(Struct->Struct) || IsLoose(*Struct->Struct)) return true; // What of one the match has is purr's to say, as it lowers the command
+		for (TFieldIterator<FProperty> It(Struct->Struct); It; ++It)
+		{
+			if (!IsSent(**It)) return false;
+		}
+		return true;
+	}
+	return Type.IsA<FBoolProperty>() || Type.IsA<FEnumProperty>() || Type.IsA<FByteProperty>() || Type.IsA<FIntProperty>() || Type.IsA<FInt64Property>()
+		|| Type.IsA<FFloatProperty>() || Type.IsA<FDoubleProperty>() || Type.IsA<FStrProperty>() || Type.IsA<FNameProperty>();
 }
 
 bool Purr::PackStruct(FArgument& To, const UScriptStruct& Struct, const void* Value, bool bSay)
 {
-	To = FArgument();
 	To.Kind = FArgument::Struct;
-	const FProperty* Wrong = nullptr;
-	if (Struct.GetSuperStruct())
+	To.Bytes.Reset();
+	To.Parts.Reset(); // Keeping its memory: an input is set each frame
+	TArray<const UStruct*, TInlineAllocator<4>> Of; // The one it derives from first, as the match has their fields
+	for (const UStruct* Each = &Struct; Each; Each = Each->GetSuperStruct()) Of.Insert(Each, 0);
+	for (const UStruct* Each : Of)
 	{
-		UE_CLOG(bSay, LogPurr, Error, TEXT("A command can't take %s from Unreal yet, as it derives from %s. Give it a struct that derives from none."), *Struct.GetName(),
-			*Struct.GetSuperStruct()->GetName());
-		return false;
-	}
-	for (TFieldIterator<FProperty> It(&Struct); It && !Wrong; ++It)
-	{
-		FArgument One;
-		if (!PackValue(One, **It, It->ContainerPtrToValuePtr<void>(Value), bSay) || One.Kind == FArgument::Text || One.Kind == FArgument::List)
+		for (TFieldIterator<FProperty> It(Each, EFieldIteratorFlags::ExcludeSuper); It; ++It)
 		{
-			Wrong = *It;
-			break;
+			if (IsLeft(*Each, **It)) continue;
+			if (It->ArrayDim == 1 && PackValue(To.Parts.AddDefaulted_GetRef(), **It, It->ContainerPtrToValuePtr<void>(Value), bSay)) continue;
+			UE_CLOG(bSay, LogPurr, Error, TEXT("A command can't take %s's %s, a %s. It takes numbers, bool, enums, FString, FName, vectors, rotators, players, simulated Actors, structs of those, and a TArray of all of them but text: send the rest as commands of their own."),
+				*Struct.GetStructCPPName(), *It->GetName(), *It->GetCPPType());
+			To.Parts.Reset();
+			return false;
 		}
-		To.Bytes.Append(One.Bytes);
-		if (One.Kind == FArgument::Struct) To.Parts.Append(One.Parts);
-		else To.Parts.Add(uint32(One.Bytes.Num()));
-	}
-	if (Wrong)
-	{
-		UE_CLOG(bSay, LogPurr, Error, TEXT("A command can't take %s's %s, a %s, inside a struct from Unreal yet. Give the command it as a value of its own."), *Struct.GetName(),
-			*Wrong->GetName(), *Wrong->GetCPPType());
-		To.Bytes.Reset();
-		To.Parts.Reset();
 	}
 	To.Count = uint32(To.Parts.Num());
-	To.Size = uint32(To.Bytes.Num());
-	return !Wrong;
+	return true;
 }
 
 bool Purr::PackStructs(FArgument& To, const UScriptStruct& Struct, const void* Items, int32 Count, int32 Stride)
 {
-	FArgument All;
+	To = FArgument();
+	To.Kind = FArgument::List;
+	To.Parts.Reserve(Count);
 	for (int32 i = 0; i < Count; i++)
 	{
-		FArgument One;
-		if (!PackStruct(One, Struct, static_cast<const uint8*>(Items) + SIZE_T(i) * Stride))
+		if (!PackStruct(To.Parts.AddDefaulted_GetRef(), Struct, static_cast<const uint8*>(Items) + SIZE_T(i) * Stride))
 		{
-			To = FArgument();
-			To.Kind = FArgument::List;
+			To.Parts.Reset();
 			return false;
 		}
-		All.Bytes.Append(One.Bytes);
-		All.Parts.Append(One.Parts);
 	}
-	All.Kind = FArgument::List;
-	All.Count = uint32(Count);
-	All.Size = uint32(All.Parts.Num());
-	if (All.Parts.IsEmpty())
-	{
-		All.Parts.Add(0); // Still a list of structs: the parts are there, if none
-		All.Size = 0;
-	}
-	To = MoveTemp(All);
+	To.Count = uint32(Count);
 	return true;
 }
 
@@ -190,10 +287,12 @@ bool Purr::PackValue(FArgument& To, const FProperty& Type, const void* Value, bo
 	else if (const FFloatProperty* Float = CastField<FFloatProperty>(&Type)) To.Add(Float->GetPropertyValue(Value));
 	else if (const FDoubleProperty* Double = CastField<FDoubleProperty>(&Type)) To.Add(Double->GetPropertyValue(Value));
 	else if (const FStrProperty* Text = CastField<FStrProperty>(&Type)) PackText(To, Text->GetPropertyValue(Value));
+	else if (const FNameProperty* Named = CastField<FNameProperty>(&Type)) PackText(To, NameText(*Named, Value));
 	else if (const FObjectProperty* Object = CastField<FObjectProperty>(&Type); Object && IsPointedAt(Object->PropertyClass))
 	{
-		PackObject(To, Object->GetObjectPropertyValue(Value));
+		PackObject(To, Object->PropertyClass, Object->GetObjectPropertyValue(Value));
 	}
+	else if (const FInterfaceProperty* Interface = CastField<FInterfaceProperty>(&Type)) PackInterface(To, Interface->GetPropertyValue(Value).GetObject());
 	else if (const FStructProperty* Struct = CastField<FStructProperty>(&Type))
 	{
 		const FName Name = Struct->Struct->GetFName();
@@ -205,9 +304,10 @@ bool Purr::PackValue(FArgument& To, const FProperty& Type, const void* Value, bo
 		else if (Name == NAME_Rotator) Pack(To, *static_cast<const FRotator*>(Value));
 		else if (Name == NAME_Quat) Pack(To, *static_cast<const FQuat*>(Value));
 		else if (Struct->Struct == FPlayerID::StaticStruct()) Pack(To, *static_cast<const FPlayerID*>(Value));
+		else if (FPurrCurve::IsOne(Struct->Struct)) PackCurve(To, *Struct->Struct, Value, bSay);
 		else return PackStruct(To, *Struct->Struct, Value, bSay);
 	}
-	else if (const FArrayProperty* Array = CastField<FArrayProperty>(&Type); Array && !Array->Inner->IsA<FStrProperty>())
+	else if (const FArrayProperty* Array = CastField<FArrayProperty>(&Type); Array && IsItem(*Array->Inner))
 	{
 		// A list of the project's structs: each item laid out by the match
 		if (const FStructProperty* Inner = CastField<FStructProperty>(Array->Inner); Inner && !IsMath(Inner->Struct))
@@ -252,9 +352,31 @@ void Purr::SendNamed(const ASimulatedActor& To, const FString& Name, TConstArray
 	UE_LOG(LogPurr, Error, TEXT("Can't send %s to %s: %s."), *Name, *To.GetActorNameOrLabel(), *Why);
 }
 
-uint64 Purr::LevelActorKey(const AActor& Actor)
+// Unreal's own way to tell the Actors of two instances of a level apart: a guid of the Actor and of the instances it's in
+static FGuid InstanceGuid(const AActor& Actor)
 {
-	const FTCHARToUTF8 Name(*Actor.GetName());
+	const FActorInstanceGuid Its = FActorInstanceGuid::GetActorGuids(Actor);
+	return Its.ActorGuid.IsValid() && Its.ActorInstanceGuid != Its.ActorGuid ? Its.ActorInstanceGuid : FGuid();
+}
+
+// A packaged game has it no longer than until the Actor is registered (AActor::PostRegisterAllComponents)
+void ASimulatedActor::PostRegisterAllComponents()
+{
+#if !WITH_EDITOR
+	if (HasAnyFlags(RF_WasLoaded) && !Instance.IsValid()) Instance = InstanceGuid(*this);
+#endif
+	Super::PostRegisterAllComponents();
+}
+
+bool Purr::IsInInstance(const ASimulatedActor& Actor)
+{
+	return (WITH_EDITOR ? InstanceGuid(Actor) : Actor.Instance).IsValid();
+}
+
+uint64 Purr::LevelActorKey(const ASimulatedActor& Actor)
+{
+	const FGuid In = WITH_EDITOR ? InstanceGuid(Actor) : Actor.Instance;
+	const FTCHARToUTF8 Name(*(In.IsValid() ? In.ToString() : Actor.GetName()));
 	return CityHash64(Name.Get(), uint32(Name.Length())) >> 1; // Purr's long has a sign
 }
 
@@ -264,7 +386,30 @@ ASimulatedActor::ASimulatedActor()
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Place")));
 	PrimaryActorTick.bCanEverTick = true;
 	SetCanBeDamaged(false);
+#if WITH_EDITORONLY_DATA
+	bIsSpatiallyLoaded = false; // The match has it wherever this machine's player is
+#endif
 }
+
+#if WITH_EDITOR
+static bool CanEditInPlay(const ASimulatedActor& Actor, const UObject& Of, const FProperty* Property)
+{
+	const UWorld* World = Property ? Actor.GetWorld() : nullptr;
+	const UGameInstance* Game = World && World->IsPlayInEditor() ? World->GetGameInstance() : nullptr;
+	const UPurrMatch* Match = Game ? Game->GetSubsystem<UPurrMatch>() : nullptr;
+	return !Match || Match->CanEdit(Of, *Property);
+}
+
+bool ASimulatedActor::CanEditChange(const FProperty* InProperty) const
+{
+	return Super::CanEditChange(InProperty) && CanEditInPlay(*this, *this, InProperty);
+}
+
+bool ASimulatedActor::CanEditChangeComponent(const UActorComponent* Component, const FProperty* InProperty) const
+{
+	return Super::CanEditChangeComponent(Component, InProperty) && Component && CanEditInPlay(*this, *Component, InProperty);
+}
+#endif
 
 // What the event being sent takes, as its nodes add it
 static TArray<Purr::FArgument> Drawn;

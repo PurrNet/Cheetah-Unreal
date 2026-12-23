@@ -5,6 +5,7 @@
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_ForEachElementInEnum.h"
 #include "K2Node_MapForEach.h"
 #include "K2Node_SetForEach.h"
 #include "Kismet/BlueprintMapLibrary.h"
@@ -25,7 +26,7 @@ bool FPurrGraphWriter::CanKey(const FEdGraphPinType& Type)
 	const FName Kind = Type.PinCategory;
 	const UScriptStruct* Struct = Cast<UScriptStruct>(Type.PinSubCategoryObject.Get());
 	const FString Name = Kind == S::PC_Struct && Struct ? Struct->GetStructCPPName() : FString();
-	return Kind == S::PC_Int || Kind == S::PC_Int64 || Kind == S::PC_Byte || Kind == S::PC_Enum || Kind == S::PC_String || Kind == S::PC_Object
+	return Kind == S::PC_Int || Kind == S::PC_Int64 || Kind == S::PC_Byte || Kind == S::PC_Enum || Kind == S::PC_String || Kind == S::PC_Name || Kind == S::PC_Object
 		|| Name == TEXT("FPlayerID") || Name == TEXT("FIntPoint") || Name == TEXT("FIntVector");
 }
 
@@ -69,6 +70,58 @@ const UEdGraphPin* FPurrGraphWriter::RunEach(const UEdGraphNode* Node)
 	}
 	RunBody(Node, Map ? Map->GetForEachPin() : Set->GetForEachPin(), FString());
 	return Next(Map ? Map->GetCompletedPin() : Set->GetCompletedPin());
+}
+
+// ForEach of an enum's entries, in their order, but the one after the last that Unreal adds
+const UEdGraphPin* FPurrGraphWriter::RunEntries(const UK2Node_ForEachElementInEnum* Node)
+{
+	const UEdGraphPin* Is = Node->FindPin(UK2Node_ForEachElementInEnum::EnumOuputPinName);
+	const UEdGraphPin* Skips = Node->FindPin(UK2Node_ForEachElementInEnum::SkipHiddenPinName);
+	const FString Type = Is ? TypeName(Is->PinType) : FString();
+	if (Type.IsEmpty())
+	{
+		Fail(Node, TEXT("Its enumeration isn't there any more, or isn't one the match can hold. Delete this node, and place the ForEach of another."));
+		return nullptr;
+	}
+	const FString One = FString::Printf(TEXT("Item%d"), ++Made), Count = FString::Printf(TEXT("Index%d"), Made);
+	const bool bAsks = Skips && Past(Skips), bSkips = Skips && !bAsks && Skips->GetDefaultAsString().ToBool();
+	TArray<FString> All, Hidden;
+	bool bInOrder = true; // Each one more than the one before, so that it's a number made one
+	const UEnum* const Enum = Node->Enum;
+	int64 From = 0;
+	for (int32 i = 0; i < Enum->NumEnums() - 1; i++)
+	{
+		const FString Entry = FPurrGraphWriter::Entry(Type, Enum->GetNameStringByIndex(i));
+		if (Enum->HasMetaData(TEXT("Hidden"), i) || Enum->HasMetaData(TEXT("Spacer"), i))
+		{
+			Hidden.Add(One + TEXT(" == ") + Entry);
+			if (bSkips) continue;
+		}
+		From = All.IsEmpty() ? Enum->GetValueByIndex(i) : From;
+		bInOrder = bInOrder && Enum->GetValueByIndex(i) == From + All.Num();
+		All.Add(Entry);
+	}
+	FString Item = From ? FString::Printf(TEXT("%s(%s + %lld)"), *Type, *Count, From) : Type + TEXT("(") + Count + TEXT(")");
+	if (!bInOrder)
+	{
+		Item = All.Last();
+		for (int32 i = All.Num() - 1; i-- > 0;) Item = FString::Printf(TEXT("%s == %d ? %s : %s"), *Count, i, *All[i], *Item);
+	}
+	FString First = FString::Printf(TEXT("const %s %s = %s;"), *Type, *One, *Item);
+	if (bAsks && Hidden.Num())
+	{
+		const int32 Ahead = Lines.Num();
+		First += FString::Printf(TEXT(" if ((%s) && (%s)) continue;"), *In(Skips), *FString::Join(Hidden, TEXT(" || ")));
+		if (Lines.Num() != Ahead)
+		{
+			Fail(Node, EachTime);
+		}
+	}
+	Kept.Add(Is, One);
+	Methods[Current].Own.Append({ One, Count });
+	Put(Node, FString::Printf(TEXT("for (int32 %s = 0; %s < %d; %s++)"), *Count, *Count, All.Num(), *Count));
+	RunBody(Node, Node->FindPin(UK2Node_ForEachElementInEnum::InsideLoopPinName), First);
+	return Next(Node->FindPin(S::PN_Then));
 }
 
 // The nodes that run. Those that only say something are forms (PurrGraphForms.cpp)
@@ -156,11 +209,6 @@ void FPurrGraphWriter::RunArray(const UK2Node_CallFunction* Node)
 		FEdGraphPinType Of = Sorted->PinType;
 		Of.ContainerType = EPinContainerType::None;
 		const FString One = TypeName(Of);
-		if (One.IsEmpty())
-		{
-			Fail(Node, TEXT("The match holds text as String, not Name. Make it an array of String, and use Sort String Array."));
-			return;
-		}
 		if (Order && Past(Order))
 		{
 			Fail(Node, TEXT("Choose Sort Order on the node, with no wire to it: the match's build reads it."));
@@ -168,8 +216,11 @@ void FPurrGraphWriter::RunArray(const UK2Node_CallFunction* Node)
 		}
 		const UEdGraphPin* Stable = Node->FindPin(TEXT("bStableSort"));
 		const FString Does = Array + (Stable && (Past(Stable) || Stable->DefaultValue.ToBool()) ? TEXT(".StableSort(") : TEXT(".Sort("));
-		const FString Takes = Of.PinCategory == S::PC_String ? FString(TEXT("const FString&")) : TEXT("const ") + One;
-		Put(Node, Does + (Order && Order->DefaultValue == TEXT("Descending") ? FString::Printf(TEXT("[](%s A, %s B) { return B < A; }"), *Takes, *Takes) : FString()) + TEXT(");"));
+		const bool bNames = Of.PinCategory == S::PC_Name, bDown = Order && Order->DefaultValue == TEXT("Descending");
+		const FString Takes = bNames || Of.PinCategory == S::PC_String ? TEXT("const ") + One + TEXT("&") : TEXT("const ") + One;
+		// Names go by their letters, Lexical Sort or not: Unreal's other order is another on each machine
+		const TCHAR* const Less = bNames ? bDown ? TEXT("B.LexicalLess(A)") : TEXT("A.LexicalLess(B)") : TEXT("B < A");
+		Put(Node, Does + (bNames || bDown ? FString::Printf(TEXT("[](%s A, %s B) { return %s; }"), *Takes, *Takes, Less) : FString()) + TEXT(");"));
 	}
 	else if (Name == TEXT("FilterArray"))
 	{

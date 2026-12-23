@@ -2,10 +2,6 @@
 
 # Your first game
 
-> **Partly built in Unreal** (Editor / bundler live build & diagnostics): Play builds and runs the match, and the PurrNet Packages window installs the plugin; inspectors and file templates are not built.
-
-> **Partly built in Unreal** (PurrLay relay networking & project key): Open, join and leave through PurrLay with the project key work, joining by address, and Consensus rooms with builds registered by the editor and by packaging (run in Unreal on Linux). The machine that hosts kicks, bans and ends the match (notes/unreal/session.md). A transport of the host's is not built.
-
 A cube for each player, moved with the arrow keys, played by two people. It takes two scripts and about ten minutes.
 Every page is listed in [index.md](index.md).
 
@@ -62,6 +58,12 @@ public:
 		if (Input::IsKeyDown(EKeys::Left)) Way.Y -= 1;
 		AddActorWorldOffset(Way.GetSafeNormal() * Speed * Match::DeltaTime());
 	}
+
+	// It goes when its player leaves
+	ON(PlayerLeft) void Leave(FPlayerID Player)
+	{
+		if (OwnerId == Player) Destroy();
+	}
 };
 ```
 
@@ -102,6 +104,9 @@ Fields are the match's state. They are the same on every machine, rolled back wi
 
 Those are the ones with `UPROPERTY`. `Match::DeltaTime()` in a simulated method is the tick's length.
 
+To spawn players with no code, drag **Purr Player Spawner** into the level from **Place Actors > PurrNet Cheetah** in
+place of this class, and set its **Player Class**. Players appear at the level's Player Starts, or at points of its own.
+
 ## 3. Set up the level
 
 1. Close the editor, build the project in your C++ editor, and open it again. A new class with `UPROPERTY`s needs that.
@@ -117,7 +122,8 @@ Those are the ones with `UPROPERTY`. `Match::DeltaTime()` in a simulated method 
 Press **Play**. Your cube is in the middle and the arrow keys move it. You are playing a match alone, as its host.
 
 Play builds the game from your C++ and that level first, and a dialog shows where that takes over half a second. If a line has a
-mistake, Play ends, and the **Output Log** has it at the line of your C++.
+mistake, Play ends and the **Message Log** opens with it: click the link and your code editor is at the line, or the Blueprint
+at its node.
 
 ## 5. Play with someone
 
@@ -149,9 +155,9 @@ The same works between two computers anywhere: the room is on PurrNet's relay, s
 need the same build of the game. A Join from another is refused with a sentence that says so.
 
 **To play with friends**, package the game (**Platforms > Windows > Package Project**), zip the folder and send it: everybody
-needs that same build. A packaged game's rooms need a free PurrNet project, linked before you package it under **Tools >
-PurrNet > PurrNet Packages**. To try it with no account, set **Project Settings > Plugins > PurrNet Cheetah > Hosting Mode**
-to **Player Hosted**. [Where a match is played](network.md) has both.
+needs that same build. To try it with no account, set **Project Settings > Plugins > PurrNet Cheetah > Hosting Mode** to **Player
+Hosted** before you package. Rooms that nobody hosts need a free PurrNet project in a packaged game:
+[Where a match is played](network.md#rooms-on-purrnets-relay) has the steps.
 
 ## Before you write more
 

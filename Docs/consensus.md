@@ -2,8 +2,6 @@
 
 # Playing together with Consensus
 
-> **Partly built in Unreal** (PurrLay relay networking & project key): Open, join and leave through PurrLay with the project key work, joining by address, and Consensus rooms with builds registered by the editor and by packaging (run in Unreal on Linux). The machine that hosts kicks, bans and ends the match (notes/unreal/session.md). A transport of the host's is not built.
-
 In a Consensus room, **every player is a client**. The relay runs the clock and closes each tick with the
 same set of inputs for everyone. Each machine predicts its own actions, then corrects its simulation if
 the agreed inputs differ. The person who created the room can leave and everyone else can keep playing.

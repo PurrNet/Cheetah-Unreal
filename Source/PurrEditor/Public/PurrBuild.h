@@ -1,6 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UObject/StrongObjectPtr.h"
+
+class UCurveBase;
 
 /** A level's simulated Actors as the match has them. */
 struct FPurrLevelText
@@ -22,15 +25,20 @@ public:
 
 	/** Builds the match for a level. False where it couldn't, which the Output Log then says. Waits, with its progress shown. */
 	static bool Build(UWorld* Level);
+	/** How the match Play runs is built: words for purr, each after a space. */
+	static FString PlayWords();
 
 	/** Builds it into Built, from the Purr written into Source and Graphs. How: more words for purr, each after a space. Server: builds that program, and no match to play. */
 	static bool Build(UWorld* Level, const FString& Source, const FString& Graphs, const FString& Built, const FString& How, const FString& Server = FString());
 
-	/** Builds a dedicated server of a level's match, a program with no Unreal in it (notes/unreal/server.md). Program: without .exe. bPackaged: for packaged games, else for Play. */
+	/** Builds a dedicated server of a level's match, a program with no Unreal in it, with the project's authenticator beside it (notes/unreal/server.md). Program: without .exe. bPackaged: for packaged games, else for Play. */
 	static bool BuildServer(UWorld* Level, const FString& Program, bool bPackaged, bool bLinux = false);
 
-	/** Fields: what `purr unreal` wrote of what the match holds. */
-	static FPurrLevelText LevelText(UWorld* Level, const TArray<FString>& Fields);
+	/** Fields: what `purr unreal` wrote of what the match holds. Named: the curves its Blueprints' graphs name. */
+	static FPurrLevelText LevelText(UWorld* Level, const TArray<FString>& Fields, TConstArrayView<TStrongObjectPtr<const UCurveBase>> Named = {});
+
+	/** The levels a match opens or streams, by what the build wrote of it (Fields), that a packaged game with the levels Cooked would lack. */
+	static TArray<FString> LeftOut(const TArray<FString>& Fields, const TSet<FString>& Cooked);
 
 	/** The folder of the project's C++, read whole. */
 	static FString SourceFolder();

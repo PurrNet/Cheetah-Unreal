@@ -9,6 +9,7 @@
 #include "GraphEditorSettings.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "KismetCompiler.h"
+#include "PurrNames.h"
 #include "Simulated.h"
 #include "Styling/AppStyle.h"
 
@@ -20,7 +21,7 @@ const FName UK2Node_MatchCommand::PN_Sender = TEXT("Sender");
 
 const UK2Node_CustomEvent* UK2Node_MatchCommand::GetCommand() const
 {
-	return Purr::EventBefore(this);
+	return Cast<UK2Node_CustomEvent>(Purr::EventBefore(this));
 }
 
 const UK2Node_MatchCommand* UK2Node_MatchCommand::Of(const UEdGraphNode* Event)
@@ -28,27 +29,14 @@ const UK2Node_MatchCommand* UK2Node_MatchCommand::Of(const UEdGraphNode* Event)
 	return Cast<UK2Node_MatchCommand>(Purr::NodeAfter(Event));
 }
 
-// A project's USTRUCT that Purr::PackStruct lays out: numbers, bools, enums, vectors, simulated Actors and such structs
+// A project's USTRUCT that Purr::PackStruct lays out
 static bool TakesStruct(const UScriptStruct* Struct)
 {
-	if (!Struct || Struct->GetSuperStruct())
-	{
-		return false;
-	}
+	if (!Struct) return false;
+	if (Purr::IsLoose(*Struct)) return true; // Said as the graph is lowered, by what the command reads of one
 	for (TFieldIterator<FProperty> It(Struct); It; ++It)
 	{
-		if (const FStructProperty* Inner = CastField<FStructProperty>(*It))
-		{
-			if (!Purr::IsMath(Inner->Struct) && !TakesStruct(Inner->Struct)) return false;
-		}
-		else if (const FObjectProperty* Object = CastField<FObjectProperty>(*It))
-		{
-			if (!Purr::IsPointedAt(Object->PropertyClass)) return false;
-		}
-		else if (!It->IsA<FNumericProperty>() && !It->IsA<FBoolProperty>() && !It->IsA<FEnumProperty>())
-		{
-			return false;
-		}
+		if (!Purr::IsSent(**It)) return false;
 	}
 	return true;
 }
@@ -58,7 +46,7 @@ bool UK2Node_MatchCommand::Takes(const FEdGraphPinType& Type)
 {
 	const FName Kind = Type.PinCategory;
 	const UObject* Of = Type.PinSubCategoryObject.Get();
-	if (Type.IsSet() || Type.IsMap() || (Type.IsArray() && Kind == S::PC_String))
+	if (Type.IsSet() || Type.IsMap() || (Type.IsArray() && (Kind == S::PC_String || Kind == S::PC_Name)))
 	{
 		return false;
 	}
@@ -73,7 +61,7 @@ bool UK2Node_MatchCommand::Takes(const FEdGraphPinType& Type)
 		return Purr::IsPointedAt(Class);
 	}
 	return Kind == S::PC_Boolean || Kind == S::PC_Int || Kind == S::PC_Int64 || Kind == S::PC_Real || Kind == S::PC_Float || Kind == S::PC_Double
-		|| Kind == S::PC_String || Kind == S::PC_Byte || Kind == S::PC_Enum;
+		|| Kind == S::PC_String || Kind == S::PC_Name || Kind == S::PC_Byte || Kind == S::PC_Enum;
 }
 
 void UK2Node_MatchCommand::AllocateDefaultPins()
@@ -143,7 +131,7 @@ void UK2Node_MatchCommand::EarlyValidation(FCompilerResultsLog& MessageLog) cons
 		}
 		if (Pin->Direction == EGPD_Output && Pin->PinType.PinCategory != S::PC_Exec && Pin->PinType.PinCategory != S::PC_Delegate && !Pin->ParentPin && !Takes(Pin->PinType))
 		{
-			MessageLog.Error(*FText::Format(LOCTEXT("CantTake", "A command can't take '{0}', {1}: @@ takes numbers, booleans, enums, text, vectors, rotators, players, simulated Actors, C++ structs of those but text and arrays, and arrays of all of those but text."),
+			MessageLog.Error(*FText::Format(LOCTEXT("CantTake", "A command can't take '{0}', {1}: @@ takes numbers, booleans, enums, text, vectors, rotators, players, simulated Actors, C++ structs of those, and arrays of all of those but text."),
 				Pin->GetDisplayName(), S::TypeToText(Pin->PinType)).ToString(), Event);
 		}
 	}

@@ -1,5 +1,6 @@
 #include "PurrReload.h"
 
+#include "DataTableEditorUtils.h"
 #include "DirectoryWatcherModule.h"
 #include "Editor.h"
 #include "IDirectoryWatcher.h"
@@ -10,7 +11,18 @@
 #include "PurrBuild.h"
 #include "PurrBuildRun.h"
 #include "PurrMatch.h"
+#include "PurrMessages.h"
 #include "PurrToolchain.h"
+#include "Simulated.h"
+#include "UObject/UnrealType.h"
+
+// Its editor changes a row in place and says it here, as an import of its file does
+struct FPurrReload::FTables : FDataTableEditorUtils::INotifyOnDataTableChanged
+{
+	TFunction<void()> Touch;
+	virtual void PreChange(const UDataTable*, FDataTableEditorUtils::EDataTableChangeInfo) override {}
+	virtual void PostChange(const UDataTable*, FDataTableEditorUtils::EDataTableChangeInfo) override { Touch(); }
+};
 
 FPurrReload::FPurrReload() = default;
 FPurrReload::~FPurrReload() = default;
@@ -21,18 +33,17 @@ void FPurrReload::Begin(const FString& Level)
 	Built = Level;
 	const auto Touch = [this] { Changed = FPlatformTime::Seconds(); };
 	Compiled = GEditor->OnBlueprintCompiled().AddLambda(Touch);
-	// How far an action's value goes is by its keys (FPurrActionLimits), whose modifiers are in either
-	Mapped = FCoreUObjectDelegates::OnObjectPropertyChanged.AddLambda([Touch](UObject* Of, FPropertyChangedEvent&)
+	Edited = FCoreUObjectDelegates::OnObjectPropertyChanged.AddLambda([Touch](UObject* Of, FPropertyChangedEvent& Event)
 	{
-		for (; Of; Of = Of->GetOuter())
+		// A slider let go of. How far an action's value goes is by its keys (FPurrActionLimits), whose modifiers are in either
+		if (Event.ChangeType != EPropertyChangeType::Interactive && Of
+			&& ((Purr::IsAsset(Of->GetClass()) && !Of->IsTemplate()) || Of->IsA<UInputAction>() || Of->IsA<UInputMappingContext>() || Of->GetTypedOuter<UInputAction>() || Of->GetTypedOuter<UInputMappingContext>()))
 		{
-			if (Of->IsA<UInputAction>() || Of->IsA<UInputMappingContext>())
-			{
-				Touch();
-				return;
-			}
+			Touch();
 		}
 	});
+	Tables = MakeUnique<FTables>();
+	Tables->Touch = Touch;
 	Watched = FPurrBuild::SourceFolder();
 	if (IDirectoryWatcher* Watcher = FModuleManager::LoadModuleChecked<FDirectoryWatcherModule>(TEXT("DirectoryWatcher")).Get(); Watcher && FPaths::DirectoryExists(Watched))
 	{
@@ -56,11 +67,10 @@ void FPurrReload::End()
 	FTSTicker::RemoveTicker(Ticker);
 	Run.Reset();
 	Reads.Reset();
+	Tables.Reset();
 	Built.Reset();
 	bStale = false;
 	Changed = 0;
-	FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(Mapped);
-	Mapped.Reset();
 	if (Compiled.IsValid() && GEditor)
 	{
 		GEditor->OnBlueprintCompiled().Remove(Compiled);
@@ -69,16 +79,26 @@ void FPurrReload::End()
 	{
 		Module->Get()->UnregisterDirectoryChangedCallback_Handle(Watched, Saved);
 	}
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(Edited);
 	Saved.Reset();
 	Compiled.Reset();
+	Edited.Reset();
 }
 
-// The match looks for a newer library by itself, and what went wrong is in the Output Log
+// The match looks for a newer library by itself
 void FPurrReload::Done()
 {
 	bStale = !Run->IsBuilt();
 	Run.Reset();
 	Reads.Reset();
+	if (bStale)
+	{
+		FPurrMessages::Notify(NSLOCTEXT("Purr", "NotReloaded", "The match plays on without your change, which has an error"));
+	}
+	else if (OnBuilt)
+	{
+		OnBuilt();
+	}
 }
 
 bool FPurrReload::IsCurrent(const FString& Level)
@@ -110,11 +130,12 @@ bool FPurrReload::Follow(float)
 		return true;
 	}
 	Changed = 0;
+	FPurrMessages::Clear();
 	Reads = MakeUnique<FPurrLevel>(Built);
 	UWorld* Level = Reads->World();
 	const FString Place = FPaths::ConvertRelativePathToFull(FPaths::ProjectIntermediateDir());
 	Run = MakeUnique<FPurrBuildRun>();
-	if (!Level || !Run->Start(Purr, Level, Place / TEXT("PurrSource"), Place / TEXT("PurrBlueprints"), FPaths::ConvertRelativePathToFull(FPaths::GetPath(UPurrMatch::LevelFile())), TEXT(" --dev")))
+	if (!Level || !Run->Start(Purr, Level, Place / TEXT("PurrSource"), Place / TEXT("PurrBlueprints"), FPaths::ConvertRelativePathToFull(FPaths::GetPath(UPurrMatch::LevelFile())), FPurrBuild::PlayWords()))
 	{
 		Done();
 	}

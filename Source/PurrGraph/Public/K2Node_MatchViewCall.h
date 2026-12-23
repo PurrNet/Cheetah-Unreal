@@ -4,10 +4,10 @@
 #include "K2Node.h"
 #include "K2Node_MatchViewCall.generated.h"
 
-class UK2Node_CustomEvent;
+class UK2Node_Event;
 
 /**
- * Right after a Custom Event, makes it a view call: a simulated graph that calls the event has every machine run the nodes
+ * Right after a Custom Event or an interface's event, makes it a view call: a simulated graph that calls the event has every machine run the nodes
  * after this one, for what a player sees and hears. VIEW_CALL() in C++.
  */
 UCLASS()
@@ -20,8 +20,8 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Match")
 	bool bVerified = false;
 
-	/** The Custom Event it's wired to, null where it isn't right after one. */
-	const UK2Node_CustomEvent* GetViewCall() const;
+	/** The Custom Event or the interface's event it's wired to, null where it isn't right after one. */
+	const UK2Node_Event* GetViewCall() const;
 	/** The node that makes an event a view call, null for one that isn't. */
 	static const UK2Node_MatchViewCall* Of(const UEdGraphNode* Event);
 	/** Whether the match can hand a view call one. */

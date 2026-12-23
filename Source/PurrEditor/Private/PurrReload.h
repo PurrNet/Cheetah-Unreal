@@ -6,7 +6,7 @@
 class FPurrBuildRun;
 class FPurrLevel;
 
-/** While Play runs a match, builds it again as the project's C++ is saved, a Blueprint compiled or an Input Action mapped otherwise, and the match goes on in it. */
+/** While Play runs a match, builds it again as the project's C++ is saved, a Blueprint compiled, a data asset or a Data Table changed or an Input Action mapped otherwise, and the match goes on in it. */
 class FPurrReload
 {
 public:
@@ -15,6 +15,8 @@ public:
 	/** Level: whose match was just built, by its package's name. */
 	void Begin(const FString& Level);
 	void End();
+	/** Called as one of its builds is whole. */
+	TFunction<void()> OnBuilt;
 	/** Whether that build is what the project's code is now, once one that's under way is done. */
 	bool IsCurrent(const FString& Level);
 
@@ -23,7 +25,9 @@ private:
 	bool Follow(float);
 
 	FTSTicker::FDelegateHandle Ticker;
-	FDelegateHandle Saved, Compiled, Mapped;
+	FDelegateHandle Saved, Compiled, Edited;
+	struct FTables;
+	TUniquePtr<FTables> Tables; // Hears of a Data Table's rows
 	FString Watched, Built;
 	bool bStale = false; // The last build failed
 	double Changed = 0; // When something last was, until it's built. Files come a few at a time

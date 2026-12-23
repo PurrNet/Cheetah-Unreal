@@ -2,8 +2,6 @@
 
 # Input in a simulated game
 
-> **Partly built in Unreal** (Host input mapped to Devices): Keyboard, mouse, gamepad, touch and UInputAction assets reach the match, and the player's camera, pointer and screen (notes/unreal/cameras.md); typed text does on Windows only.
-
 Your simulated code reads the players' input, and you write no networking for it. Each tick every player's input is
 sent. A guest predicts its own movement immediately. If its input arrives after the server ran that
 tick, the guest rolls back to the server's result. Keep steering in input. For a one-off request that
@@ -378,7 +376,7 @@ void APilot::Fly(const FPilotInput& In)
 - A pointer to a simulated Actor can be a field (`UPROPERTY() TObjectPtr<AHero> Target;`). A field with no `UPROPERTY` stays
   on this machine.
 - In a Blueprint: **Set Input** (Cheetah > Input) in Event Tick, and the event **Simulated Tick (Pilot Input)**, which has the
-  struct on its **Input** pin.
+  struct on its **Input** pin. With no C++, the struct is a Structure you make in the Content Browser, listed the same way.
 
 ## Where the simulation differs
 

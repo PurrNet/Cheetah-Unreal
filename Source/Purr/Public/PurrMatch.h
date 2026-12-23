@@ -19,6 +19,22 @@ struct purr_unreal_status;
 struct purr_unreal_input;
 struct purr_unreal_api;
 
+/**
+ * What follows the match that Play runs, for others to be in it with the code the host saves: the editor's, none in a game
+ * (notes/shared-play.md). An event and a word are purr/share.h's.
+ */
+class IPurrEdits
+{
+public:
+	virtual ~IPurrEdits() = default;
+	/** Folder: where the build it runs is. */
+	virtual void Began(UPurrMatch& Match, const FString& Folder) = 0;
+	virtual void Ended(UPurrMatch& Match) = 0;
+	virtual void Told(UPurrMatch& Match, uint32 Event, TConstArrayView<uint8> Bytes) = 0;
+	/** Another build came into the match, which went on in it, or began again for Why. */
+	virtual void TookIn(UPurrMatch& Match, const FString& Why) = 0;
+};
+
 /** A field across this frame's rows. The packet can be unaligned, so read each value by copy. */
 template <typename T>
 class TPurrColumn
@@ -158,7 +174,10 @@ class PURR_API UPurrMatch : public UGameInstanceSubsystem, public FTickableGameO
 	GENERATED_BODY()
 
 public:
-	/** Starts the match from the build in Folder (empty: the project's own). False where it can't, which the Output Log explains. Play calls it. */
+	/**
+	 * Starts the match from the build in Folder (empty: the project's own), and after Leave or a refused join, a new one of this
+	 * machine's own. False where it can't, which the Output Log explains. Play calls it.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah")
 	bool Start(const FString& Folder);
 
@@ -190,6 +209,11 @@ public:
 	/** Leaves this match for the one in the room with this code. OnDisconnected says if that fails. In a menu, it waits for a level as Open does: the one the room was opened from. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
 	bool Join(const FString& Code);
+
+	/** Whether Project Settings' start flags name this game, which then has a room of this computer's to meet others in: Open's, and JoinTestRoom's. */
+	static bool HasTestRoom();
+	/** Leaves this match for the one in that room, as Start Client Flags do: with Player Hosted, straight from a game on this computer that hosts. */
+	bool JoinTestRoom();
 
 	/**
 	 * Leaves this match for the one at an address. With "/0" after the address, a dedicated server there makes a match, and
@@ -228,6 +252,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
 	EPurrSessionState GetState() const;
+
+	/** Round trip to the host in milliseconds. 0 on the host and alone. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
+	int32 GetPing() const;
 
 	/** Whether this machine runs the match's server. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
@@ -306,6 +334,9 @@ public:
 		return Count;
 	}
 
+	/** What the Blueprint node Copy Match Field does, for a UPROPERTY of a class or of its Actors' component, or their place. INDEX_NONE where it can't: Why. */
+	int32 CopyField(const UClass& Class, const UClass* Component, FName Field, const FArrayProperty& Into, void* To, FString& Why) const;
+
 	/** Whose devices the match reads: null for the game instance's first local player. */
 	void UseInputOf(APlayerController* Player) { InputOf = Player; }
 
@@ -339,7 +370,15 @@ public:
 	bool Replay(const FString& File, FString& Why);
 	void EndReplay();
 	/** Gives the match what a UPROPERTY of a simulated Actor or its component holds now, or where its root is. False, and Why says what's wrong: empty for what isn't the match's. */
-	bool Change(const UObject& Of, const FProperty& Property, FString& Why);
+	bool Change(UObject& Of, const FProperty& Property, FString& Why);
+#if WITH_EDITOR
+	/** Keeps the settings of an Actor's Purr Body and its Purr Wheels as the match has them, for its Details. */
+	void Inspect(AActor& Actor);
+	/** Whether this machine can change the match now. */
+	bool CanChange() const;
+	/** Whether a change of it in Details does something: the match's where it can be changed, and this machine's own. */
+	bool CanEdit(const UObject& Of, const FProperty& Property) const;
+#endif
 	/** How long every match keeps its ticks from its start. The editor sets it. */
 	static float KeepSeconds;
 
@@ -362,8 +401,25 @@ public:
 	 */
 	static TFunction<bool(const FString& Level)> BuildLevel;
 
+	/** Hears of each match that a level in Play starts, before its first frame: the editor's to set, null in a game. */
+	static TFunction<void(UPurrMatch& Match)> Starting;
+
+	/** Who follows the matches of this process: the editor's to set, null in a game. */
+	static IPurrEdits* Edits;
+	void ShareEdits(const FString& Machine, bool bAccepts);
+	/** False where the word doesn't fit what is going on. */
+	bool SayOfEdits(uint32 Word, TConstArrayView<uint8> Bytes);
+	/** The folder newer builds are taken from. Empty: the one the match began from. */
+	void TakeBuildsFrom(const FString& Folder);
+
 	/** The level the editor's build was made of, written beside it. */
 	static FString LevelFile();
+
+	/** Whether that is the build compiled as a packaged game's is, in a folder of its own: the editor's to set (notes/unreal/optimized-play.md). */
+	static bool bOptimized;
+
+	/** The folder of the build the match runs, or ran last. */
+	const FString& GetBuildFolder() const { return MatchFolder; }
 
 	/** The folder of a packaged game that has a folder for each level's build, by StagedName. */
 	static FString StagedFolder();
@@ -379,8 +435,14 @@ public:
 	virtual bool IsTickable() const override { return Match || Early.IsSet(); }
 	virtual UWorld* GetTickableGameObjectWorld() const override;
 
+	// Who joins a dedicated server's matches, which has no Unreal in it: the project's authenticator with no match here, each
+	// player's answer given to Answers. False where there's none to make, which the Output Log says
+	using FAnswers = TFunction<void(uint64 Player, const FString& Account, const FString& Message)>;
+	bool CheckFor(FAnswers Answers);
+	void CheckPlayer(uint64 Player, TConstArrayView<uint8> Payload);
+
 	// UMatchAuthenticator's answers
-	bool IsCheckedBy(const UMatchAuthenticator* One) const { return Match && Authenticator == One; }
+	bool IsCheckedBy(const UMatchAuthenticator* One) const { return (Match || Checks) && Authenticator == One; }
 	void Prove(const FString* Payload, const FString& Message);
 	void Answer(uint64 Player, const FString& Account, const FString& Message);
 
@@ -391,7 +453,9 @@ private:
 	uint64 ViewFrame = 0;
 	bool ColumnBytes(const ANSICHAR* Component, const ANSICHAR* Field, uint32 Size, const uint8*& Data, int32& Count, uint32& Stride) const;
 	void Authenticate();
+	bool MakeAuthenticator();
 	void RegisterBuild();
+	void FollowEdits();
 	void Begin(UWorld* World);
 	purr_unreal_status StatusNow() const;
 	bool Ask(int32 What, const FString& Text, int32 Number);
@@ -405,6 +469,9 @@ private:
 		float Waited = 0; // With no level on its way
 	};
 	TOptional<FAsked> Early;
+	static FAsked TestRoomAsked();
+	void AskByFlags();
+	bool bFlagsAsked = false; // Which they do once, of the first match
 	void WaitEarly(float DeltaSeconds);
 	bool IsTravelling() const;
 	void SayOpening(const purr_unreal_api& Api);
@@ -418,7 +485,7 @@ private:
 	FString InvokeLocal(const FString& Request, bool& bSuccess);
 	void RegisterConsole();
 	void UnregisterConsole();
-	void ConsoleShortcuts(const APlayerController* Player, purr_unreal_input& Devices);
+	bool ConsoleShortcuts(const APlayerController* Player, purr_unreal_input& Devices); // False: one of them stopped the match
 	void IndexShortcuts(const FString& Saved);
 	TArray<int32> BoundKeys;
 	uint64 ConsoleBuild = 0;
@@ -428,14 +495,19 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMatchAuthenticator> Authenticator; // This match's, where the project names one
 	bool bChecksJoins = false; // It names one, which may have failed to load: then nobody joins
+	FAnswers Checks;           // A dedicated server's, in place of a match
 	FString Registering;       // The build the editor was asked to register, until it answers
 	TSharedPtr<FPurrInput> Input;
 	TSharedPtr<FPurrGiven> Given; // The player's input that the game's own code sets, once it has
 	TSharedPtr<FPurrMirror> Mirror;
+#if WITH_EDITOR
+	TArray<TWeakObjectPtr<UActorComponent>> Inspected; // Bodies and wheels a Details panel has shown
+#endif
 	// The levels simulated code opens, by their number in the match: 0 is the one it began in (notes/unreal/scene-loads.md)
 	TArray<FString> Levels;
 	void ReadLevels();
 	uint64 LevelsOf = 0;       // The build they're of
+	bool bOpensLevels = false; // Its simulated code opens one, or its own again
 	FString MatchFolder;       // The match's
 	TWeakObjectPtr<UWorld> StartedIn;
 	FPurrEntity LevelShown;    // The scene of the match whose level Unreal has, and that level's number
@@ -444,6 +516,7 @@ private:
 	bool bLevelSeen = false;
 	bool bStartHeld = false;   // The next frame starts a match, which SayOpening tells where
 	FString Opening;           // The level Unreal is opening for the match, until it's there
+	FString Sought;            // That level still, once another came in its place
 	bool FollowLevel(const purr_unreal_api& Api);
 	// The levels simulated code streams, by their number in the match: 0 is none (notes/unreal/scene-loads.md)
 	TArray<FString> Streams;

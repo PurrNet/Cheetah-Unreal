@@ -2,7 +2,7 @@
 
 # 2D physics
 
-> **Not in Unreal yet.** Not started yet.
+> **Not in Unreal yet.** Box2D isn't there. A 2D game is Unreal's own: its 3D bodies held in a plane, by Project Settings > Physics > Default Degrees of Freedom or a Purr Body's Plane, on Paper2D sprites' collision.
 
 A 2D game's match has a 2D physics of its own (the Box2D package): bodies that move in x and y and turn about z,
 the same on every machine, rolled back and replayed with the match, and checked every tick. Bodies, colliders,

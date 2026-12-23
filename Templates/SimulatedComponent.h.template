@@ -1,0 +1,21 @@
+%COPYRIGHT_LINE%
+
+#pragma once
+
+#include "CoreMinimal.h"
+%BASE_CLASS_INCLUDE_DIRECTIVE%
+#include "%UNPREFIXED_CLASS_NAME%.generated.h"
+
+// A part of a simulated Actor. Its UPROPERTYs are the match's, the same on every machine
+UCLASS(%UCLASS_SPECIFIER_LIST%)
+class %CLASS_MODULE_API_MACRO%%PREFIXED_CLASS_NAME% : public %PREFIXED_BASE_CLASS_NAME%
+{
+	GENERATED_BODY()
+
+public:
+	// Called every tick of the match
+	SIMULATE() void Step();
+
+	%CLASS_FUNCTION_DECLARATIONS%
+	%CLASS_PROPERTIES%
+};

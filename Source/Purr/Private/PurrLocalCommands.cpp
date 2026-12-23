@@ -35,7 +35,7 @@ namespace
 			return Enum->GetName() + TEXT("=") + FString::Join(Members, TEXT(","));
 		}
 		if (CastField<FBoolProperty>(Field)) return TEXT("bool");
-		if (CastField<FStrProperty>(Field)) return TEXT("string");
+		if (CastField<FStrProperty>(Field) || CastField<FNameProperty>(Field)) return TEXT("string");
 		if (CastField<FByteProperty>(Field)) return TEXT("byte");
 		if (CastField<FIntProperty>(Field)) return TEXT("int");
 		if (CastField<FInt64Property>(Field)) return TEXT("long");
@@ -56,6 +56,7 @@ namespace
 	{
 		void* To = Field->ContainerPtrToValuePtr<void>(Memory);
 		if (const auto* Text = CastField<FStrProperty>(Field)) Text->SetPropertyValue(To, Word);
+		else if (const auto* Name = CastField<FNameProperty>(Field)) Name->SetPropertyValue(To, Purr::NameOf(Word));
 		else if (const auto* Flag = CastField<FBoolProperty>(Field)) Flag->SetPropertyValue(To, Word == TEXT("true"));
 		else if (const auto* Struct = CastField<FStructProperty>(Field))
 		{

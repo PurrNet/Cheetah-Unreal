@@ -7,8 +7,8 @@ public class Purr : ModuleRules
 	public Purr(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "DeveloperSettings", "Engine", "InputCore" });
-		PrivateDependencyModuleNames.AddRange(new[] { "ApplicationCore", "EnhancedInput", "Projects", "Slate", "SlateCore" });
+		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "DeveloperSettings", "Engine", "InputCore", "PhysicsCore" });
+		PrivateDependencyModuleNames.AddRange(new[] { "ApplicationCore", "EngineSettings", "EnhancedInput", "Projects", "Slate", "SlateCore", "Sockets" });
 
 		// What is simulated C++ itself, which purr reads as a project's own (PurrBuild.cpp, --library)
 		PublicIncludePaths.Add(Path.Combine(ModuleDirectory, "Simulated"));

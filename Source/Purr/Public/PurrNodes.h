@@ -158,7 +158,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match", meta = (DeterminesOutputType = "Class"))
 	static ASimulatedActor* MatchSpawn(TSubclassOf<ASimulatedActor> Class, FVector Location, FRotator Rotation) { return Match::Spawn(Class, Location, Rotation); }
 
-	/** Says an event to every Actor that hears it. Wire a Make node of a USTRUCT that derives from FMatchEvent. */
+	/** Says an event to every Actor that hears it. Wire a Make node of a structure made in the editor, or of a USTRUCT that derives from FMatchEvent. */
 	UFUNCTION(BlueprintCallable, CustomThunk, Category = "Cheetah|Events", meta = (CustomStructureParam = "Event"))
 	static void MatchSend(const int32& Event) { checkNoEntry(); }
 	DECLARE_FUNCTION(execMatchSend);
@@ -171,6 +171,11 @@ public:
 	/** Every Actor of a class, for a For Each Loop. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Match", meta = (DeterminesOutputType = "Class"))
 	static TArray<ASimulatedActor*> MatchFindAll(TSubclassOf<ASimulatedActor> Class) { return Match::FindAll<ASimulatedActor>(); }
+
+	/** What the Copy Match Field node is, once compiled. */
+	UFUNCTION(BlueprintCallable, CustomThunk, Category = "Cheetah|Match", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContextObject", ArrayParm = "Values"))
+	static void CopyMatchField(const UObject* WorldContextObject, UClass* Class, UClass* Component, FName Field, TArray<int32>& Values) { checkNoEntry(); }
+	DECLARE_FUNCTION(execCopyMatchField);
 
 	/** Keeps an Actor in the match when Open Level opens another level, this Blueprint's own with nothing wired to it. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match", meta = (DefaultToSelf = "Actor"))
@@ -356,8 +361,8 @@ class PURR_API UPurrInputNodes : public UBlueprintFunctionLibrary
 
 public:
 	/**
-	 * What this machine's player does, from now until the next call. Wire a C++ struct that derives from FMatchInput, in Event Tick
-	 * or where it's known. The match reads it from its Simulated Tick node, which is listed with the struct's name.
+	 * What this machine's player does, from now until the next call. Wire a structure made in the editor, or a C++ struct that derives
+	 * from FMatchInput, in Event Tick or where it's known. The match reads it from its Simulated Tick node, which is listed with the struct's name.
 	 */
 	UFUNCTION(BlueprintCallable, CustomThunk, Category = "Cheetah|Input", meta = (CustomStructureParam = "Input", WorldContext = "WorldContextObject"))
 	static void SetInput(const UObject* WorldContextObject, const int32& Input) { checkNoEntry(); }

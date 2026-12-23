@@ -43,7 +43,7 @@ void FPurrGraphWriter::RunMachine(const UK2Node_StateMachine* Node)
 	const FString Type = TypeName(State->PinType);
 	if (Type.IsEmpty() || !Node->Enum)
 	{
-		Fail(Node, TEXT("The state is a variable of a C++ enum, UENUM(BlueprintType): the match has no Blueprint enums."));
+		Fail(Node, TEXT("The state is a variable of an enum: wire one to State."));
 		return;
 	}
 	const UBlueprint* Blueprint = FBlueprintEditorUtils::FindBlueprintForNodeChecked(Node);
@@ -79,7 +79,7 @@ void FPurrGraphWriter::RunMachine(const UK2Node_StateMachine* Node)
 				continue;
 			}
 			const FString Method = FString::Printf(TEXT("%s_%s_%s"), *Name, *Purr::CodeName(Each), Part);
-			Parts.Append(FPurrGraphWriter(Owner).StatePart(Node, Pin, TEXT("void ") + Method));
+			Parts.Append(FPurrGraphWriter(Owner).Part(Node, Pin, TEXT("void ") + Method));
 			Its += TEXT(", &ThisClass::") + Method;
 			bAny = true;
 		}
@@ -98,9 +98,9 @@ void FPurrGraphWriter::RunMachine(const UK2Node_StateMachine* Node)
 	Written->Methods.Add(MoveTemp(Machine));
 }
 
-TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::StatePart(const UEdGraphNode* Node, const UEdGraphPin* Exec, const FString& Head)
+TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Part(const UEdGraphNode* Node, const UEdGraphPin* Exec, const FString& Head)
 {
-	bState = true;
+	bApart = true;
 	Run(Exec, {});
 	const TArray<FLine> After = Finish();
 	TArray<FLine> All;

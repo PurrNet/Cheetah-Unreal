@@ -11,8 +11,15 @@
 #include "Simulated.generated.h"
 
 class ASimulatedActor;
+class UCurveBase;
+class UDataAsset;
+class UDataTable;
 class UInputAction;
 class UPurrWheelComponent;
+struct FRichCurve;
+struct FRuntimeFloatCurve;
+struct FRuntimeVectorCurve;
+struct FRuntimeCurveLinearColor;
 
 namespace Purr
 {
@@ -425,7 +432,7 @@ struct FHit : public FMatchEvent
 	float Speed = 0;
 };
 
-/** ON(ConstraintBroken): a Physics Constraint of the level that held this Actor broke, as its Linear or Angular Breakable says. Both of the two it held hear of it. */
+/** ON(ConstraintBroken): a Physics Constraint that held this Actor broke, as its Linear or Angular Breakable says. Both of the two it held hear of it. */
 USTRUCT(BlueprintType)
 struct FConstraintBroken : public FMatchEvent
 {
@@ -459,6 +466,9 @@ struct FCapsuleMove
 	/** Something beside it stopped it or turned it. */
 	UPROPERTY(BlueprintReadOnly, Category = "Capsule Move")
 	bool bSide = false;
+	/** ...and that is a body the physics moves, which a push would move. */
+	UPROPERTY(BlueprintReadOnly, Category = "Capsule Move")
+	bool bSimulatingPhysics = false;
 };
 
 class USimulatedComponent;
@@ -471,9 +481,9 @@ namespace Purr
 		enum EKind : uint8 { Plain, Text, List, Struct };
 		EKind Kind = Plain;
 		uint32 Size = 0;  // A list's: of one item
-		uint32 Count = 0; // A list's items, a struct's parts
+		uint32 Count = 0; // A list's items, a struct's fields
 		TArray<uint8, TInlineAllocator<32>> Bytes;
-		TArray<uint32, TInlineAllocator<8>> Parts; // A struct's: the size of each field, as Unreal declares them, a struct in it by its own
+		TArray<FArgument> Parts; // A struct's fields as Unreal declares them, those of the one it derives from first. A list of structs' items
 
 		template <typename T>
 		void Add(const T& Value)
@@ -483,18 +493,34 @@ namespace Purr
 		}
 	};
 
-	/** Whether the match has a type of its own for a struct of Unreal's, as FVector, and not one of its fields. */
+	/** Whether the match has a type of its own for a struct of Unreal's, as FVector or FRuntimeFloatCurve, and not one of its fields. */
 	PURR_API bool IsMath(const UScriptStruct* Struct);
 	PURR_API void PackActor(FArgument& To, const ASimulatedActor* Actor);
 	PURR_API void PackActor(FArgument& To, const USimulatedComponent* Part);
 	PURR_API void PackActor(FArgument& To, const UPurrWheelComponent* Wheel); // An entity of its own
-	/** Whichever of those it is. Nothing, for what the match doesn't have. */
-	PURR_API void PackObject(FArgument& To, const UObject* Object);
+	/** A data asset, which the match has as a row: nothing, with an error said, for one it hasn't. */
+	PURR_API void PackActor(FArgument& To, const UDataAsset* Asset);
+	PURR_API void PackActor(FArgument& To, const UDataTable* Table);
+	PURR_API void PackActor(FArgument& To, const UCurveBase* Curve);
+	/** A FRichCurve, a FRuntimeFloatCurve, a FRuntimeVectorCurve or a FRuntimeCurveLinearColor: the same. */
+	PURR_API void PackCurve(FArgument& To, const UScriptStruct& Struct, const void* Value, bool bSay = true);
+	/** Whichever of those a pointer of this class is. Nothing, for what the match doesn't have. */
+	PURR_API void PackObject(FArgument& To, const UClass* Type, const UObject* Object);
+	/** What implements an interface: its Actor, whose entity it is. */
+	PURR_API void PackInterface(FArgument& To, const UObject* Is);
 	PURR_API void PackText(FArgument& To, const FString& Text);
+	PURR_API void PackText(FArgument& To, FName Name);
 	/** A USTRUCT's fields, which the match lays out as it has them. False for a field it can't take, with an error said where bSay. */
 	PURR_API bool PackStruct(FArgument& To, const UScriptStruct& Struct, const void* Value, bool bSay = true);
-	/** A list of them, `Stride` bytes apart: each item's fields one after another, the list's Size the parts of them all. */
+	/** A list of them, `Stride` bytes apart. */
 	PURR_API bool PackStructs(FArgument& To, const UScriptStruct& Struct, const void* Items, int32 Count, int32 Stride);
+
+	template <typename T>
+	constexpr bool bCurve = std::is_same_v<T, FRichCurve> || std::is_same_v<T, FRuntimeFloatCurve> || std::is_same_v<T, FRuntimeVectorCurve> || std::is_same_v<T, FRuntimeCurveLinearColor>;
+
+	/** Unreal's own structs whose UPROPERTYs the match has, as a USTRUCT's of the project's. */
+	template <typename T>
+	constexpr bool bUnreals = std::is_same_v<T, FLinearColor> || std::is_same_v<T, FColor> || std::is_same_v<T, FTransform>;
 
 	template <typename T>
 	struct TListOf { using Type = void; };
@@ -515,12 +541,15 @@ namespace Purr
 		else if constexpr (std::is_same_v<T, FQuat>) To.Add(FQuat4f(Value));
 		else if constexpr (std::is_same_v<T, FRotator>) To.Add(FVector3f(Value.Pitch, Value.Yaw, Value.Roll));
 		else if constexpr (std::is_same_v<T, FPlayerID>) To.Add(Value.Number);
-		else if constexpr (std::is_same_v<T, FString>) PackText(To, Value);
+		else if constexpr (std::is_same_v<T, FString> || std::is_same_v<T, FName>) PackText(To, Value);
+		else if constexpr (requires { typename T::InterfaceType; }) PackInterface(To, Value.GetObject());
+		else if constexpr (requires { typename std::remove_pointer_t<T>::UClassType; Value->_getUObject(); }) PackInterface(To, Value ? Value->_getUObject() : nullptr);
 		else if constexpr (std::is_pointer_v<T>) PackActor(To, Value);
 		else if constexpr (!std::is_void_v<FItem>)
 		{
-			static_assert(!std::is_same_v<FItem, FString>, "A command can't take a TArray<FString> from Unreal yet. Send one FString, or a command for each");
-			if constexpr (!std::is_same_v<FItem, FPlayerID> && requires { FItem::StaticStruct(); })
+			static_assert(!std::is_same_v<FItem, FString> && !std::is_same_v<FItem, FName>, "A command can't take a TArray of FString or FName. Send one, or a command for each");
+			if constexpr (bUnreals<FItem>) PackStructs(To, *TBaseStructure<FItem>::Get(), Value.GetData(), Value.Num(), sizeof(FItem));
+			else if constexpr (!std::is_same_v<FItem, FPlayerID> && !bCurve<FItem> && requires { FItem::StaticStruct(); })
 			{
 				PackStructs(To, *FItem::StaticStruct(), Value.GetData(), Value.Num(), sizeof(FItem));
 			}
@@ -534,8 +563,10 @@ namespace Purr
 				To.Count = uint32(Value.Num());
 			}
 		}
+		else if constexpr (bCurve<T>) PackCurve(To, *T::StaticStruct(), &Value);
+		else if constexpr (bUnreals<T>) PackStruct(To, *TBaseStructure<T>::Get(), &Value);
 		else if constexpr (requires { T::StaticStruct(); }) PackStruct(To, *T::StaticStruct(), &Value);
-		else static_assert(std::is_void_v<T>, "A command can't take this type from Unreal yet. Give it a USTRUCT, or the values one by one");
+		else static_assert(std::is_void_v<T>, "A command can't take this type. Give it a USTRUCT, or the values one by one");
 	}
 
 	template <typename T>
@@ -558,6 +589,8 @@ namespace Purr
 #endif
 	}
 
+	/** Whether a command takes a value of this type, a struct's fields each. */
+	PURR_API bool IsSent(const FProperty& Type);
 	/** One a Blueprint gives, by its type. False for a type a command can't take. */
 	PURR_API bool PackValue(FArgument& To, const FProperty& Type, const void* Value, bool bSay = true);
 
@@ -569,10 +602,15 @@ namespace Purr
 
 	/** Whether the match has a class: a simulated Actor's, or a simulated component's. */
 	PURR_API bool IsSimulated(const UClass* Class);
-	/** Whether a value of the match's can point at one of a class: a simulated Actor, a simulated component, a wheel. */
+	/** Whether the match can have a class's assets, data assets, Data Tables and curves, as values that are the same the whole match. */
+	PURR_API bool IsAsset(const UClass* Class);
+	/** Whether a value of the match's can point at one of a class: a simulated Actor, a simulated component, a wheel, a data asset, a Data Table, a curve. */
 	PURR_API bool IsPointedAt(const UClass* Class);
 	/** The Actor whose entity this is: itself, or a component's owner. Nothing for what the match doesn't have. */
 	PURR_API const ASimulatedActor* ActorOf(const UObject* Object);
+	/** The Actor where it implements an interface, or the first simulated component of its that does. */
+	PURR_API UObject* AsInterface(ASimulatedActor* Actor, const UClass* Interface);
+	PURR_API void SetInterface(const FInterfaceProperty& Type, void* To, UObject* Is);
 
 	/** Name: as Purr has it, `AHero_Restart`. */
 	PURR_API void SendNamed(const ASimulatedActor& To, const FString& Name, TConstArrayView<FArgument> Arguments);
@@ -593,8 +631,10 @@ namespace Purr
 		SendCommand(*To, Named<Method>(), MakeArrayView(Arguments, sizeof...(TGiven)));
 	}
 
+	/** Whether an Actor is one of those a Level Instance holds, whose names each instance of that level has. */
+	PURR_API bool IsInInstance(const ASimulatedActor& Actor);
 	/** Which of its level's Actors this is, the same in the editor, in Play and in a build. */
-	PURR_API uint64 LevelActorKey(const AActor& Actor);
+	PURR_API uint64 LevelActorKey(const ASimulatedActor& Actor);
 
 	/**
 	 * What Session::SetInput does, for a USTRUCT known by its UScriptStruct. In: anything of the game whose match it is. Without
@@ -604,6 +644,10 @@ namespace Purr
 
 	/** Whether this tick has the physics step, which under a time scale not each does: what the plugin's own simulated classes ask. */
 	inline bool StepsNow() { return Outside<bool>(TEXT("Purr::StepsNow")); }
+	/** Match::FloorMotion, and the weight in kilograms of who asks presses down on a body there: UPurrCharacterMovement's. */
+	inline FVector FloorMotion(float Weight) { return Outside<FVector>(TEXT("Purr::FloorMotion")); }
+	/** Pushes the body this Actor's capsule is beside, that way: UPurrCharacterMovement's, whose push factors it takes. bGoes: it did the tick before. */
+	inline void PushBeside(const FVector& Way, bool bGoes, float Initial, float Force, bool bScaledToMass, bool bUsingZOffset, float PointZOffsetFactor) { OnlySimulated(TEXT("Purr::PushBeside")); }
 }
 
 /**
@@ -617,6 +661,14 @@ class PURR_API ASimulatedActor : public AActor
 
 public:
 	ASimulatedActor();
+
+#if WITH_EDITOR
+	/** Each is there from the match's beginning, so a World Partition loads it wherever the player is. */
+	virtual bool CanChangeIsSpatiallyLoadedFlag() const override { return false; }
+	/** In Play, what the match wouldn't take from Details is greyed there. */
+	virtual bool CanEditChange(const FProperty* InProperty) const override;
+	virtual bool CanEditChangeComponent(const UActorComponent* Component, const FProperty* InProperty) const override;
+#endif
 
 	/** Whose it is. FPlayerID() for nobody's. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Cheetah")
@@ -699,6 +751,7 @@ public:
 
 	virtual void PreRegisterAllComponents() override;
 	virtual void PreInitializeComponents() override;
+	virtual void PostRegisterAllComponents() override;
 
 protected:
 	virtual void RegisterActorTickFunctions(bool bRegister) override;
@@ -715,9 +768,12 @@ private:
 
 	friend class FPurrMirror;
 	friend class UPurrWheelComponent;
+	friend bool Purr::IsInInstance(const ASimulatedActor& Actor);
+	friend uint64 Purr::LevelActorKey(const ASimulatedActor& Actor);
 	friend void Purr::PackActor(Purr::FArgument& To, const ASimulatedActor* Actor);
 	friend void Purr::SendNamed(const ASimulatedActor& To, const FString& Name, TConstArrayView<Purr::FArgument> Arguments);
 	uint64 Birth = 0, Lineage = 0; // The entity it shows
+	FGuid Instance; // Which of a Level Instance's it is, in a packaged game
 	bool bMine = false;
 	bool bIdle = false; // It has no Tick (FPurrMirror::Quiet)
 	bool bRegistered = false; // Its components were registered once
@@ -985,6 +1041,10 @@ namespace Match
 	inline FMatchTask Wait(float Seconds) { return Purr::Outside<FMatchTask>(TEXT("Match::Wait")); }
 	/** co_await Match::NextTick(): goes on in the next tick. */
 	inline FMatchTask NextTick() { return Purr::Outside<FMatchTask>(TEXT("Match::NextTick")); }
+	/** co_await Match::WaitUntil([this] { return bReady; }): goes on once it says yes, asked at once and then each tick. */
+	inline FMatchTask WaitUntil(TFunctionRef<bool()> Ready) { return Purr::Outside<FMatchTask>(TEXT("Match::WaitUntil")); }
+	/** ...and once it says no. */
+	inline FMatchTask WaitWhile(TFunctionRef<bool()> Busy) { return Purr::Outside<FMatchTask>(TEXT("Match::WaitWhile")); }
 
 	/** A whole number from Min to Max, both included, the same on every machine. */
 	inline int32 RandRange(int32 Min, int32 Max) { return Purr::Outside<int32>(TEXT("Match::RandRange")); }

@@ -2,8 +2,6 @@
 
 # Waiting in the match's time
 
-> **Partly built in Unreal** (Deterministic timers / async waits): Methods that wait by co_await are in, their tasks kept, stopped and waited for, a Blueprint graph's Delays, FTimerManager's timers and life spans in C++ and Blueprint; Timelines are not.
-
 Simulated code can wait: a mine that arms itself after a moment, a reload, a door that closes three seconds after it
 opened. A wait runs in the match's time, the same on every machine. It is rolled back and replayed with the match,
 and what the code changes after it is checked every tick like the rest. A wait in seconds counts whole ticks; it holds
@@ -32,6 +30,7 @@ calls.
 
 - `co_await Match::Wait(Seconds)` waits in the match's time;
 - `co_await Match::NextTick()` waits one tick;
+- `co_await Match::WaitUntil([this] { return bReady; })` waits until that is so, asked once a tick, and `WaitWhile` while it is;
 - `co_await Reload(4)` runs another such method and goes on when it ends.
 
 Called without `co_await`, one runs on by itself while the caller goes on. A `SIMULATE` or `COMMAND` method can't wait: have
@@ -93,6 +92,19 @@ public:
 `SetTimerForNextTick`, `PauseTimer`, `UnPauseTimer`, `IsTimerActive` and `GetTimerRemaining` work too, and so do a
 Blueprint's **Set Timer by Event** and **Set Timer by Function Name**. A timer calls a method of its own class that takes
 nothing; a lambda is refused. `SetLifeSpan(3)` destroys the Actor three seconds of the match later.
+
+## Timelines
+
+A Blueprint's **Timeline** plays in the match when a simulated event is wired to it, so a door is as far open for every player:
+
+1. In your simulated Blueprint's Event Graph, choose **Add Timeline** and draw its tracks as usual.
+2. Wire **On Spawned (Simulated)**, or any other simulated event, to its **Play**.
+3. Wire its **Update** to what it moves. **Update**, **Finished** and event tracks run in the match.
+
+- For what only the screen shows, like a light's brightness, read the Timeline's tracks in **Event Tick**.
+- Leave **AutoPlay** off. A Timeline with it on plays on each machine by itself, and can't change the match.
+- **Set Play Rate**, **Set Looping**, **Set New Time** and the rest work on a **Get** of the Timeline.
+- C++ has no Timelines in simulated code: keep a time in a variable, and read a [curve](curves.md) at it.
 
 ## Who runs code that waits
 

@@ -1,5 +1,9 @@
 #include "PurrNodes.h"
 
+#include "Engine/Engine.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "PurrMatch.h"
 #include "PurrModule.h"
 #include "UObject/UnrealType.h"
 
@@ -18,6 +22,39 @@ DEFINE_FUNCTION(UPurrMatchNodes::execMatchSendTo)
 	Purr::OnlySimulated(TEXT("Match Send To"));
 }
 
+DEFINE_FUNCTION(UPurrMatchNodes::execCopyMatchField)
+{
+	P_GET_OBJECT(UObject, WorldContextObject);
+	P_GET_OBJECT(UClass, Class);
+	P_GET_OBJECT(UClass, Component);
+	P_GET_PROPERTY(FNameProperty, Field);
+	Stack.MostRecentProperty = nullptr;
+	Stack.MostRecentPropertyAddress = nullptr;
+	Stack.StepCompiledIn<FArrayProperty>(nullptr);
+	void* Values = Stack.MostRecentPropertyAddress;
+	const FArrayProperty* Into = CastField<FArrayProperty>(Stack.MostRecentProperty);
+	P_FINISH;
+	if (!Into || !Values)
+	{
+		Stack.bArrayContextFailed = true;
+		return;
+	}
+	P_NATIVE_BEGIN;
+	const UWorld* World = GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::LogAndReturnNull);
+	const UGameInstance* Game = World ? World->GetGameInstance() : nullptr;
+	const UPurrMatch* Match = Game ? Game->GetSubsystem<UPurrMatch>() : nullptr;
+	FString Why;
+	if (!Class || !Match || Match->CopyField(*Class, Component, Field, *Into, Values, Why) == INDEX_NONE)
+	{
+		FScriptArrayHelper(Into, Values).EmptyValues();
+		if (!Why.IsEmpty())
+		{
+			UE_LOG(LogPurr, Error, TEXT("Copy Match Field in %s gave nothing: %s. Refresh the node (right-click it), and compile the Blueprint."), *GetNameSafe(WorldContextObject), *Why);
+		}
+	}
+	P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UPurrInputNodes::execSetInput)
 {
 	P_GET_OBJECT(UObject, WorldContextObject);
@@ -34,7 +71,7 @@ DEFINE_FUNCTION(UPurrInputNodes::execSetInput)
 	}
 	else
 	{
-		UE_LOG(LogPurr, Error, TEXT("Set Input in %s is wired to what isn't a struct, so it did nothing. Wire a C++ struct that derives from FMatchInput."), *GetNameSafe(WorldContextObject));
+		UE_LOG(LogPurr, Error, TEXT("Set Input in %s is wired to what isn't a struct, so it did nothing. Wire the structure its Simulated Tick node has."), *GetNameSafe(WorldContextObject));
 	}
 	P_NATIVE_END;
 }

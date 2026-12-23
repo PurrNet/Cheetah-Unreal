@@ -2,8 +2,6 @@
 
 # Trying simulation edits together
 
-> **Partly built in Unreal** (Hot reload with world state migration): Saved C++ and compiled graphs go into the match that plays; other machines in the match do not take the build in.
-
 **Shared Play** lets one host change simulated code while everyone plays the same match. Save a method body on the
 host, and the edit goes into the match on every machine. Undo and save to go back.
 
@@ -18,6 +16,10 @@ other machine asks whether to run the host's edits:
 
 **Say yes only to someone you trust: their code is compiled and run on your machine.** Edits are as protected as your
 match's connection.
+
+The question is a notification over the Unreal editor, behind the game's window where that is a window of its own. A
+compiled Blueprint graph is shared as C++ is. To be asked again after **Always in this project**, delete
+`Saved/Purr/TakeHostEdits.txt`.
 
 The edit goes in once every machine has built it. A built game can't take edits, so one in the match holds them back
 too. Only the host's changes are shared: your own go in after you leave. Your project's files are never changed.

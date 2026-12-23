@@ -68,7 +68,7 @@ bool UK2Node_MatchEvent::CanWatch(const FProperty* Property)
 	{
 		return Object->PropertyClass && (Object->IsA<FClassProperty>() || Object->PropertyClass->IsChildOf(ASimulatedActor::StaticClass()));
 	}
-	return Property->IsA<FNumericProperty>() || Property->IsA<FBoolProperty>() || Property->IsA<FEnumProperty>();
+	return Property->IsA<FNumericProperty>() || Property->IsA<FBoolProperty>() || Property->IsA<FEnumProperty>() || Property->IsA<FInterfaceProperty>();
 }
 
 const FProperty* UK2Node_MatchEvent::Watched() const
@@ -88,12 +88,17 @@ FString UK2Node_MatchEvent::EventName() const
 	{
 		return Purr::CodeName(Field.GetMemberName().ToString());
 	}
-	return Hears == EMatchHeard::PlayerJoined || Hears == EMatchHeard::PlayerLeft || IsOfSight(Hears) ? StaticEnum<EMatchHeard>()->GetNameStringByValue(int64(Hears)) : GetNameSafe(Event);
+	if (Hears == EMatchHeard::PlayerJoined || Hears == EMatchHeard::PlayerLeft || IsOfSight(Hears))
+	{
+		return StaticEnum<EMatchHeard>()->GetNameStringByValue(int64(Hears));
+	}
+	return Event && !Event->IsNative() ? Purr::CodeName(*Event).Mid(1) : GetNameSafe(Event);
 }
 
 FName UK2Node_MatchEvent::MethodName() const
 {
-	return *FString::Printf(TEXT("On%s%s_%08x"), *EventName(), Hears == EMatchHeard::Changed ? TEXT("Changed") : TEXT(""), NodeGuid.A ^ NodeGuid.B ^ NodeGuid.C ^ NodeGuid.D);
+	// A structure made in the editor may be moved or renamed with no Blueprint compiled for it, so its name isn't in here
+	return *FString::Printf(TEXT("On%s%s_%08x"), Event && !Event->IsNative() ? TEXT("Structure") : *EventName(), Hears == EMatchHeard::Changed ? TEXT("Changed") : TEXT(""), NodeGuid.A ^ NodeGuid.B ^ NodeGuid.C ^ NodeGuid.D);
 }
 
 void UK2Node_MatchEvent::AllocateDefaultPins()
@@ -122,7 +127,7 @@ FText UK2Node_MatchEvent::GetNodeTitle(ENodeTitleType::Type TitleType) const
 		const FText Variable = FText::FromString(FName::NameToDisplayString(Field.GetMemberName().ToString(), false));
 		return FText::Format(bLocal ? LOCTEXT("ChangedHere", "On {0} Changed (Local)") : LOCTEXT("ChangedInMatch", "On {0} Changed (Simulated)"), Variable);
 	}
-	const FText Name = FText::FromString(FName::NameToDisplayString(EventName(), false));
+	const FText Name = FText::FromString(Event && !Event->IsNative() ? Event->GetName() : FName::NameToDisplayString(EventName(), false)); // As its Make node has it
 	if (Hears == EMatchHeard::Input)
 	{
 		return FText::Format(LOCTEXT("TickWithInput", "Simulated Tick ({0})"), Name);
@@ -181,7 +186,7 @@ void UK2Node_MatchEvent::ValidateNodeDuringCompilation(FCompilerResultsLog& Mess
 	Super::ValidateNodeDuringCompilation(MessageLog);
 	if (Hears == EMatchHeard::Input && !Event)
 	{
-		MessageLog.Error(*LOCTEXT("NoInput", "@@ has lost its input: the C++ USTRUCT was renamed or removed. Delete the node, and add the Simulated Tick that has the input's name.").ToString(), this);
+		MessageLog.Error(*LOCTEXT("NoInput", "@@ has lost its input: the C++ USTRUCT was renamed or removed, or the structure's asset deleted. Delete the node, and add the Simulated Tick that has the input's name.").ToString(), this);
 	}
 	if (Hears == EMatchHeard::Changed && !Watched())
 	{
@@ -189,7 +194,7 @@ void UK2Node_MatchEvent::ValidateNodeDuringCompilation(FCompilerResultsLog& Mess
 	}
 	if (Hears == EMatchHeard::Event && !Event)
 	{
-		MessageLog.Error(*LOCTEXT("NoEvent", "@@ has lost its event: the C++ USTRUCT was renamed or removed. Delete the node, and add the one for the event it should hear.").ToString(), this);
+		MessageLog.Error(*LOCTEXT("NoEvent", "@@ has lost its event: the C++ USTRUCT was renamed or removed, or the structure's asset deleted. Delete the node, and add the one for the event it should hear.").ToString(), this);
 	}
 }
 
@@ -295,13 +300,9 @@ void UK2Node_MatchEvent::GetMenuActions(FBlueprintActionDatabaseRegistrar& Actio
 	{
 		AddChanges(ActionRegistrar, Blueprint, Blueprint->SkeletonGeneratedClass, GetClass());
 	}
-	if (!ActionRegistrar.IsOpenForRegistration(GetClass()))
+	auto Spawns = [Class = GetClass()](EMatchHeard Heard, UScriptStruct* Struct, bool bHere)
 	{
-		return;
-	}
-	auto Add = [&](EMatchHeard Heard, UScriptStruct* Struct, bool bHere)
-	{
-		UBlueprintNodeSpawner* Spawner = UBlueprintNodeSpawner::Create(GetClass());
+		UBlueprintNodeSpawner* Spawner = UBlueprintNodeSpawner::Create(Class);
 		Spawner->CustomizeNodeDelegate = UBlueprintNodeSpawner::FCustomizeNodeDelegate::CreateLambda([Heard, bHere, Of = TWeakObjectPtr<UScriptStruct>(Struct)](UEdGraphNode* Node, bool)
 		{
 			UK2Node_MatchEvent* New = CastChecked<UK2Node_MatchEvent>(Node);
@@ -310,8 +311,22 @@ void UK2Node_MatchEvent::GetMenuActions(FBlueprintActionDatabaseRegistrar& Actio
 			New->bLocal = bHere;
 			New->bWithOwner = Heard == EMatchHeard::Input;
 		});
-		ActionRegistrar.AddBlueprintAction(GetClass(), Spawner);
+		return Spawner;
 	};
+	// A structure made in the editor may be an event and may be the input. Each is kept under its asset, so what is made,
+	// renamed or deleted while the editor is open is listed as it is
+	for (const TPair<EMatchHeard, bool>& Way : { TPair<EMatchHeard, bool>(EMatchHeard::Event, false), TPair<EMatchHeard, bool>(EMatchHeard::Event, true), TPair<EMatchHeard, bool>(EMatchHeard::Input, false) })
+	{
+		ActionRegistrar.RegisterStructActions(FBlueprintActionDatabaseRegistrar::FMakeStructSpawnerDelegate::CreateLambda([&Spawns, &Way](const UScriptStruct* Struct) -> UBlueprintNodeSpawner*
+		{
+			return Struct->IsNative() ? nullptr : Spawns(Way.Key, const_cast<UScriptStruct*>(Struct), Way.Value);
+		}));
+	}
+	if (!ActionRegistrar.IsOpenForRegistration(GetClass()))
+	{
+		return;
+	}
+	auto Add = [&](EMatchHeard Heard, UScriptStruct* Struct, bool bHere) { ActionRegistrar.AddBlueprintAction(GetClass(), Spawns(Heard, Struct, bHere)); };
 	// The match's own are events of ASimulatedActor
 	Add(EMatchHeard::PlayerJoined, nullptr, true);
 	Add(EMatchHeard::PlayerLeft, nullptr, true);

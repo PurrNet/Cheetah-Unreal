@@ -100,6 +100,104 @@ An override of a `SIMULATE` or `ON` method takes no mark of its own: it is the m
 `BlueprintNativeEvent`, as anywhere in Unreal: its graph runs in the match for that Blueprint's Actors, and its **Parent** node is
 C++'s body.
 
+## Interfaces
+
+What classes with no base in common all do is an interface. Here it's being hurt:
+
+```cpp
+#pragma once
+#include "CoreMinimal.h"
+#include "UObject/Interface.h"
+#include "Damageable.generated.h"
+
+UINTERFACE()
+class UDamageable : public UInterface
+{
+	GENERATED_BODY()
+};
+
+class IDamageable
+{
+	GENERATED_BODY()
+public:
+	virtual void TakeHit(int32 Amount) = 0;
+};
+```
+
+A crate has planks to lose:
+
+```cpp
+#pragma once
+#include "CoreMinimal.h"
+#include "Damageable.h"
+#include "Simulated.h"
+#include "Crate.generated.h"
+
+UCLASS()
+class ACrate : public ASimulatedActor, public IDamageable
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY() int32 Planks = 3;
+
+	virtual void TakeHit(int32 Amount) override
+	{
+		Planks -= Amount;
+		if (Planks <= 0) Destroy();
+	}
+};
+```
+
+And a knight has armor:
+
+```cpp
+#pragma once
+#include "CoreMinimal.h"
+#include "Damageable.h"
+#include "Simulated.h"
+#include "Knight.generated.h"
+
+UCLASS()
+class AKnight : public ASimulatedActor, public IDamageable
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY() int32 Hp = 100;
+	UPROPERTY(EditAnywhere) int32 Armor = 2;
+
+	virtual void TakeHit(int32 Amount) override { Hp -= FMath::Max(Amount - Armor, 1); }
+};
+```
+
+Spikes hurt whatever touches them and has the interface, with no word of crates or knights:
+
+```cpp
+#pragma once
+#include "CoreMinimal.h"
+#include "Damageable.h"
+#include "Simulated.h"
+#include "Spikes.generated.h"
+
+UCLASS()
+class ASpikes : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	ON(Touched) void Prick(const FTouched& Touch)
+	{
+		if (IDamageable* Hurt = Cast<IDamageable>(Touch.Other)) Hurt->TakeHit(10);
+	}
+};
+```
+
+A field, a list and a parameter can be of an interface: it's a reference to the object. One object answers to an interface once.
+
+- Keep one in a field as a `UPROPERTY() TScriptInterface<IDamageable>`. A `USimulatedComponent` can answer for its Actor, by
+  `Actor->FindComponentByInterface<IDamageable>()`.
+- A **Blueprint Interface** works in simulated graphs, with its **Message** nodes, and a Blueprint can have one of C++'s. What a
+  Blueprint gives a C++ interface is its `BlueprintNativeEvent` and `BlueprintImplementableEvent` functions, called by
+  `IDamageable::Execute_Mend(Actor, 3)` as anywhere in Unreal.
+
 ## Refused
 
 - **`Super::Method()` where no simulated class above has it** (PUE0007): take the line off.

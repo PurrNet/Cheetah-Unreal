@@ -14,7 +14,7 @@ namespace
 	}
 }
 
-void FPurrAnimators::Learn(const purr_unreal_api& Api, const purr_unreal_match* Match, TConstArrayView<FString> Lines)
+void FPurrAnimators::Learn(const purr_unreal_api& Api, purr_unreal_match* Match, TConstArrayView<FString> Lines)
 {
 	Type = Api.type(Match, "Animator.Animated");
 	Local = Type == PURR_UNREAL_NONE ? PURR_UNREAL_NONE : Api.type(Match, "Animator.Animated.local");
@@ -105,7 +105,7 @@ void FPurrAnimators::Learn(const purr_unreal_api& Api, const purr_unreal_match* 
 	}
 }
 
-void FPurrAnimators::Read(const purr_unreal_api& Api, const purr_unreal_match* Match, TFunctionRef<ASimulatedActor*(uint32)> ActorAt, TArray<FShows>& Out) const
+void FPurrAnimators::Read(const purr_unreal_api& Api, purr_unreal_match* Match, TFunctionRef<ASimulatedActor*(uint32)> ActorAt, TArray<FShows>& Out) const
 {
 	purr_unreal_rows Plays, Shows;
 	if (Type == PURR_UNREAL_NONE || !Api.rows(Match, Type, &Plays) || !Plays.values || !Api.rows(Match, Local, &Shows) || !Shows.values)

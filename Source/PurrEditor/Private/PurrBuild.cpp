@@ -1,8 +1,11 @@
 #include "PurrBuild.h"
 
 #include "Components/SceneComponent.h"
+#include "Components/TimelineComponent.h"
+#include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerStart.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "Interfaces/IPluginManager.h"
@@ -11,51 +14,61 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopedSlowTask.h"
+#include "PhysicsEngine/PhysicsConstraintComponent.h"
 #include "PurrAnimBake.h"
 #include "PurrActionLimits.h"
 #include "PurrAnimator.h"
+#include "PurrAssetRows.h"
+#include "PurrCurveRows.h"
+#include "PurrCurves.h"
 #include "PurrBodies.h"
 #include "PurrJoints.h"
 #include "PurrBuildRun.h"
 #include "PurrMatch.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
+#include "PurrPlayerSpawner.h"
+#include "PurrServer.h"
 #include "PurrSettings.h"
 #include "PurrShared.h"
 #include "PurrToolchain.h"
 #include "PurrWheel.h"
+#include "PurrWhole.h"
 #include "Simulated.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectIterator.h"
 #include "UnrealEngine.h"
+#include "WorldPartition/WorldPartition.h"
 
 #define LOCTEXT_NAMESPACE "Purr"
 
 namespace
 {
-	// What a level alone may need the match to have, each asked of purr by a flag of its own: two by the component the match
+	// What a level alone may need the match to have, each asked of purr by a flag of its own: four by the component the match
 	// has for it, and two by their lines in game.fields
 	const TCHAR* const Animator = TEXT("UPurrAnimatorComponent");
 	const TCHAR* const LifeSpan = TEXT("UnrealLifeSpan");
+	const TCHAR* const Constraint = TEXT("UPhysicsConstraintComponent");
+	const TCHAR* const Centered = TEXT("UnrealCentered");
 	const TCHAR* const Physics = TEXT("physics");
 	const TCHAR* const Attached = TEXT("attaches");
 
 	// A type's UPROPERTYs the match holds, by the names Purr has for them
 	using FHeld = TMap<FString, TMap<FString, FString>>;
 
-	// Whether a UPROPERTY's type has a pointer to a wheel in it
-	bool HoldsWheels(const FProperty* Type)
+	// Whether a UPROPERTY's type has a pointer in it to a component that is a child of its Actor's entity: a wheel, a constraint
+	bool HoldsChildren(const FProperty* Type)
 	{
-		if (const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(Type)) return Object->PropertyClass->IsChildOf(UPurrWheelComponent::StaticClass());
-		if (const FArrayProperty* Array = CastField<FArrayProperty>(Type)) return HoldsWheels(Array->Inner);
-		if (const FSetProperty* Set = CastField<FSetProperty>(Type)) return HoldsWheels(Set->ElementProp);
-		if (const FMapProperty* Map = CastField<FMapProperty>(Type)) return HoldsWheels(Map->KeyProp) || HoldsWheels(Map->ValueProp);
+		if (const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(Type)) return Object->PropertyClass->IsChildOf(UPurrWheelComponent::StaticClass()) || Object->PropertyClass->IsChildOf(UPhysicsConstraintComponent::StaticClass());
+		if (const FArrayProperty* Array = CastField<FArrayProperty>(Type)) return HoldsChildren(Array->Inner);
+		if (const FSetProperty* Set = CastField<FSetProperty>(Type)) return HoldsChildren(Set->ElementProp);
+		if (const FMapProperty* Map = CastField<FMapProperty>(Type)) return HoldsChildren(Map->KeyProp) || HoldsChildren(Map->ValueProp);
 		if (const FStructProperty* Struct = CastField<FStructProperty>(Type))
 		{
 			for (TFieldIterator<FProperty> It(Struct->Struct); It; ++It)
 			{
-				if (HoldsWheels(*It))
+				if (HoldsChildren(*It))
 				{
 					return true;
 				}
@@ -69,6 +82,7 @@ namespace
 		const FHeld& Held;
 		const TMap<const AActor*, FString>& Names; // The level's simulated Actors
 		FPurrBodies& Bodies;
+		FPurrCurveRows& Curves;
 		FPurrAnimBake* Animators = nullptr;        // Where the match has any
 		FPurrActionLimits* Actions = nullptr;
 		TSet<const AActor*> Written;
@@ -76,20 +90,46 @@ namespace
 		TArray<const AActor*> Ahead;               // Asked for before it was written
 		TArray<const UClass*> Classes;             // Those whose prefabs are asked for
 		bool bPhysics = false;
+		bool bBodies = false; // One of the match's has a body
+		bool bStreams = false; // ...or is found in a level that Unreal loads later
 		bool bScales = false;                      // ...and code spawns a class at a scale it gives (UnrealMadeAt)
 		int32 Stream = 0;                          // The streamed level being written, by its number: 0 for none
 		struct FShaped
 		{
 			TArray<FString> Parts;                 // Its body and its shapes, and its animator
-			TArray<FPurrBodies::FWheel> Wheels;
+			TArray<FPurrBodies::FChild> Children;
 		};
 		TMap<const AActor*, FShaped> Shaped;       // An Actor waits for those it points at, and is asked for its own once
-		const AActor* Writing = nullptr;           // The one being written, and its wheels
-		TArray<FPurrBodies::FWheel> Wheels;
-		bool bWheel = false, bActor = false;       // Whether the UPROPERTY being written names one, and an Actor
-		TArray<FString> Cars;                      // What the level's Actors with wheels are, a prefab each: PurrWheels0
+		const AActor* Writing = nullptr;           // The one being written, and its wheels and constraints
+		TArray<FPurrBodies::FChild> Children;
+		bool bChild = false, bActor = false;       // Whether the UPROPERTY being written names one, and an Actor
+		TArray<FString> Cars;                      // What the level's Actors with either are, a prefab each: PurrWheels0
 		TSet<FString> Ships;                       // The plugin's own components they have, UPurrCharacterMovement
+		TArray<FString> Warnings;                  // Said once the match has all the level needs
 		TSet<FString> Lives;                       // Classes whose code sets how long one lasts
+		TMap<FName, FString> Tags;                 // Those the code names, and the field each is: none where it reads the whole list
+		TSet<FString> Interfaces;                  // Those the code reaches things through, IDamageable
+		TArray<FString> Errors;                    // What stops the match
+
+		// `Tag_Boss = true` for each an Actor has, or `Tags = ["Boss", "Big"]` where the code reads the whole list
+		// (compiler/unreal/finds.inc)
+		FString Tagged(const AActor& Actor)
+		{
+			const TMap<FString, FString>* Its = Held.Find(Purr::CodeName(*ASimulatedActor::StaticClass()));
+			if (Its && Its->Contains(TEXT("Tags")))
+			{
+				return Actor.Tags.Num() ? TEXT(" { Tags = ") + Value(FindFProperty<FArrayProperty>(AActor::StaticClass(), GET_MEMBER_NAME_CHECKED(AActor, Tags)), &Actor.Tags) + TEXT(" }") : FString();
+			}
+			TArray<FString> Has;
+			for (const TPair<FName, FString>& Tag : Tags)
+			{
+				if (Actor.Tags.Contains(Tag.Key))
+				{
+					Has.Add(Tag.Value + TEXT(" = true"));
+				}
+			}
+			return Has.Num() ? TEXT(" { ") + FString::Join(Has, TEXT(", ")) + TEXT(" }") : FString();
+		}
 
 		FShaped Shape(const AActor* Actor)
 		{
@@ -108,7 +148,7 @@ namespace
 			}
 			if (bPhysics)
 			{
-				Out.Parts.Append(Bodies.Of(Actor, Out.Wheels));
+				Out.Parts.Append(Bodies.Of(Actor, Out.Children));
 			}
 			return Out;
 		}
@@ -154,34 +194,164 @@ namespace
 			return Out + TEXT("\"");
 		}
 
-		// ` { Speed = 600, Hp = 3 }` of a class's or a struct's own UPROPERTYs. Made: where those that hold wheels are read
-		// instead, an Actor of the class. Wheeled: where those that name one go, which only the prefab that has it can say
-		FString Fields(const UStruct* Type, const FString& Name, const void* In, const void* Made = nullptr, FString* Wheeled = nullptr)
+		// ` { Speed = 600, Hp = 3 }`: Listed, or nothing
+		FString Fields(const UStruct* Type, const FString& Name, const void* In, const void* Made = nullptr, FString* Childs = nullptr)
+		{
+			const FString Has = Listed(Type, Name, In, Made, Childs);
+			return Has.IsEmpty() ? Has : TEXT(" { ") + Has + TEXT(" }");
+		}
+
+		// `Speed = 600, Hp = 3` of a class's or a struct's own UPROPERTYs. Made: where those that hold wheels are read
+		// instead, an Actor of the class. Childs: where those that name one go, which only the prefab that has it can say
+		FString Listed(const UStruct* Type, const FString& Name, const void* In, const void* Made = nullptr, FString* Childs = nullptr)
 		{
 			const TMap<FString, FString>* Its = Held.Find(Name);
 			FString Out;
-			for (TFieldIterator<FProperty> It(Type, EFieldIteratorFlags::ExcludeSuper); Its && It; ++It)
+			for (TFieldIterator<FProperty> It(Type, Type->IsA<UScriptStruct>() ? EFieldIteratorFlags::IncludeSuper : EFieldIteratorFlags::ExcludeSuper); Its && It; ++It)
 			{
-				if (Wheeled)
+				if (Childs)
 				{
-					bWheel = bActor = false;
+					bChild = bActor = false;
 				}
 				const FString* As = Its->Find(Purr::CodeName(**It));
-				const FString Has = As ? Value(*It, It->ContainerPtrToValuePtr<void>(Made && HoldsWheels(*It) ? Made : In)) : FString();
+				const FString Has = As ? Value(*It, It->ContainerPtrToValuePtr<void>(Made && HoldsChildren(*It) ? Made : In)) : FString();
 				if (Has.IsEmpty())
 				{
 					continue;
 				}
-				if (Wheeled && bWheel && bActor)
+				if (Childs && bChild && bActor)
 				{
-					UE_LOG(LogPurr, Error, TEXT("%s's %s holds both a wheel of its own and another Actor of the level, and the match can't start with the two in one yet. Give each a UPROPERTY of its own, or leave it empty in the level and set it in an ON(Spawned) method."),
+					UE_LOG(LogPurr, Error, TEXT("%s's %s holds both a component of its own and another Actor of the level, and the match can't start with the two in one yet. Give each a UPROPERTY of its own, or leave it empty in the level and set it in an ON(Spawned) method."),
 						*Writing->GetActorNameOrLabel(), *It->GetName());
 					continue;
 				}
-				FString& To = Wheeled && bWheel ? *Wheeled : Out;
+				FString& To = Childs && bChild ? *Childs : Out;
 				To += FString::Printf(TEXT("%s%s = %s"), To.IsEmpty() ? TEXT("") : TEXT(", "), **As, *Has);
 			}
-			return Out.IsEmpty() ? Out : TEXT(" { ") + Out + TEXT(" }");
+			return Out;
+		}
+
+		// What a Data Table has in the match, into Has, and a line for each of its rows, `data FWeaponRow_PurrRow Guns_1a2b3c4d_0
+		// { Damage = 45 }`, into Out (compiler/unreal/tables.inc). Table: nothing for one whose rows the code doesn't ask for
+		void Table(const FPurrAssetRows& Assets, const UDataTable* Table, const FString& Row, TArray<FString>& Has, FString& Out)
+		{
+			const TMap<FString, FString>* Fields = Held.Find(TEXT("UDataTable"));
+			auto Asked = [Fields](const FString& Name) { return Fields && Fields->Contains(Name); };
+			auto Put = [&](const TCHAR* Name, const TArray<FString>& Items)
+			{
+				if (Asked(Name))
+				{
+					Has.Add(FString(Name) + TEXT(" = [") + FString::Join(Items, TEXT(", ")) + TEXT("]"));
+				}
+			};
+			if (!Table)
+			{
+				if (Asked(TEXT("PurrOther")))
+				{
+					Has.Add(TEXT("PurrOther = true"));
+				}
+				return;
+			}
+			struct FKey
+			{
+				FString Name;
+				TArray<uint8> Bytes; // What the match compares text by
+				int32 Row;
+			};
+			TArray<FKey> Sorted;
+			TArray<FString> Said, Keys, Order, Made;
+			for (const TPair<FName, uint8*>& One : Table->GetRowMap())
+			{
+				FKey& Key = Sorted.Add_GetRef({ Purr::NameText(One.Key, true), {}, Said.Num() });
+				const FTCHARToUTF8 Bytes(*Key.Name);
+				Key.Bytes.Append(reinterpret_cast<const uint8*>(Bytes.Get()), Bytes.Length());
+				Said.Add(Text(Purr::NameText(One.Key)));
+			}
+			Sorted.Sort([](const FKey& A, const FKey& B)
+			{
+				const int32 Way = FMemory::Memcmp(A.Bytes.GetData(), B.Bytes.GetData(), FMath::Min(A.Bytes.Num(), B.Bytes.Num()));
+				return Way ? Way < 0 : A.Bytes.Num() < B.Bytes.Num();
+			});
+			for (const FKey& Key : Sorted)
+			{
+				Keys.Add(Text(Key.Name));
+				Order.Add(FString::FromInt(Key.Row));
+			}
+			Put(TEXT("PurrNames"), Said);
+			Put(TEXT("PurrKeys"), Keys);
+			Put(TEXT("PurrOrder"), Order);
+			const UScriptStruct* Struct = Table->GetRowStruct();
+			const FPurrAssetRows::FRowType* Type = Assets.RowTypeOf(Struct);
+			if (!Type || !Asked(Type->List))
+			{
+				return;
+			}
+			TArray<const FPurrAssetRows::FRowType*> Types; // Its own and those above it, each with its own members
+			for (const UScriptStruct* At = Struct; At; At = Cast<UScriptStruct>(At->GetSuperStruct()))
+			{
+				if (const FPurrAssetRows::FRowType* Its = Assets.RowTypeNamed(*At))
+				{
+					Types.Add(Its);
+				}
+			}
+			for (const TPair<FName, uint8*>& One : Table->GetRowMap())
+			{
+				TArray<FString> Members;
+				if (Type->Number)
+				{
+					Members.Add(FString::Printf(TEXT("purrClass = %d"), Type->Number));
+				}
+				for (const FPurrAssetRows::FRowType* Of : Types)
+				{
+					const FString Is = Listed(Struct, Of->Type, One.Value);
+					if (!Is.IsEmpty())
+					{
+						Members.Add(Is);
+					}
+				}
+				const FString Name = FString::Printf(TEXT("%s_%d"), *Row, Made.Num());
+				Out += FString::Printf(TEXT("data %s %s { %s }\n"), *Type->Family, *Name, *FString::Join(Members, TEXT(", ")));
+				Made.Add(Type->Family + TEXT(".") + Name);
+			}
+			Put(*Type->List, Made);
+		}
+
+		// `data UArmoryItem Rifle_1a2b3c4d { Price = 45, UArmoryGun_Shots = 30 }`, a line for each asset
+		FString Rows(const FPurrAssetRows& Assets)
+		{
+			FString Out;
+			for (const FPurrAssetRows::FKind& Kind : Assets.Kinds)
+			{
+				for (const FPurrAssetRows::FRow& One : Kind.Rows)
+				{
+					const FString Row = FPurrAssetRows::RowOf(One.Path);
+					TArray<FString> Has;
+					if (Kind.bNamed)
+					{
+						Has.Add(TEXT("purrName = ") + Text(FSoftObjectPath(One.Path).GetAssetName()));
+					}
+					if (const int32 Number = One.Is ? Assets.NumberOf(*One.Is) : 0)
+					{
+						Has.Add(FString::Printf(TEXT("purrClass = %d"), Number));
+					}
+					const UDataTable* AsTable = Cast<UDataTable>(One.Is);
+					if (AsTable || !One.Is)
+					{
+						Table(Assets, AsTable, Row, Has, Out);
+					}
+					const UClass* Its = AsTable || !One.Is ? nullptr : One.Is->GetClass();
+					for (const UClass *Class = Its, *Past = Its ? FPurrAssetRows::FamilyOf(Its)->GetSuperClass() : nullptr; Class != Past; Class = Class->GetSuperClass())
+					{
+						const FString Members = Listed(Class, Purr::CodeName(*Class), One.Is);
+						if (!Members.IsEmpty())
+						{
+							Has.Add(Members);
+						}
+					}
+					Out += FString::Printf(TEXT("data %s %s { %s }\n"), *Kind.Name, *Row, *FString::Join(Has, TEXT(", ")));
+				}
+			}
+			return Out;
 		}
 
 		// `UHealth { Hp = 3 }` into Out. What names a wheel goes to Own instead, where that's given, and then one of nothing
@@ -193,16 +363,34 @@ namespace
 			{
 				Ships.Add(Name);
 			}
-			FString Wheeled;
-			const FString Has = Fields(Class, Name, In, Made, Own ? &Wheeled : nullptr);
-			if (Wheeled.IsEmpty() || !Has.IsEmpty())
+			FString Childs;
+			const FString Has = Class == ASimulatedActor::StaticClass() ? Tagged(*static_cast<const ASimulatedActor*>(In)) : Fields(Class, Name, In, Made, Own ? &Childs : nullptr);
+			if (Childs.IsEmpty() || !Has.IsEmpty())
 			{
 				Out.Add(Name + Has);
 			}
-			if (!Wheeled.IsEmpty())
+			if (!Childs.IsEmpty())
 			{
-				Own->Add(Name + TEXT(" { ") + Wheeled + TEXT(" }"));
+				Own->Add(Name + TEXT(" { ") + Childs + TEXT(" }"));
 			}
+		}
+
+		// The entity a pointer to an Actor of the level, or to a component of one, names
+		FString EntityOf(const UObject* Is)
+		{
+			const AActor* Other = Purr::ActorOf(Is);
+			const FString* Name = Other ? Names.Find(Other) : nullptr;
+			bActor |= Name != nullptr;
+			if (Name && !Written.Contains(Other))
+			{
+				Ahead.AddUnique(Other);
+				return FString();
+			}
+			if (Name)
+			{
+				Pointed.Add(Other);
+			}
+			return Name ? *Name : FString();
 		}
 
 		// Empty where what the class declares is right
@@ -216,6 +404,10 @@ namespace
 			{
 				return Text(String->GetPropertyValue(At));
 			}
+			if (const FNameProperty* Name = CastField<FNameProperty>(Property))
+			{
+				return Text(Purr::NameText(*Name, At));
+			}
 			if (const FClassProperty* Class = CastField<FClassProperty>(Property))
 			{
 				return Prefab(Cast<UClass>(Class->GetObjectPropertyValue(At)));
@@ -223,23 +415,33 @@ namespace
 			if (const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(Property))
 			{
 				const UObject* Is = Object->GetObjectPropertyValue(At);
-				if (const UPurrWheelComponent* Wheel = Cast<UPurrWheelComponent>(Is))
+				if (Object->PropertyClass->IsChildOf(UTimelineComponent::StaticClass()))
 				{
-					return WheelName(Wheel, Property);
+					return FString(); // The match's own begins as its class says (WriteTimeline)
 				}
-				const AActor* Other = Purr::ActorOf(Is);
-				const FString* Name = Other ? Names.Find(Other) : nullptr;
-				bActor |= Name != nullptr;
-				if (Name && !Written.Contains(Other))
+				if (Object->PropertyClass->IsChildOf(UCurveBase::StaticClass()))
 				{
-					Ahead.AddUnique(Other);
-					return FString();
+					return Curves.NameOf(FPurrCurve(Cast<UCurveBase>(Is)));
 				}
-				if (Name)
+				if (Purr::IsAsset(Object->PropertyClass))
 				{
-					Pointed.Add(Other);
+					const FString Named = Is ? FPurrAssetRows::NameOf(*Is) : FString();
+					if (Is && Named.IsEmpty())
+					{
+						UE_LOG(LogPurr, Error, TEXT("%s is set to %s, which is part of %s and no asset of its own, so the match has nothing there. Make it an asset in the Content Browser, and pick that one."),
+							*Property->GetName(), *Is->GetName(), *GetNameSafe(Is->GetOuter()));
+					}
+					return Named;
 				}
-				return Name ? *Name : FString();
+				if (Is && HoldsChildren(Property))
+				{
+					return ChildName(CastChecked<USceneComponent>(Is), Property);
+				}
+				return EntityOf(Is);
+			}
+			if (const FInterfaceProperty* Interface = CastField<FInterfaceProperty>(Property))
+			{
+				return EntityOf(Interface->GetPropertyValue(At).GetObject());
 			}
 			if (const FArrayProperty* Array = CastField<FArrayProperty>(Property))
 			{
@@ -283,6 +485,7 @@ namespace
 			}
 			if (const FStructProperty* Struct = CastField<FStructProperty>(Property))
 			{
+				if (FPurrCurve::IsOne(Struct->Struct)) return Curves.NameOf(FPurrCurve(*Struct->Struct, At));
 				const FName Name = Struct->Struct->GetFName();
 				if (Name == NAME_Vector) return Vector(*static_cast<const FVector*>(At));
 				if (Name == NAME_Quat) return Turn(*static_cast<const FQuat*>(At));
@@ -311,7 +514,7 @@ namespace
 					const FIntVector& Three = *static_cast<const FIntVector*>(At);
 					return FString::Printf(TEXT("int3(%d, %d, %d)"), Three.X, Three.Y, Three.Z);
 				}
-				const FString Type = Struct->Struct->GetStructCPPName();
+				const FString Type = Purr::CodeName(*Struct->Struct);
 				const FString Its = Fields(Struct->Struct, Type, At);
 				return Its.IsEmpty() ? Its : TypeNamed(Type) + Its;
 			}
@@ -324,7 +527,7 @@ namespace
 			if (const UEnum* Type = Enum ? Enum->GetEnum() : Numeric->GetIntPropertyEnum())
 			{
 				const int64 Is = Numeric->GetSignedIntPropertyValue(At);
-				FString Named = Type->CppType; // EEasingFunc::Type of a namespace is EEasingFunc in the match, as C++ says its values
+				FString Named = Purr::CodeName(*Type); // EEasingFunc::Type of a namespace is EEasingFunc in the match, as C++ says its values
 				if (Type->GetCppForm() == UEnum::ECppForm::Namespaced)
 				{
 					Named.Split(TEXT("::"), &Named, nullptr, ESearchCase::CaseSensitive, ESearchDir::FromEnd);
@@ -335,20 +538,26 @@ namespace
 				: FString::Printf(TEXT("%lld"), Numeric->GetSignedIntPropertyValue(At));
 		}
 
-		// Empty where the match has no such wheel, which was said
-		FString WheelName(const UPurrWheelComponent* Wheel, const FProperty* In)
+		// Empty where the match has no such wheel or constraint, which was said
+		FString ChildName(const USceneComponent* Child, const FProperty* In)
 		{
-			const FPurrBodies::FWheel* Its = Wheels.FindByPredicate([Wheel](const FPurrBodies::FWheel& One) { return One.Is == Wheel; });
+			const FPurrBodies::FChild* Its = Children.FindByPredicate([Child](const FPurrBodies::FChild& One) { return One.Is == Child; });
 			if (Its)
 			{
-				bWheel = true;
+				bChild = true;
 				return Its->Name;
 			}
-			const AActor* Car = Wheel->GetOwner();
-			if (Writing && Car && Car != Writing)
+			const AActor* Car = Child->GetOwner();
+			if (Writing && Car && Car != Writing && !Child->IsA<UPurrWheelComponent>())
+			{
+				UE_LOG(LogPurr, Error, TEXT("%s's %s holds %s, a Physics Constraint of %s, and an Actor of the match holds only its own. %s"), *Writing->GetActorNameOrLabel(), *In->GetName(), *Child->GetName(),
+					*Car->GetActorNameOrLabel(), Car->IsA<ASimulatedActor>() ? TEXT("Hold that Actor instead, and have simulated code read its constraint, as Door->Hinge.")
+					: TEXT("Put the constraint on this Actor, or on one whose class derives from ASimulatedActor."));
+			}
+			else if (Writing && Car && Car != Writing)
 			{
 				UE_LOG(LogPurr, Error, TEXT("%s's %s holds %s, a wheel of %s, and the match can't start with another Actor's wheel yet. Leave it empty in the level, and set it in an ON(Spawned) method from that Actor."),
-					*Writing->GetActorNameOrLabel(), *In->GetName(), *Wheel->GetName(), *Car->GetActorNameOrLabel());
+					*Writing->GetActorNameOrLabel(), *In->GetName(), *Child->GetName(), *Car->GetActorNameOrLabel());
 			}
 			return FString();
 		}
@@ -371,8 +580,12 @@ namespace
 			const AActor* As = Class->GetDefaultObject<AActor>();
 			Writing = Bodies.Make(Class);
 			const FShaped Its = Writing ? Shape(Writing) : FShaped();
-			Wheels = Its.Wheels;
-			const AActor* Made = Wheels.Num() ? Writing : nullptr; // A pointer to one of its wheels is to one of an Actor's
+			Children = Its.Children;
+			const AActor* Made = Children.Num() ? Writing : nullptr; // A pointer to one of its wheels is to one of an Actor's
+			if (Writing && PurrJoints::Holds(*Writing))
+			{
+				Ships.Add(Constraint); // One that code spawns has its joints from the match alone
+			}
 			FString Out = TEXT("prefab ") + Prefab(Class) + TEXT(" { ");
 			TArray<FString> Has;
 			for (const UClass* One : ChainOf(Class))
@@ -382,6 +595,7 @@ namespace
 			TArray<const USimulatedComponent*> Simulated;
 			AActor::ForEachComponentOfActorClassDefault<USimulatedComponent>(const_cast<UClass*>(Class), [&Simulated](const USimulatedComponent* Part) { Simulated.Add(Part); return true; });
 			Parts(Simulated, Class->GetName(), Made, Has, nullptr);
+			Answers(Class, Simulated, Class->GetName());
 			Has.Append(Its.Parts);
 			Lasts(Class, Has);
 			for (const FString& One : Has)
@@ -395,9 +609,9 @@ namespace
 				Out += FString::Printf(TEXT("UnrealMadeAt { scale = %s }; "), *Scale); // Its shapes were sized by its root's scale
 			}
 			Out += FString::Printf(TEXT("Transform { localScale = %s }; "), *Scale);
-			for (const FPurrBodies::FWheel& Wheel : Wheels)
+			for (const FPurrBodies::FChild& One : Children)
 			{
-				Out += Wheel.Text + TEXT(" ");
+				Out += One.Text + TEXT(" ");
 			}
 			return Out + TEXT("}\n");
 		}
@@ -423,6 +637,49 @@ namespace
 						Component(Class, Part, Made ? Made->FindComponentByClass(Part->GetClass()) : nullptr, Out, Own);
 					}
 				}
+			}
+		}
+
+		// An IDamageable* is whose Actor it is, so of an Actor and its simulated components one answers to it
+		void Answers(const UClass* Class, const TArray<const USimulatedComponent*>& Its, const FString& Whose)
+		{
+			if (Interfaces.IsEmpty())
+			{
+				return;
+			}
+			TMap<const UClass*, FString> By;
+			auto Take = [&](const UClass* One, const FString& Called)
+			{
+				TSet<const UClass*> Has; // A class may name one its parent has too
+				for (const UClass* Super = One; Super; Super = Super->GetSuperClass())
+				{
+					for (const FImplementedInterface& Face : Super->Interfaces)
+					{
+						for (const UClass* Of = Face.Class; Of && Of != UInterface::StaticClass(); Of = Of->GetSuperClass())
+						{
+							Has.Add(Of);
+						}
+					}
+				}
+				for (const UClass* Face : Has)
+				{
+					const FString Name = Face->ClassGeneratedBy ? Face->ClassGeneratedBy->GetName() : Purr::FaceName(*Face);
+					if (!Interfaces.Contains(Purr::FaceName(*Face)))
+					{
+						continue;
+					}
+					if (const FString* First = By.Find(Face))
+					{
+						Errors.AddUnique(FString::Printf(TEXT("%s and %s of %s both implement %s, and in the match a pointer to that is to an Actor, which answers to it once. Take the interface off one of the two, and call that one by its own class."), **First, *Called, *Whose, *Name));
+						continue;
+					}
+					By.Add(Face, Called);
+				}
+			};
+			Take(Class, TEXT("The class ") + Class->GetName());
+			for (const USimulatedComponent* Part : Its)
+			{
+				Take(Part->GetClass(), TEXT("the component ") + Part->GetName());
 			}
 		}
 
@@ -460,9 +717,9 @@ namespace
 				Known = &Shaped.Add(Actor, Shape(Actor));
 			}
 			Writing = Actor;
-			Wheels = Known->Wheels;
+			Children = Known->Children;
 			TArray<FString> Has, Own;
-			TArray<FString>* Apart = Wheels.Num() ? &Own : nullptr;
+			TArray<FString>* Apart = Children.Num() ? &Own : nullptr;
 			for (const UClass* Class : ChainOf(Actor->GetClass()))
 			{
 				Component(Class, Actor, nullptr, Has, Apart);
@@ -470,19 +727,20 @@ namespace
 			TArray<const USimulatedComponent*> Its;
 			Actor->ForEachComponent<USimulatedComponent>(false, [&Its](const USimulatedComponent* Part) { Its.Add(Part); });
 			Parts(Its, Actor->GetActorNameOrLabel(), nullptr, Has, Apart);
+			Answers(Actor->GetClass(), Its, Actor->GetActorNameOrLabel());
 			Has.Append(Known->Parts);
 			Lasts(Actor->GetClass(), Has);
 			FString Out = TEXT("Spawn(");
-			if (Apart) // Its wheels are there before it hears that it spawned, in a prefab of them and of what names them
+			if (Apart) // Its children are there before it hears that it spawned, in a prefab of them and of what names them
 			{
 				FString Car;
 				for (const FString& One : Own)
 				{
 					Car += One + TEXT("; ");
 				}
-				for (const FPurrBodies::FWheel& Wheel : Wheels)
+				for (const FPurrBodies::FChild& One : Children)
 				{
-					Car += Wheel.Text + TEXT(" ");
+					Car += One.Text + TEXT(" ");
 				}
 				Out += FString::Printf(TEXT("PurrWheels%d, "), Cars.AddUnique(Car));
 			}
@@ -492,7 +750,9 @@ namespace
 			}
 			const FTransform Place = Actor->GetActorTransform();
 			// A streamed level's Actor is found in that level once Unreal has loaded it (UPurrMatch::FollowStreams)
-			const FString Found = Stream ? FString::Printf(TEXT("PurrStreamActor { Which = %llu, stream = %d }"), Purr::LevelActorKey(*Actor), Stream)
+			const int32 In = Purr::IsInInstance(*Actor) ? Purr::Instances : Stream;
+			bStreams |= In != 0;
+			const FString Found = In ? FString::Printf(TEXT("PurrStreamActor { Which = %llu, stream = %d }"), Purr::LevelActorKey(*Actor), In)
 				: FString::Printf(TEXT("PurrLevelActor { Which = %llu }"), Purr::LevelActorKey(*Actor));
 			return Out + FString::Printf(TEXT("%s, Transform { localPosition = %s, localRotation = %s, localScale = %s })"),
 				*Found, *Vector(Place.GetLocation()), *Turn(Place.GetRotation()), *Vector(Place.GetScale3D()));
@@ -554,12 +814,21 @@ FPurrLevel::FPurrLevel(const FString& Name)
 		Is->WorldType = EWorldType::Editor;
 		Is->InitWorld(UWorld::InitializationValues().AllowAudioPlayback(false).CreatePhysicsScene(false).RequiresHitProxies(false)
 			.CreateNavigation(false).CreateAISystem(false).ShouldSimulatePhysics(false).SetTransactional(false));
+		// A cook leaves this to its own steps
+		if (UWorldPartition* Partition = Is->GetWorldPartition(); Partition && !Partition->IsInitialized())
+		{
+			Partition->Initialize(Is.Get(), FTransform::Identity);
+		}
 		Is->UpdateWorldComponents(true, false);
+		Is->LoadSecondaryLevels(true); // Its own sublevels
+		Is->FlushLevelStreaming();
 	}
+	Whole = MakeUnique<FPurrWhole>(Is.Get());
 }
 
 FPurrLevel::~FPurrLevel()
 {
+	Whole.Reset();
 	if (bMade)
 	{
 		Is->CleanupWorld();
@@ -603,13 +872,19 @@ bool FPurrProgram::Runs()
 	return bRuns;
 }
 
-bool FPurrProgram::End(const FPurrBlueprints& Blueprints)
+bool FPurrProgram::End(FString& Output)
 {
-	int32 Code = 1;
 	FPlatformProcess::GetProcReturnCode(Process, &Code);
 	FPlatformProcess::CloseProc(Process);
 	FPlatformProcess::ClosePipe(Read, Write);
-	FString Output = FString::ConstructFromPtrSize(reinterpret_cast<const UTF8CHAR*>(Said.GetData()), Said.Num());
+	Output = FString::ConstructFromPtrSize(reinterpret_cast<const UTF8CHAR*>(Said.GetData()), Said.Num());
+	return Code == 0;
+}
+
+bool FPurrProgram::End(const FPurrBlueprints& Blueprints)
+{
+	FString Output;
+	End(Output);
 	if (!Staged.IsEmpty())
 	{
 		Output.ReplaceInline(*Staged, *FPurrBuild::SourceFolder());
@@ -634,13 +909,41 @@ FString FPurrBuild::SourceFolder()
 
 bool FPurrBuild::IsWanted(const UWorld* Level)
 {
-	return Level && bool(TActorIterator<ASimulatedActor>(Level));
+	if (!Level || TActorIterator<ASimulatedActor>(Level))
+	{
+		return Level != nullptr;
+	}
+	const FPurrWhole Whole(const_cast<UWorld*>(Level)); // Or in a Level Instance that isn't loaded
+	return bool(TActorIterator<ASimulatedActor>(Level));
 }
 
 namespace
 {
 	FString LevelPath(const FString& Name);
 	FString Fill(FLevelWriter& Writer, UWorld* Level, const FString& Head, const TCHAR* First = TEXT(""));
+
+	// The levels simulated code opens or streams that the project has, each once, by what the lowering wrote
+	TArray<FString> LevelsNamed(const TArray<FString>& Fields)
+	{
+		TArray<FString> Paths;
+		for (const FString& Line : Fields)
+		{
+			TArray<FString> Words;
+			if (Line.ParseIntoArray(Words, TEXT("\t")) == 3 && (Words[0] == TEXT("level") || Words[0] == TEXT("stream")))
+			{
+				if (const FString Path = LevelPath(Words[2]); !Path.IsEmpty())
+				{
+					Paths.AddUnique(Path);
+				}
+			}
+		}
+		return Paths;
+	}
+}
+
+TArray<FString> FPurrBuild::LeftOut(const TArray<FString>& Fields, const TSet<FString>& Cooked)
+{
+	return LevelsNamed(Fields).FilterByPredicate([&Cooked](const FString& Path) { return !Cooked.Contains(Path); });
 }
 
 // Unreal's own replication carries nothing of a match, so what a class says of it would do nothing. C++'s specifiers purr
@@ -663,10 +966,12 @@ static void SayReplicated(const UClass* Class, FPurrLevelText& Text)
 	}
 }
 
-FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields)
+FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Fields, TConstArrayView<TStrongObjectPtr<const UCurveBase>> Named)
 {
 	FHeld Held;
 	TSet<FString> Lives;
+	TMap<FName, FString> Tags;
+	TSet<FString> Interfaces;
 	FPurrBodies Bodies;
 	TSet<FString> Asked;
 	TArray<TPair<FString, FString>> Opened; // What OpenLevel names, by its scene's number and as it names it
@@ -683,9 +988,22 @@ FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Field
 		{
 			Bodies.Changed.Add(Words[1]);
 		}
+		if (Count == 2 && Words[0] == TEXT("centers"))
+		{
+			Bodies.Centers.Add(Words[1]);
+		}
 		if (Count == 2 && Words[0] == TEXT("life"))
 		{
 			Lives.Add(Words[1]);
+		}
+		if (Count == 2 && Words[0] == TEXT("interface"))
+		{
+			Interfaces.Add(Words[1]);
+		}
+		if (Count > 1 && Words[0] == TEXT("tag"))
+		{
+			Tags.Add(FName(Words.Last().ReplaceEscapedCharWithChar()), Count == 3 ? Words[1] : FString());
+			continue;
 		}
 		if (Count != 3)
 		{
@@ -711,18 +1029,25 @@ FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Field
 	TMap<const AActor*, FString> Names;
 	const TUniquePtr<FPurrAnimBake> Animators = Fields.Contains(TEXT("animator")) ? MakeUnique<FPurrAnimBake>(Fields) : nullptr;
 	Bodies.Animators = Animators.Get();
+	FPurrCurveRows Curves(Fields);
+	for (const TStrongObjectPtr<const UCurveBase>& One : Named)
+	{
+		Curves.NameOf(FPurrCurve(One.Get()));
+	}
 	FPurrActionLimits Actions(Fields);
-	FLevelWriter Writer = { Held, Names, Bodies, Animators.Get(), &Actions };
+	FLevelWriter Writer = { Held, Names, Bodies, Curves, Animators.Get(), &Actions };
 	Writer.Lives = MoveTemp(Lives);
+	Writer.Tags = MoveTemp(Tags);
+	Writer.Interfaces = MoveTemp(Interfaces);
 	Writer.bPhysics = Fields.Contains(TEXT("physics"));
 	Bodies.bTouches = Fields.Contains(TEXT("touches"));
+	Bodies.bConstraints = Fields.Contains(TEXT("constraints"));
 	Writer.bScales = Bodies.bScales = Fields.Contains(TEXT("scales"));
 	FString Out = TEXT("// Generated from a level's simulated Actors by the Cheetah plugin. Do not edit: edit the level.\n"
 		"component PurrLevelActor { long Which; }\n");
 	// A match can begin in another of its levels (UPurrMatch::SayOpening): this one's Actors aren't in that one
 	Out += Opened.IsEmpty() ? Fill(Writer, Level, TEXT("PurrLevel(with Main)"))
 		: Fill(Writer, Level, TEXT("PurrLevel(with Main, UnrealLevels levels)"), TEXT("    if (levels.begins > 0) return;\n"));
-	bool bBodies = FPurrBodies::Any(Level);
 	FPurrLevelText Text;
 	auto Stop = [&Text](const FString& Why) { Text.Errors.Add(Why); Text.bGood = false; };
 	// Each level simulated code opens or streams, a scene of the match (notes/unreal/scene-loads.md)
@@ -746,21 +1071,37 @@ FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Field
 			return;
 		}
 		Out += Fill(Writer, Other.World(), Head);
-		bBodies |= FPurrBodies::Any(Other.World());
 	};
 	for (const TPair<FString, FString>& One : Opened)
 	{
 		FillNamed(One.Value, FString::Printf(TEXT("PurrLevel%s(with UnrealLevel%s)"), *One.Key, *One.Key), TEXT("opens"));
-	}
-	if (Streamed.Num())
-	{
-		Out += TEXT("component PurrStreamActor { long Which; int stream; }\n");
 	}
 	for (const TPair<FString, FString>& One : Streamed)
 	{
 		Writer.Stream = FCString::Atoi(*One.Key);
 		FillNamed(One.Value, FString::Printf(TEXT("PurrStream%s(with UnrealStream%s)"), *One.Key, *One.Key), TEXT("streams"));
 		Writer.Stream = 0;
+	}
+	if (Out.Contains(PurrJoints::Asks, ESearchCase::CaseSensitive))
+	{
+		Out += PurrJoints::Heard;
+	}
+	if (Writer.bStreams)
+	{
+		Out += TEXT("component PurrStreamActor { long Which; int stream; }\n");
+	}
+	const FPurrAssetRows Assets(Fields); // Before the prefabs, which they may name too
+	Out += Writer.Rows(Assets);
+	for (const FPurrAssetRows::FKind& Kind : Assets.Kinds)
+	{
+		for (const FPurrAssetRows::FRow& One : Kind.Rows)
+		{
+			Text.Lines.Add(FString::Printf(TEXT("row\t%s\t%s"), *Kind.Name, *One.Path));
+		}
+	}
+	for (const FString& Missing : Assets.Missing)
+	{
+		Stop(FString::Printf(TEXT("Unreal has no class %s, whose data assets the project's C++ reads. Build the project in your IDE, and press Play again."), *Missing));
 	}
 	for (TObjectIterator<UClass> It; It; ++It)
 	{
@@ -778,11 +1119,15 @@ FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Field
 	for (int32 i = 0; i < Writer.Classes.Num(); i++)
 	{
 		const UClass* Class = Writer.Classes[i];
-		bBodies |= FPurrBodies::Any(Class);
+		Writer.bBodies |= FPurrBodies::Any(Class);
 		Actions.Take(Class->GetDefaultObject());
 		Declared.Add(Writer.Declare(Class));
 		SayReplicated(Class, Text);
 		Text.Lines.Add(FString::Printf(TEXT("prefab\t%s\t%s"), *Writer.Prefab(Class), *Class->GetPathName()));
+	}
+	for (const FString& Why : Writer.Errors)
+	{
+		Stop(Why);
 	}
 	Declared.Sort();
 	for (int32 i = 0; i < Writer.Cars.Num(); i++)
@@ -793,13 +1138,19 @@ FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Field
 	{
 		UE_LOG(LogPurr, Warning, TEXT("The game's code calls Match::Rewind, and nothing it shoots at keeps its past, so each is where it is now. Tick Rewind on the Purr Body of what can be shot."));
 	}
-	if (bBodies)
+	if (Writer.bBodies)
 	{
 		Writer.Ships.Add(Physics);
 	}
+	if (Bodies.bCentered)
+	{
+		Writer.Ships.Add(Centered);
+	}
 	Text.Needs = MoveTemp(Writer.Ships);
-	Text.Purr = Out + FString::Join(Declared, TEXT("")) + Bodies.Parts() + Actions.Text();
+	Text.Errors.Append(Writer.Warnings);
+	Text.Purr = Out + FString::Join(Declared, TEXT("")) + Bodies.Assets() + Bodies.Parts() + Curves.Text() + Actions.Text();
 	Text.Files = MoveTemp(Bodies.Files);
+	Text.Lines.Append(Curves.Lines());
 	if (Animators)
 	{
 		Text.Purr += Animators->Text();
@@ -823,6 +1174,70 @@ FString LevelPath(const FString& Name)
 	}
 	return FPackageName::SearchForPackageOnDisk(Name + FPackageName::GetMapPackageExtension(), &Long) ? Long : FString();
 }
+
+// A tag the code asks for on what the match hasn't got, where it's never found: said once a tag
+void SayTagged(const TMap<FName, FString>& Asked, const UWorld* Level)
+{
+	TMap<FName, TArray<const AActor*>> Has;
+	for (TActorIterator<AActor> Actor(Level); Asked.Num() && Actor; ++Actor)
+	{
+		for (const FName& Tag : Actor->IsA<ASimulatedActor>() ? TArray<FName>() : Actor->Tags)
+		{
+			if (Asked.Contains(Tag))
+			{
+				Has.FindOrAdd(Tag).AddUnique(*Actor);
+			}
+		}
+	}
+	for (const TPair<FName, TArray<const AActor*>>& Each : Has)
+	{
+		const FString First = Each.Value[0]->GetActorNameOrLabel();
+		UE_LOG(LogPurr, Warning, TEXT("%s the tag %s, which simulated code asks for, but %s in the match, so it finds none there. Make its class derive from ASimulatedActor, or take the tag off."),
+			Each.Value.Num() > 1 ? *FString::Printf(TEXT("%s and %d more have"), *First, Each.Value.Num() - 1) : *(First + TEXT(" has")), *Each.Key.ToString(), Each.Value.Num() > 1 ? TEXT("aren't") : TEXT("isn't"));
+	}
+}
+
+// While it is one, each Purr Player Spawner with no points of its own has the level's Player Starts, in the order of their names
+struct FPlayerStarts
+{
+	FPlayerStarts(UWorld* Level, TArray<FString>& Warnings)
+	{
+		TArray<const APlayerStart*> Starts;
+		for (TActorIterator<APurrPlayerSpawner> Spawner(Level); Spawner; ++Spawner)
+		{
+			if (!Spawner->PlayerClass)
+			{
+				Warnings.AddUnique(FString::Printf(TEXT("%s: warning: it has no Player Class, so it spawns nobody. Choose one in its Details."), *Spawner->GetActorNameOrLabel()));
+			}
+			if (Spawner->SpawnPoints.IsEmpty())
+			{
+				Filled.Add(*Spawner);
+			}
+		}
+		for (TActorIterator<APlayerStart> Start(Level); Filled.Num() && Start; ++Start)
+		{
+			Starts.Add(*Start);
+		}
+		Starts.Sort([](const APlayerStart& A, const APlayerStart& B) { return A.GetName() != B.GetName() ? A.GetName() < B.GetName() : A.GetPathName() < B.GetPathName(); });
+		for (APurrPlayerSpawner* Spawner : Filled)
+		{
+			for (const APlayerStart* Start : Starts)
+			{
+				Spawner->SpawnPoints.Add(Start->GetActorTransform().GetRelativeTransform(Spawner->GetActorTransform()));
+			}
+		}
+	}
+	~FPlayerStarts()
+	{
+		for (APurrPlayerSpawner* Spawner : Filled)
+		{
+			Spawner->SpawnPoints.Empty();
+		}
+	}
+	UE_NONCOPYABLE(FPlayerStarts);
+
+	TArray<APurrPlayerSpawner*> Filled;
+};
 
 // What the level has attached to what: each Actor to the first above it that the match has, where it stands
 FString Links(FLevelWriter& Writer, const TArray<TPair<const AActor*, FString>>& Spawns)
@@ -856,6 +1271,8 @@ FString Links(FLevelWriter& Writer, const TArray<TPair<const AActor*, FString>>&
 // One level's simulated Actors, spawned as its scene of the match begins
 FString Fill(FLevelWriter& Writer, UWorld* Level, const FString& Head, const TCHAR* First)
 {
+	const FPurrWhole Whole(Level, Writer.bPhysics);
+	const FPlayerStarts Starts(Level, Writer.Warnings);
 	TMap<const AActor*, FString>& Names = const_cast<TMap<const AActor*, FString>&>(Writer.Names);
 	Names.Reset();
 	Writer.Written.Reset();
@@ -863,11 +1280,18 @@ FString Fill(FLevelWriter& Writer, UWorld* Level, const FString& Head, const TCH
 	TArray<const ASimulatedActor*> Left;
 	for (TActorIterator<ASimulatedActor> Actor(Level); Actor; ++Actor)
 	{
-		Left.Add(*Actor);
-		Writer.Actions->Take(*Actor);
+		if (FPurrWhole::Begins(**Actor))
+		{
+			Left.Add(*Actor);
+			Writer.Actions->Take(*Actor);
+			continue;
+		}
+		UE_LOG(LogPurr, Warning, TEXT("%s isn't in the match: it's on a Data Layer that isn't activated as the level opens. Take it off the layer, or spawn it with Match::Spawn when it's wanted."), *Actor->GetActorNameOrLabel());
 	}
+	SayTagged(Writer.Tags, Level);
+	Writer.bBodies |= FPurrBodies::Any(Level);
 	// The same level is the same text, so nothing is built again for it
-	Left.Sort([](const ASimulatedActor& A, const ASimulatedActor& B) { return A.GetName() < B.GetName(); });
+	Left.Sort([](const ASimulatedActor& A, const ASimulatedActor& B) { return A.GetName() != B.GetName() ? A.GetName() < B.GetName() : A.GetPathName() < B.GetPathName(); });
 	for (const ASimulatedActor* Actor : Left)
 	{
 		Names.Add(Actor, FString::Printf(TEXT("purrActor%d"), Names.Num()));
@@ -903,35 +1327,31 @@ FString Fill(FLevelWriter& Writer, UWorld* Level, const FString& Head, const TCH
 			Left.RemoveAt(0);
 		}
 	}
-	const FString Attachments = Links(Writer, Spawns), Joints = Writer.bPhysics ? PurrJoints::Write(Level, Names, Writer.Pointed) : FString();
+	const FString Attachments = Links(Writer, Spawns), Joints = Writer.bPhysics ? PurrJoints::Write(Level, Names, Writer.Pointed, Writer.Bodies.bConstraints) : FString();
 	for (const TPair<const AActor*, FString>& Spawn : Spawns)
 	{
 		Out += TEXT("    ") + (Writer.Pointed.Contains(Spawn.Key) ? TEXT("Entity ") + Names[Spawn.Key] + TEXT(" = ") : FString()) + Spawn.Value + TEXT(";\n");
 	}
-	return Out + Attachments + Joints + (Writer.bPhysics ? Writer.Bodies.Scenery(Level) : FString()) + TEXT("}\n");
+	return Out + Attachments + Joints + (Writer.bPhysics ? Writer.Bodies.Scenery(Level, Whole) : FString()) + TEXT("}\n");
 }
+}
+
+FString FPurrBuild::PlayWords()
+{
+	return UPurrMatch::bOptimized ? TEXT(" --dev -O3") : TEXT(" --dev");
 }
 
 bool FPurrBuild::Build(UWorld* Level)
 {
 	const FString Place = FPaths::ProjectIntermediateDir();
-	return Build(Level, Place / TEXT("PurrSource"), Place / TEXT("PurrBlueprints"), FPaths::GetPath(UPurrMatch::LevelFile()), TEXT(" --dev"));
+	return Build(Level, Place / TEXT("PurrSource"), Place / TEXT("PurrBlueprints"), FPaths::GetPath(UPurrMatch::LevelFile()), PlayWords());
 }
 
 bool FPurrBuild::BuildServer(UWorld* Level, const FString& Program, bool bPackaged, bool bLinux)
 {
-	const FString Place = FPaths::ProjectIntermediateDir() / TEXT("PurrServer") / UPurrMatch::StagedName(Level->GetOutermost()->GetName());
+	const FString Place = FPaths::ProjectIntermediateDir() / TEXT("PurrServer") / UPurrMatch::StagedName(Level->GetOutermost()->GetName()), Whole = FPaths::ConvertRelativePathToFull(Program);
 	const FString How = FString(bPackaged ? TEXT(" --release") : TEXT(" --dev")) + (bLinux ? TEXT(" --linux") : TEXT(""));
-	if (!Build(Level, Place / TEXT("Source"), Place / TEXT("Blueprints"), Place / TEXT("Built"), How, FPaths::ConvertRelativePathToFull(Program)))
-	{
-		return false;
-	}
-	const TSoftClassPtr<UMatchAuthenticator>& Named = GetDefault<UPurrSettings>()->Authenticator;
-	if (!Named.IsNull())
-	{
-		UE_LOG(LogPurr, Warning, TEXT("The dedicated server has no Unreal, so it can't run %s. Start it with --authenticator \"<command>\", a program of yours that checks who joins, or with --anonymous to let anyone in."), *Named.GetAssetName());
-	}
-	return true;
+	return FPurrServerAuth::Clear(Whole) && Build(Level, Place / TEXT("Source"), Place / TEXT("Blueprints"), Place / TEXT("Built"), How, Whole) && FPurrServerAuth::Place(Whole, bPackaged, bLinux);
 }
 
 bool FPurrBuild::Build(UWorld* Level, const FString& Source, const FString& Graphs, const FString& Built, const FString& How, const FString& Server)
@@ -962,6 +1382,7 @@ bool FPurrBuild::Build(UWorld* Level, const FString& Source, const FString& Grap
 			? TEXT("There's no purr to build the match with. Set Editor Preferences > Plugins > PurrNet Cheetah > Purr Path to one.") : *Own.GetWords());
 		return false;
 	}
+	const FPurrWhole Held(Level);
 	FPurrBuildRun Run;
 	if (!Run.Start(Purr, Level, From, Drawn, To, How, Server))
 	{
@@ -985,19 +1406,19 @@ bool FPurrBuild::Build(UWorld* Level, const FString& Source, const FString& Grap
 	return Run.IsBuilt() && FFileHelper::SaveStringToFile(UWorld::RemovePIEPrefix(Level->GetOutermost()->GetName()), *Whole, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
-bool FPurrBuildRun::Start(const FString& InPurr, UWorld* InLevel, const FString& InFrom, const FString& Drawn, const FString& InTo, const FString& InHow, const FString& InServer)
+bool FPurrBuildRun::Start(const FString& InPurr, UWorld* InLevel, const FString& InFrom, const FString& InDrawn, const FString& InTo, const FString& InHow, const FString& InServer)
 {
 	Server = InServer;
 	Purr = InPurr;
 	Level = InLevel;
 	From = InFrom;
+	Drawn = InDrawn;
 	To = InTo;
 	How = InHow;
-	if (!Blueprints.Write(InLevel, Drawn))
+	if (!Blueprints.Write({ InLevel }, Drawn))
 	{
 		return false;
 	}
-	const FString Folders = FString::Printf(TEXT("\"%s\""), *FPurrBuild::SourceFolder()) + (Blueprints.HasAny() ? FString::Printf(TEXT(" \"%s\""), *Drawn) : FString());
 	const FString Library = IPluginManager::Get().FindPlugin(TEXT("Purr"))->GetBaseDir() / TEXT("Source/Purr/Simulated"); // What is simulated C++ of the plugin's own
 	const UPurrSettings& Game = *GetDefault<UPurrSettings>(); // Held to what purr takes, as DefaultGame.ini may say anything
 	FString Flags = FString::Printf(TEXT(" --tick-rate %d --max-players %d"), FMath::Clamp(Game.TickRate, 1, 1000), FMath::Clamp(Game.MaxPlayers, 1, 65536));
@@ -1017,7 +1438,7 @@ bool FPurrBuildRun::Start(const FString& InPurr, UWorld* InLevel, const FString&
 	Flags += Channels;
 	FString Project = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
 	FPaths::NormalizeDirectoryName(Project); // A \ or a / before the quote would be its own on Windows
-	Lowers = FString::Printf(TEXT("unreal %s -o \"%s\" --title \"%s\" --level \"%s\" --library \"%s\" --project \"%s\" --gravity %g%s"), *Folders, *From, FApp::GetProjectName(), *FPackageName::GetShortName(InLevel->GetOutermost()), *FPaths::ConvertRelativePathToFull(Library), *Project,
+	Lowers = FString::Printf(TEXT(" -o \"%s\" --title \"%s\" --level \"%s\" --library \"%s\" --project \"%s\" --gravity %g%s"), *From,FApp::GetProjectName(), *FPackageName::GetShortName(InLevel->GetOutermost()), *FPaths::ConvertRelativePathToFull(Library), *Project,
 		InLevel->GetGravityZ(), *Flags);
 	if (FPurrShared::HasPackages())
 	{
@@ -1042,12 +1463,18 @@ bool FPurrBuildRun::Start(const FString& InPurr, UWorld* InLevel, const FString&
 
 bool FPurrBuildRun::Lower()
 {
-	FString Words = Lowers;
+	FString Source = FPurrBuild::SourceFolder();
+	if (!FPaths::DirectoryExists(Source)) // A project of Blueprints alone has none, and purr takes a folder that's there
+	{
+		Source = FPaths::ConvertRelativePathToFull(FPaths::ProjectIntermediateDir() / TEXT("PurrNoSource"));
+		IFileManager::Get().MakeDirectory(*Source, true);
+	}
+	FString Words = FString::Printf(TEXT("unreal \"%s\""), *Source) + (Blueprints.HasAny() ? FString::Printf(TEXT(" \"%s\""), *Drawn) : FString()) + Lowers;
 	bAgain = false;
 	for (const FString& One : Asked)
 	{
 		Words += One == Animator ? FString(TEXT(" --animator")) : One == LifeSpan ? FString(TEXT(" --life-spans")) : One == Physics ? FString(TEXT(" --physics"))
-			: One == Attached ? FString(TEXT(" --attached")) : TEXT(" --library-class ") + One;
+			: One == Attached ? FString(TEXT(" --attached")) : One == Centered ? FString(TEXT(" --centered")) : One == Constraint ? FString(TEXT(" --constraints")) : TEXT(" --library-class ") + One;
 	}
 	bRuns = Program.Start(Purr, Words);
 	return bRuns;
@@ -1084,17 +1511,17 @@ bool FPurrBuildRun::Step()
 	return bRuns;
 }
 
-// Animations' poses, those that changed alone: purr reads one again where it's newer. What the level hasn't any more goes
+// Animations' poses, meshes' triangles and Landscapes' heights, those that changed alone: purr reads one again where it's
+// newer. What the level hasn't any more goes
 bool FPurrBuildRun::WriteFiles(const TMap<FString, TArray<uint8>>& Files) const
 {
-	for (const TCHAR* Kind : { TEXT("clips/*.clip"), TEXT("meshes/*.mesh"), TEXT("meshes/*.terrain") })
+	for (const TCHAR* Folder : { TEXT("clips"), TEXT("meshes") })
 	{
-		const FString Folder = FPaths::GetPath(Kind);
 		TArray<FString> There;
-		IFileManager::Get().FindFiles(There, *(From / Kind), true, false);
+		IFileManager::Get().FindFiles(There, *(From / Folder / TEXT("*")), true, false);
 		for (const FString& One : There)
 		{
-			if (!Files.Contains(Folder / One))
+			if (!Files.Contains(FString(Folder) / One))
 			{
 				IFileManager::Get().Delete(*(From / Folder / One), false, true, true);
 			}
@@ -1111,6 +1538,33 @@ bool FPurrBuildRun::WriteFiles(const TMap<FString, TArray<uint8>>& Files) const
 	return true;
 }
 
+bool FPurrBuildRun::WriteOthers(UWorld* World, const TArray<FString>& Fields)
+{
+	TArray<TUniquePtr<FPurrLevel>> Others;
+	TArray<UWorld*> Worlds = { World };
+	bool bMore = false;
+	for (const FString& Path : LevelsNamed(Fields))
+	{
+		if (Path == UWorld::RemovePIEPrefix(World->GetOutermost()->GetName()))
+		{
+			continue;
+		}
+		UWorld* const One = Others.Add_GetRef(MakeUnique<FPurrLevel>(Path))->World(); // LevelText says why one can't be loaded
+		if (One)
+		{
+			Worlds.Add(One);
+			bMore |= !Blueprints.Knows(One);
+		}
+	}
+	if (!bMore)
+	{
+		return true;
+	}
+	bAgain = true; // Their graphs may name levels that no other does
+	Blueprints = FPurrBlueprints();
+	return Blueprints.Write(Worlds, Drawn);
+}
+
 bool FPurrBuildRun::WriteLevel()
 {
 	UWorld* World = Level.Get();
@@ -1120,7 +1574,15 @@ bool FPurrBuildRun::WriteLevel()
 	}
 	TArray<FString> Fields;
 	FFileHelper::LoadFileToStringArray(Fields, *(From / TEXT("game.fields")));
-	const FPurrLevelText Text = FPurrBuild::LevelText(World, Fields);
+	if (!WriteOthers(World, Fields))
+	{
+		return false;
+	}
+	if (bAgain)
+	{
+		return true;
+	}
+	const FPurrLevelText Text = FPurrBuild::LevelText(World, Fields, Blueprints.NamedCurves());
 	// What the project's code never names isn't in the match yet, as a Purr Character Movement added to an Actor in the level
 	FString Lowered;
 	FFileHelper::LoadFileToString(Lowered, *(From / TEXT("game.purr")));

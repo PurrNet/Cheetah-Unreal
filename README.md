@@ -47,6 +47,7 @@ public:
 	UPROPERTY(EditAnywhere) float Speed = 600;
 
 	SIMULATE(WithOwner) void Move();
+	ON(PlayerLeft) void Leave(FPlayerID Player);
 };
 
 UCLASS()
@@ -74,6 +75,11 @@ void ARunner::Move()
 	if (Input::IsKeyDown(EKeys::D)) Way.Y += 1;
 	if (Input::IsKeyDown(EKeys::A)) Way.Y -= 1;
 	AddActorWorldOffset(Way.GetSafeNormal() * Speed * Match::DeltaTime());
+}
+
+void ARunner::Leave(FPlayerID Player)
+{
+	if (OwnerId == Player) Destroy();
 }
 
 void AGameStart::Join(FPlayerID Player)
@@ -122,8 +128,10 @@ open a room in yours and tell them its code. A packaged game's rooms need one of
 
 - **To test today, with no account**, set **Hosting Mode** to **Player Hosted**. The match then runs on the machine that
   opened the room and ends when that player leaves.
-- **For rooms with no host**, make a free project on [purrnet.dev](https://purrnet.dev), then sign in and link it under
-  **Tools > PurrNet > PurrNet Packages**. Packaging registers each build with it.
+- **For rooms with no host**, make a free project on [purrnet.dev](https://purrnet.dev) and paste its key in **Project Key**.
+  Extract [the PurrNet plugin](https://github.com/PurrNet/Cheetah/releases/latest/download/purrnet-unreal-plugin.zip) into
+  `Plugins` too, open the editor again, and sign in under **Tools > PurrNet > PurrNet Packages**. Packaging then registers
+  each build with your project.
 
 ## Good to know
 

@@ -59,6 +59,10 @@ What an `FString` can do in the match is Unreal's: `Len`, `Contains`, `StartsWit
 Unreal, `==` and what looks for text ignore case unless you say `ESearchCase::CaseSensitive`. `Len` counts characters, so an
 emoji is one, where Unreal counts two.
 
+An `FName` is a name to compare: `UPROPERTY() FName Clan = TEXT("Wild");`, `Clan == TEXT("wild")`, `Clan.ToString()`, `FName(*Text)`,
+`IsNone()`, a `TMap`'s key, a command's argument. The match compares its text, so a field that holds one of a few choices is
+better an enum.
+
 ## What is refused, and what to write
 
 | You write | Why | Write instead |

@@ -76,9 +76,9 @@ public:
 		TSharedPtr<Purr::FAnimatorShown> Is;
 	};
 	/** What a build of the match has, by game.fields' lines of it. */
-	void Learn(const purr_unreal_api& Api, const purr_unreal_match* Match, TConstArrayView<FString> Lines);
+	void Learn(const purr_unreal_api& Api, purr_unreal_match* Match, TConstArrayView<FString> Lines);
 	/** This frame's, before the match's memory goes. */
-	void Read(const purr_unreal_api& Api, const purr_unreal_match* Match, TFunctionRef<ASimulatedActor*(uint32)> ActorAt, TArray<FShows>& Out) const;
+	void Read(const purr_unreal_api& Api, purr_unreal_match* Match, TFunctionRef<ASimulatedActor*(uint32)> ActorAt, TArray<FShows>& Out) const;
 	/** ...and shown, once every Actor has its components. */
 	static void Show(TConstArrayView<FShows> All);
 

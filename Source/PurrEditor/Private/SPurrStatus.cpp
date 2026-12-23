@@ -4,6 +4,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
+#include "Framework/Docking/TabManager.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "PurrMatch.h"
 #include "Simulated.h"
@@ -29,6 +30,31 @@ namespace
 	TAttribute<EVisibility> Seen(TFunction<bool()> When)
 	{
 		return TAttribute<EVisibility>::CreateLambda([When] { return When() ? EVisibility::Visible : EVisibility::Collapsed; });
+	}
+
+	FText Describe(const FPurrStatus& Is)
+	{
+		return Is.Consensus == 1 ? LOCTEXT("Opening", "Opening a Consensus room...")
+			: Is.State == EPurrSessionState::Connecting ? LOCTEXT("Connecting", "Connecting...")
+			: Is.State == EPurrSessionState::Offline ? LOCTEXT("Offline", "Offline")
+			: Is.Consensus == 2 ? FText::Format(LOCTEXT("InRoom", "In a Consensus room as player {0}, {1} ms"), Is.Player, Is.PingMs)
+			: !Is.bServer ? FText::Format(LOCTEXT("JoinedAs", "Joined as player {0}, {1} ms"), Is.Player, Is.PingMs)
+			: Is.bOpen ? LOCTEXT("Hosting", "Hosting") : LOCTEXT("Alone", "Playing alone");
+	}
+
+	/** The matches that play in this editor, one for each player Play has in it. */
+	TArray<TWeakObjectPtr<UPurrMatch>> Playing()
+	{
+		TArray<TWeakObjectPtr<UPurrMatch>> Out;
+		for (const FWorldContext& Context : GEngine->GetWorldContexts())
+		{
+			UPurrMatch* Its = Context.WorldType == EWorldType::PIE && Context.OwningGameInstance ? Context.OwningGameInstance->GetSubsystem<UPurrMatch>() : nullptr;
+			if (Its && Its->IsRunning())
+			{
+				Out.AddUnique(Its);
+			}
+		}
+		return Out;
 	}
 
 	/** One match's box. */
@@ -91,8 +117,9 @@ namespace
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
-							Button(TAttribute<FText>::CreateLambda([this] { return Joined() ? LOCTEXT("Leave", "Leave") : LOCTEXT("Join", "Join"); }), LOCTEXT("JoinTip", "Joins the match of the room with this code, or leaves the one joined."),
-								[this] { return Joined() || (Asks() && !Typed.IsEmpty()); }, [this](UPurrMatch& On) { Joined() ? On.Leave() : On.Join(Typed); })
+							Button(TAttribute<FText>::CreateLambda([this] { return Joined() ? LOCTEXT("Leave", "Leave") : LOCTEXT("Join", "Join"); }), LOCTEXT("JoinTip", "Joins the match of the room with this code, or leaves the one joined. With no code, and Project Settings' start flags on for the editor, it's your own test room's."),
+								[this] { return Joined() || (Asks() && (!Typed.IsEmpty() || UPurrMatch::HasTestRoom())); },
+								[this](UPurrMatch& On) { Joined() ? On.Leave() : Typed.IsEmpty() ? On.JoinTestRoom() : On.Join(Typed); })
 						]
 					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 0)[Head([this] { return FText::Format(LOCTEXT("Players", "Players ({0})"), Is.Players.Num()); })]
@@ -113,11 +140,11 @@ namespace
 			}
 			const FPurrStatus Was = MoveTemp(Is);
 			Is = On->ReadStatus();
-			const bool bSame = RatesAt > 0 &&Was.Match == Is.Match; // The counts are a match's: another's first read has none before it
+			const bool bSame = RatesAt > 0 && Was.Match == Is.Match; // The counts are a match's: another's first read has none before it
 			const auto Rate = [&](uint64 Then, uint64 Of) { return bSame && Of > Then ? double(Of - Then) / (Now - RatesAt) : 0.0; };
 			const double Up = Rate(Was.Sent, Is.Sent) / 1024, Down = Rate(Was.Received, Is.Received) / 1024, Again = Rate(Was.Again, Is.Again);
 			ReadAt = RatesAt = Now;
-			Said = Describe();
+			Said = Describe(Is);
 			if (Plays())
 			{
 				ReadPlayers(*On);
@@ -138,16 +165,6 @@ namespace
 		bool Hosts() const { return Is.bServer && Is.bOpen; }
 		bool Joined() const { return Plays() && !Is.bServer && !Busy(); }
 		bool Asks() const { return !Busy() && !Hosts() && !Joined() && Is.Room.IsEmpty(); }
-
-		FText Describe() const
-		{
-			return Is.Consensus == 1 ? LOCTEXT("Opening", "Opening a Consensus room...")
-				: Is.State == EPurrSessionState::Connecting ? LOCTEXT("Connecting", "Connecting...")
-				: Is.State == EPurrSessionState::Offline ? LOCTEXT("Offline", "Offline")
-				: Is.Consensus == 2 ? FText::Format(LOCTEXT("InRoom", "In a Consensus room as player {0}, {1} ms"), Is.Player, Is.PingMs)
-				: !Is.bServer ? FText::Format(LOCTEXT("JoinedAs", "Joined as player {0}, {1} ms"), Is.Player, Is.PingMs)
-				: Is.bOpen ? LOCTEXT("Hosting", "Hosting") : LOCTEXT("Alone", "Playing alone");
-		}
 
 		TSharedRef<SWidget> Head(TFunction<FText()> Name)
 		{
@@ -266,6 +283,40 @@ namespace
 	};
 }
 
+void SPurrStatusButton::Construct(const FArguments&)
+{
+	ChildSlot
+	[
+		SNew(SButton).ButtonStyle(FAppStyle::Get(), "SimpleButton").VAlign(VAlign_Center).ToolTipText(LOCTEXT("ToolbarTip", "What this machine does in the match. Opens the Cheetah Match window, to host, join and see who is in it."))
+		.OnClicked_Lambda([]
+		{
+			FGlobalTabmanager::Get()->TryInvokeTab(SPurrStatus::Tab);
+			return FReply::Handled();
+		})
+		[
+			SNew(STextBlock).Text_Lambda([this] { return Said; })
+		]
+	];
+	Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([this](float)
+	{
+		Read();
+		return true;
+	}), ReadEvery);
+	Read();
+}
+
+void SPurrStatusButton::Read()
+{
+	const TArray<TWeakObjectPtr<UPurrMatch>> Matches = Playing();
+	SetVisibility(Matches.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible);
+	Said = Matches.IsEmpty() ? FText() : Describe(Matches[0]->ReadStatus());
+}
+
+SPurrStatusButton::~SPurrStatusButton()
+{
+	FTSTicker::RemoveTicker(Ticker);
+}
+
 void SPurrStatus::Construct(const FArguments&)
 {
 	ChildSlot.Padding(8)
@@ -288,15 +339,7 @@ SPurrStatus::~SPurrStatus()
 
 void SPurrStatus::Follow()
 {
-	TArray<TWeakObjectPtr<UPurrMatch>> Now;
-	for (const FWorldContext& Context : GEngine->GetWorldContexts())
-	{
-		UPurrMatch* Its = Context.WorldType == EWorldType::PIE && Context.OwningGameInstance ? Context.OwningGameInstance->GetSubsystem<UPurrMatch>() : nullptr;
-		if (Its && Its->IsRunning())
-		{
-			Now.AddUnique(Its);
-		}
-	}
+	TArray<TWeakObjectPtr<UPurrMatch>> Now = Playing();
 	if (Now != Matches)
 	{
 		Matches = MoveTemp(Now);

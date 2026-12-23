@@ -170,7 +170,7 @@ namespace
 	{
 		for (TObjectIterator<UScriptStruct> It; It; ++It)
 		{
-			if (It->GetStructCPPName().Equals(Name, ESearchCase::CaseSensitive))
+			if (Purr::CodeName(**It).Equals(Name, ESearchCase::CaseSensitive))
 			{
 				return *It;
 			}

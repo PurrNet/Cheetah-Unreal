@@ -6,9 +6,9 @@
 #include "PurrMatch.h"
 #include "PurrModule.h"
 
-uint64 Purr::WheelKey(const UPurrWheelComponent& Wheel)
+uint64 Purr::ComponentKey(const UActorComponent& Of)
 {
-	const FTCHARToUTF8 Name(*Wheel.GetName());
+	const FTCHARToUTF8 Name(*Of.GetName());
 	return CityHash64(Name.Get(), uint32(Name.Length())) >> 1; // Purr's long has a sign
 }
 

@@ -159,6 +159,38 @@ This machine's code finds them too, to show them:
 In a widget, a HUD or `Tick`, `TActorIterator<ATarget>` and `UGameplayStatics::GetAllActorsOfClass` find them, as any other
 Actors of the level.
 
+Simulated code has Unreal's names too, in C++ and as Blueprint nodes: `TActorIterator`, `TActorRange`, `GetActorOfClass`,
+`GetAllActorsOfClass`, `GetAllActorsWithTag` and `GetAllActorsOfClassWithTag`. They find what's in the match, in the match's
+order, the same on every machine. An Actor's tags are asked, given and taken as anywhere in Unreal:
+
+```cpp
+UCLASS()
+class ATorch : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY() int32 Lit = 0;
+
+	SIMULATE() void Spread()
+	{
+		TArray<AActor*> Dry;
+		UGameplayStatics::GetAllActorsWithTag(this, TEXT("Dry"), Dry);
+		for (AActor* One : Dry)
+		{
+			if (FVector::Dist(One->GetActorLocation(), GetActorLocation()) > 300) continue;
+			One->Tags.Remove(TEXT("Dry"));
+			One->Tags.AddUnique(TEXT("Burning"));          // on every machine, and in each one's Unreal
+			Lit++;
+		}
+	}
+};
+```
+
+The tags set in Details and in a class's constructor are there from the start. A tag your simulated code names costs one byte an
+Actor. One it works out (`FName(*Text)`), or a loop over `Tags`, gives each simulated Actor its whole list of names, which is
+slower to ask. An Actor that isn't simulated is in no match, so no tag finds it there; the build warns of one with a tag that
+simulated code asks for. In `Tick`, code of yours may give an Actor any tag simulated code doesn't name.
+
 A `UPROPERTY` of a simulated class's type (`UPROPERTY() TObjectPtr<ATarget> Target;`) names another Actor on every machine.
 It reads as `nullptr` once the Actor is gone, and `IsValid(Target)` is false. Any other pointer is this machine's.
 

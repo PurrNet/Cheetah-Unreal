@@ -48,6 +48,19 @@ FVector UPurrCharacterMovement::NextVelocity(FVector Now, FVector Acceleration, 
 	return Next;
 }
 
+// As UCharacterMovementComponent::ApplyImpactPhysicsForces, but that what the first impulse hardly moves has the force from
+// the next tick on, where Unreal's asks whether the body moves: friction may have stopped it by then
+void UPurrCharacterMovement::Push(bool bBody, FVector Speed)
+{
+	if (!bBody || !bEnablePhysicsInteraction)
+	{
+		bPushing = false;
+		return;
+	}
+	Purr::PushBeside(Speed.GetSafeNormal(), bPushing, InitialPushForceFactor, PushForceFactor, bPushForceScaledToMass, bPushForceUsingZOffset, PushForcePointZOffsetFactor);
+	bPushing = true;
+}
+
 void UPurrCharacterMovement::Move()
 {
 	const float Delta = Match::DeltaTime();
@@ -109,13 +122,14 @@ void UPurrCharacterMovement::Move()
 		}
 		Velocity = Next;
 		const FVector Went = (GetOwner()->GetActorLocation() - From) / Delta;
+		Push(Met.bSimulatingPhysics, Next);
 		if (Met.bSide) Velocity = FVector(Went.X, Went.Y, 0);
 		if (bOnGround)
 		{
 			// Past what's in the way sideways and over it. What it stands on is still where the last step left it, so going
 			// down with it isn't asked of the collision
 			// Under a time scale a floor goes its whole way in the ticks with the physics step, and keeps its speed between them
-			const FVector Rides = Match::FloorMotion();
+			const FVector Rides = Purr::FloorMotion(bEnablePhysicsInteraction ? Mass * StandingDownwardForceScale : 0.0f);
 			if (Purr::StepsNow()) FloorVelocity = Rides / Match::FixedDeltaTime();
 			if (!Rides.IsZero())
 			{
@@ -130,6 +144,7 @@ void UPurrCharacterMovement::Move()
 		const float Fall = FMath::Max(Velocity.Z + Match::GravityZ() * GravityScale * Delta, -4000.0f);
 		const FCapsuleMove Met = Match::MoveCapsule(FVector(Next.X * Delta, Next.Y * Delta, (Velocity.Z + Fall) * 0.5f * Delta), 0, WalkableFloorAngle);
 		const FVector Went = (GetOwner()->GetActorLocation() - From) / Delta;
+		Push(Met.bSimulatingPhysics, Next);
 		Velocity = Met.bSide ? FVector(Went.X, Went.Y, Fall) : FVector(Next.X, Next.Y, Fall);
 		if (Met.bCeiling && Fall > 0) Velocity.Z = 0;
 		if (Met.bFloor && Fall <= 0 && Purr::StepsNow()) // When the floor's own speed is known

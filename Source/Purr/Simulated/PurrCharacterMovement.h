@@ -74,6 +74,31 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rotation", meta = (ClampMin = 0))
 	float RotationRate = 360;
 
+	/** Pushes the bodies of the match it walks into, and presses down on the one it stands on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Physics Interaction")
+	bool bEnablePhysicsInteraction = true;
+	/** The impulse that starts a body that stands still, in kilogram centimeters a second. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Physics Interaction", meta = (ClampMin = 0, EditCondition = "bEnablePhysicsInteraction"))
+	float InitialPushForceFactor = 500;
+	/** The force it pushes one with that moves, in kilogram centimeters a second squared: 750000 is 7500 newtons. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Physics Interaction", meta = (ClampMin = 0, EditCondition = "bEnablePhysicsInteraction"))
+	float PushForceFactor = 750000;
+	/** Both are times what the body weighs, so that heavy and light go alike. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Physics Interaction", meta = (EditCondition = "bEnablePhysicsInteraction"))
+	bool bPushForceScaledToMass = false;
+	/** It pushes at a height of the body's own, PushForcePointZOffsetFactor, and not where its capsule touches it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Physics Interaction", meta = (EditCondition = "bEnablePhysicsInteraction"))
+	bool bPushForceUsingZOffset = false;
+	/** -1 is the body's bottom, 1 its top. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Physics Interaction", meta = (ClampMin = -1, ClampMax = 1, EditCondition = "bEnablePhysicsInteraction"))
+	float PushForcePointZOffsetFactor = -0.75f;
+	/** In kilograms: how it presses down on a body it stands on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Physics Interaction", meta = (ClampMin = 0, Units = "kg", EditCondition = "bEnablePhysicsInteraction"))
+	float Mass = 100;
+	/** Of its weight. 0 stands on a body without pressing it down. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Physics Interaction", meta = (EditCondition = "bEnablePhysicsInteraction"))
+	float StandingDownwardForceScale = 1;
+
 	/** In cm/s. Over the ground, where it stands on something that moves. */
 	UPROPERTY(BlueprintReadOnly, Category = "Cheetah|Character Movement")
 	FVector Velocity = FVector(0, 0, 0);
@@ -114,6 +139,8 @@ protected:
 	/** The speed it goes along the ground at, or through the air, after this tick. Acceleration: the way it's told to go. */
 	virtual FVector NextVelocity(FVector Now, FVector Acceleration, float MaxSpeed, float Friction, float Braking) const;
 
+	void Push(bool bBody, FVector Speed);
+
 	UPROPERTY()
 	FVector Told = FVector(0, 0, 0);
 	UPROPERTY()
@@ -124,6 +151,9 @@ protected:
 	/** How long this jump has been held, or -1 once it was let go. */
 	UPROPERTY()
 	float JumpHoldTime = -1;
+	/** It pushed what's in its way the tick before. */
+	UPROPERTY()
+	bool bPushing = false;
 	/** Of what it stands on, in cm/s: Velocity is measured against it. */
 	UPROPERTY()
 	FVector FloorVelocity = FVector(0, 0, 0);

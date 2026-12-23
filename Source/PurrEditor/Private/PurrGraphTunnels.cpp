@@ -138,20 +138,23 @@ FString FPurrGraphWriter::Named(const UEdGraphNode* Node)
 	return (Of ? Named(Of) : Graph->GetName()) + TEXT("_") + Node->GetName();
 }
 
+bool FPurrGraphWriter::InEvents(const UEdGraphNode* Node)
+{
+	while (const UK2Node_MacroInstance* Macro = MacroAround(Node))
+	{
+		Node = Macro;
+	}
+	return FBlueprintEditorUtils::FindBlueprintForNodeChecked(Node)->UbergraphPages.Contains(FBlueprintEditorUtils::GetTopLevelGraph(Node->GetGraph()));
+}
+
 // Something a node knows from one time to the next, like whether a Do Once was done: a field of the Actor's in the event graph,
 // and a local in a function, whose macros begin again each time it's called
 FString FPurrGraphWriter::Remembered(const UEdGraphNode* Node, const FString& What, const FString& Type)
 {
-	const UEdGraphNode* Top = Node;
-	while (const UK2Node_MacroInstance* Macro = MacroAround(Top))
-	{
-		Top = Macro;
-	}
 	const FString Name = TEXT("Remembers_") + Purr::CodeName(Named(Node) + What);
-	const UBlueprint* Blueprint = FBlueprintEditorUtils::FindBlueprintForNodeChecked(Top);
-	if (Blueprint->UbergraphPages.Contains(FBlueprintEditorUtils::GetTopLevelGraph(Top->GetGraph())))
+	if (InEvents(Node))
 	{
-		Owner.Classes[Blueprint->GeneratedClass].Remembers.Add(Name, Type);
+		Owner.Classes[FBlueprintEditorUtils::FindBlueprintForNodeChecked(Node)->GeneratedClass].Remembers.Add(Name, { Type, Real(Node) });
 	}
 	else if (!Methods[0].Own.Contains(Name))
 	{
@@ -173,14 +176,19 @@ FString FPurrGraphWriter::Temporary(const UK2Node_TemporaryVariable* Node)
 	return Remembered(Node, FString(), Type);
 }
 
-// What a node changes by reference. An array's item that's a copy, or what a function gives, is changed in a local, as in Unreal
-FString FPurrGraphWriter::Place(const UEdGraphPin* Pin)
+// An array's item that's a copy, or what a pure function gives
+bool FPurrGraphWriter::IsCopy(const UEdGraphPin* Pin)
 {
 	const UEdGraphPin* From = Past(Pin);
 	const UK2Node_GetArrayItem* Item = From ? Cast<UK2Node_GetArrayItem>(From->GetOwningNode()) : nullptr;
 	const UK2Node_CallFunction* Calls = From ? Cast<UK2Node_CallFunction>(From->GetOwningNode()) : nullptr;
-	const bool bCopy = !From || (Item && !From->PinType.bIsReference) || (Calls && Calls->IsNodePure());
-	if (!bCopy)
+	return !From || (Item && !From->PinType.bIsReference) || (Calls && Calls->IsNodePure());
+}
+
+// What a node changes by reference. A copy is changed in a local, as in Unreal
+FString FPurrGraphWriter::Place(const UEdGraphPin* Pin)
+{
+	if (!IsCopy(Pin))
 	{
 		return In(Pin);
 	}

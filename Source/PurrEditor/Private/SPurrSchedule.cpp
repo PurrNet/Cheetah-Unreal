@@ -5,6 +5,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "Misc/FileHelper.h"
+#include "PurrHeld.h"
 #include "Styling/AppStyle.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SHyperlink.h"
@@ -91,7 +92,7 @@ TSharedRef<ITableRow> SPurrSchedule::Row(FLine Line, const TSharedRef<STableView
 		const FText Text = FText::FromString(Span.Text);
 		if (Span.Place.IsKnown())
 		{
-			Its->AddSlot().AutoWidth()[SNew(SHyperlink).TextStyle(&Words(true)).Text(Text).ToolTipText(FText::FromString(Span.Place.ToString())).OnNavigate_Lambda([Place = Span.Place] { Place.Open(); })];
+			Its->AddSlot().AutoWidth()[SNew(SHyperlink).TextStyle(&Words(true)).Text(Text).ToolTipText(FText::FromString(Span.Tip.IsEmpty() ? Span.Place.ToString() : Span.Tip)).OnNavigate_Lambda([Place = Span.Place] { Place.Open(); })];
 		}
 		else
 		{
@@ -117,6 +118,7 @@ void SPurrSchedule::Follow()
 	FFileHelper::LoadFileToString(Whole, *File, FFileHelper::EHashOptions::None, FILEREAD_Silent); // None is no error: nothing was built yet
 	TArray<FString> Text;
 	Whole.ParseIntoArrayLines(Text, false);
+	const TMap<FString, FPurrHeld> Held = FPurrHeld::Of(Text, Places);
 	for (FString& One : Text)
 	{
 		if (Lines.IsEmpty())
@@ -124,6 +126,11 @@ void SPurrSchedule::Follow()
 			One.RemoveFromStart(TEXT("PurrSource: ")); // The folder it was built of
 		}
 		Lines.Add(MakeShared<TArray<FPurrSpan>>(Places.Read(One)));
+		if (const FPurrHeld* Its = One.StartsWith(TEXT("stage ")) ? Held.Find(FPurrHeld::Method(One)) : nullptr)
+		{
+			Lines.Last()->Add({ TEXT("   <- hint: ") });
+			Lines.Last()->Add({ Its->Place.ToString(), Its->Place, Its->Says });
+		}
 		int32 Letters = 0;
 		for (const FPurrSpan& Span : *Lines.Last())
 		{

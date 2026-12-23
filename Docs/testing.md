@@ -161,6 +161,23 @@ before granting control again. A reused player number cannot identify a returnin
 Both are Blueprint nodes of the **Purr Match** subsystem too. After `LoadCheckpoint` the level's Actors show the saved match from
 the next frame. To keep it on disk, put the bytes in a `USaveGame` ([Saving a match](saved.md#saving-the-match-to-disk)).
 
+## Play at a packaged game's speed
+
+Play compiles your simulated code in pieces, so an edit is quick. Most of it runs as fast as in the finished game, but
+some calls between your files are slower. To see how fast the match really is, press the orange button beside Unreal's Play
+button, **Play Optimized**. It glows for as long as you're playing optimized. Press it again to stop.
+
+- A change to your code takes several seconds longer to compile, so use Unreal's own Play button while you work on the
+  game.
+- `VIEW_CALL()` methods and the rest of your C++ and Blueprints still run in the editor. Package the game to measure those.
+
+## Go on where you stopped
+
+Play starts the match from its start. While you tune one place in the game, turn on **Editor Preferences > Plugins >
+PurrNet Cheetah > Resume the match in the next Play**: the next Play goes on from where you stopped the last one, with your
+code as it is now. It starts from the start once you move or change what's placed in the level, and says so. **Discard Saved
+Match**, in the same place, starts the next Play over.
+
 ## Recording, replaying and going back in time
 
 On the machine that runs the match, the runner can record every tick, show an earlier one again, and replay a

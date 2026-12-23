@@ -81,8 +81,8 @@ The machine also says how many ticks the object has been in its state: 0 in the 
 Declare the machine as a `static inline const` of the class, below the methods it names. A class may have several machines, each
 over its own field. To change another Actor's state, set its field.
 
-In a Blueprint it is the **State Machine** node, under Cheetah > Match: wire a variable of a C++ enum to **State**, and each state has a
-pin that runs while the Actor is in it, with **Enter** and **Exit** pins ticked in Details. **Restart State Machine** and **Ticks In
+In a Blueprint it is the **State Machine** node, under Cheetah > Match: wire a variable of an enum to **State**, and each state has a pin
+that runs while the Actor is in it, with **Enter** and **Exit** pins ticked in Details. **Restart State Machine** and **Ticks In
 State** are nodes beside it.
 
 ## Showing the state

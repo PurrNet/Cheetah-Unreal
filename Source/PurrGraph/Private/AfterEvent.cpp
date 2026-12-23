@@ -7,11 +7,12 @@
 
 using S = UEdGraphSchema_K2;
 
-const UK2Node_CustomEvent* Purr::EventBefore(const UEdGraphNode* Node)
+const UK2Node_Event* Purr::EventBefore(const UEdGraphNode* Node)
 {
 	const UEdGraphPin* Pin = Node->FindPin(S::PN_Execute);
 	const UEdGraphPin* From = Pin && Pin->LinkedTo.Num() == 1 ? FBlueprintEditorUtils::FindFirstCompilerRelevantLinkedPin(Pin->LinkedTo[0]) : nullptr;
-	return From ? Cast<UK2Node_CustomEvent>(From->GetOwningNode()) : nullptr;
+	const UK2Node_Event* Event = From ? Cast<UK2Node_Event>(From->GetOwningNode()) : nullptr;
+	return Event && (Event->IsA<UK2Node_CustomEvent>() || Event->IsInterfaceEventNode()) ? Event : nullptr;
 }
 
 const UEdGraphNode* Purr::NodeAfter(const UEdGraphNode* Event)

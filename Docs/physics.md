@@ -2,10 +2,6 @@
 
 # Physics
 
-> **Partly built in Unreal** (Deterministic 3D physics (Box3D)): Bodies, simple collision with its channels, which code changes as the match runs, scenery, Landscapes, a level's Physics Constraints and the break of one heard, touches, and line, sphere, box and capsule traces by channel or kind of object and overlaps (notes/unreal/traces.md), of the match as a player saw it too (notes/unreal/rewind.md); complex collision on simulated Actors, a Landscape's holes, and a constraint's motors or one in a class that code spawns are not built.
-
-> **Partly built in Unreal** (Deterministic CharacterController): Walking, steps, slopes, jumping, falling, crouching and platforms that move, by a component with Unreal's names; pushing is not built.
-
 The match has a 3D physics of its own (the Box3D package): bodies that fall, collide, slide and are held by joints,
 the same on every machine, rolled back and replayed with the match, and checked every tick. You make its bodies and
 colliders with your engine's own tools, and your simulated code pushes them, asks the world what is where, and hears
@@ -66,20 +62,60 @@ from the body after each step.
 | Collision Presets: the Object Type and what it blocks | what meets what ([below](#layers)) |
 | A component that blocks no kind of object | a trigger |
 | A Physical Material's Friction, Restitution and Density | the shape's |
-| A mesh set to **Use Complex Collision As Simple** | its triangles, for scenery only |
+| A mesh set to **Use Complex Collision As Simple** | its triangles, on scenery and on a simulated Actor with no Purr Body |
+| A Landscape | the ground its collision has, its holes too |
 
 The build says what would be fallen through: a mesh that blocks and has no simple collision (Static Mesh Editor >
 Collision > Add Box Simplified Collision), and a Purr Body with no collision.
 
 In simulated code the Purr Body has Unreal's names: `AddImpulse`, `AddAngularImpulseInRadians` (both with `bVelChange`),
-`AddForce` and `AddTorqueInRadians` (for this tick: call them each tick they push), `SetPhysicsLinearVelocity`,
-`GetPhysicsLinearVelocity`, `GetMass`, `SetEnableGravity`, `SetLinearDamping`, `SetSimulatePhysics` (dynamic, or else
-kinematic), `WakeAllRigidBodies` and the rest. In a Blueprint they're nodes of the Purr Body. Units are Unreal's:
+`AddForce` and `AddTorqueInRadians` (for this tick: call them each tick they push; with `bAccelChange`, whatever it
+weighs), `SetPhysicsLinearVelocity`, `GetPhysicsLinearVelocity`, `GetMass`, `SetMassOverrideInKg`, `SetEnableGravity`,
+`SetLinearDamping`, `SetUseCCD`, `SetSimulatePhysics` (dynamic, or else kinematic), `WakeAllRigidBodies` and the rest;
+[a blast](#a-blast) has those that push at a point. In a Blueprint they're nodes of the Purr Body. Units are Unreal's:
 centimeters, kilograms, Z up. `Tick` can't ask a body its speed: keep it in a `UPROPERTY` from simulated code.
 
 `SetActorLocation` puts a dynamic body there. A kinematic one goes there over the physics step and pushes what is in its
 way, so a lift is a kinematic body whose method calls `AddActorWorldOffset`. `SetActorEnableCollision(false)` takes a
 body out of the match until it's true again: nothing meets it and no trace finds it.
+
+## A blast
+
+`AddRadialImpulse` pushes a body away from a blast, on what an overlap finds or on any body your code holds:
+
+```cpp
+UCLASS()
+class ABarrel : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere) float Strength = 60000;     // kilogram centimeters a second: 600 newton seconds
+	UPROPERTY(EditAnywhere) float Radius = 600;
+	UPROPERTY() bool bLit = false;
+
+	SIMULATE() void Explode()
+	{
+		if (!bLit) return;
+		TArray<ASimulatedActor*> Near;
+		Match::SphereOverlapActors(Near, GetActorLocation(), Radius, this);
+		for (ASimulatedActor* Each : Near)
+			if (UPurrBodyComponent* Hit = Each->FindComponentByClass<UPurrBodyComponent>())
+				Hit->AddRadialImpulse(GetActorLocation(), Radius, Strength, RIF_Linear);
+		Destroy();
+	}
+};
+```
+
+- `RIF_Linear` is weaker the farther the body's center of mass is, and `RIF_Constant` as strong everywhere in the
+  Radius; with `bVelChange` the Strength is a speed, whatever the body weighs. `AddRadialForce` does the same for this
+  tick, called each tick it pushes (a black hole is a Strength under 0).
+- `AddImpulseAtLocation(Impulse, Location)` and `AddForceAtLocation` push at a point of the level and turn the body about
+  its center of mass. `GetPhysicsLinearVelocityAtPoint(Point)` says how fast a point that turns with it goes.
+- `GetCenterOfMass()` is where its weight is centered. **Center Of Mass Offset** in the Purr Body's Details moves that, in
+  the Actor's own axes, and so does `SetCenterOfMass`: lower, and a car tips over less.
+- Each answers from the physics as the last step left it, and the method runs before the step: what it pushes moves in
+  this tick's step.
+- In a Blueprint they're nodes of the Purr Body, by the same names.
 
 ## Joints
 
@@ -107,8 +143,8 @@ public:
 };
 ```
 
-Joints are Unreal's **Physics Constraints**, placed in the level: a Physics Constraint Actor, or the component on any
-Actor. An end left empty is held to the world. What its limits leave free says what it is:
+Joints are Unreal's **Physics Constraints**: a Physics Constraint Actor of the level, or the component on any Actor, one your
+code spawns too. An end left empty is held to the world. What its limits leave free says what it is:
 
 | Free or limited | The joint |
 |---|---|
@@ -122,8 +158,46 @@ Actor. An end left empty is held to the world. What its limits leave free says w
 by both Actors, each with the `Other` (null for the world) and the `Force` and `Torque` it was held by. In a Blueprint it
 is **On Constraint Broken (Simulated)**.
 
-The match has no joint for other mixes (two swings that differ, a slide with a turn) and says so for each as it's
-built. A constraint's motors and soft limits do nothing yet, and one in a class your code spawns isn't made.
+**Motors** go as Unreal's do: a **Position Target** pulls by its **Strength** and a **Velocity Target** by its
+**Damping**, with a **Max Force** at the most (0 is no limit), on the axis the constraint leaves free. A door that opens
+itself is a hinge about Z (Swing 1 free, the rest locked) with its Angular Motor in **Twist and Swing**, Swing's Target
+Orientation on, and a yaw of 90 as the target.
+
+Simulated code holds things, drives them and lets go of them by the component's own functions, and so does a simulated
+graph by its nodes. `SetConstrainedComponents` holds two Actors as they are at that line, from where the constraint is:
+
+```cpp
+UCLASS()
+class AWinch : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UBoxComponent> Hook;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UPhysicsConstraintComponent> Rope;   // #include "PhysicsEngine/PhysicsConstraintComponent.h"
+	UPROPERTY() TObjectPtr<AChain> Load;
+
+	COMMAND(WithOwnership) void Grab()
+	{
+		if (!Load) return;
+		Rope->SetWorldLocation((GetActorLocation() + Load->GetActorLocation()) / 2);
+		Rope->SetConstrainedComponents(Cast<UPrimitiveComponent>(Load->GetRootComponent()), NAME_None, Hook, NAME_None);
+		Rope->SetLinearBreakable(true, 5000000);
+	}
+
+	COMMAND(WithOwnership) void Drop() { Rope->BreakConstraint(); }
+};
+```
+
+Limits (`SetAngularSwing1Limit(ACM_Limited, 45)`), motors (`SetAngularVelocityTarget`, `SetAngularDriveParams`) and what
+it breaks at change the same way, and `GetCurrentSwing1`, `GetConstraintForce` and `IsBroken` read it, with Unreal's
+numbers: `GetConstraintForce` is the force times a tick's length, where a threshold is the force itself. Before code
+drives a hinge it calls `SetAngularDriveMode(EAngularDriveMode::TwistAndSwing)`: Unreal's default, SLERP, turns only a ball
+joint, and the match says when a motor turns nothing. Read angles and forces in
+simulated code and keep in a `UPROPERTY` what your `Tick` shows: Unreal's own physics holds nothing on this machine, so its
+`OnConstraintBroken` never comes there either.
+
+The match has no joint for other mixes (two swings that differ, a slide with a turn) and says so for each. A soft limit is
+held as a hard one.
 
 ## Queries
 
@@ -302,8 +376,12 @@ For a movement of your own, derive from it and override `NextVelocity` or `Move`
 `Match::MoveCapsule(Motion, 45, 45)` takes the Actor's capsule as far along `Motion` as it can go, up steps of 45 cm and
 slopes of 45 degrees, and says what it met (`bFloor`, `bCeiling`, `bSide`).
 
-A character is a kinematic body: it stops what comes at it and pushes nothing by walking. Swimming, flying and root
-motion aren't there yet.
+It pushes the bodies it walks into and presses down on the one it stands on, as `ACharacter` does and by its settings
+(**Physics Interaction** in its Details: Push Force Factor, Initial Push Force Factor, Push Force Scaled To Mass, Mass,
+Standing Downward Force Scale). A crate of 40 kg goes ahead of it, one of 200 kg slows it down, and one too heavy for the
+force stays where it is. Untick **Enable Physics Interaction**, and it pushes nothing.
+
+Swimming, flying and root motion aren't there yet.
 
 ## Hitting what a player saw
 
@@ -380,10 +458,11 @@ public:
 - **Chaos doesn't move a simulated body**, so its materials' combine modes, its Raise Mass to Power and its sub-stepping
   aren't there. A body weighs its size times its density: an impulse copied from another project may need another number,
   the Purr Body's `Mass`, or `bVelChange`.
-- **Only scenery has a mesh's triangles.** A simulated Actor needs simple collision, as Unreal's simulated bodies do.
+- **An Actor with a Purr Body doesn't have a mesh's triangles.** It needs simple collision, as Unreal's simulated bodies do.
+  A simulated Actor with no Purr Body has them, and code may move it, but it doesn't carry what stands on it: a lift needs
+  simple collision.
 - **A mesh with both simple and complex collision is met by the simple one**, by traces too.
 - **Two triggers don't sense each other.**
 - **A trace starting inside a shape passes it by.**
 - **A body's collision is changed on its Purr Body**, for all its components at once, not on one component.
-- **Physics Constraints' motors and soft limits** aren't read, and a Landscape's holes and painted physical materials
-  aren't there.
+- **A Physics Constraint's soft limits** are hard ones, and the physical materials painted on a Landscape aren't there.

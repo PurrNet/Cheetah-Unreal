@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PURR_UNREAL_VERSION 20u
+#define PURR_UNREAL_VERSION 23u
 
 typedef struct purr_unreal_match purr_unreal_match;
 
@@ -43,6 +43,7 @@ typedef enum purr_unreal_log_kind {
     PURR_UNREAL_LOG_WARNING = 1, // Something another machine did
     PURR_UNREAL_LOG_ERROR = 2,   // Something went wrong
     PURR_UNREAL_LOG_NOTE = 3,    // A build came in. Never for the Output Log (AGENTS.md)
+    PURR_UNREAL_LOG_OVER = 4,    // ...and the match began again in it, for what the text says. Neither
 } purr_unreal_log_kind;
 typedef void (*purr_unreal_said)(void *user, purr_unreal_log_kind kind, const char *text, uint32_t size);
 
@@ -127,16 +128,17 @@ typedef struct purr_unreal_event {
     uint32_t size;
 } purr_unreal_event;
 
-// A value given to a command: plain bytes, a text's UTF-8, a list's `count` items side by side (`size` bytes each), or a
-// struct's `count` fields side by side as Unreal declares them (a struct in it by its own), each `parts[i]` bytes, which
-// the match lays out. A list of structs has `parts` too: its items' fields one item after another, `size` of them in all
+// A value given to a command: `size` plain bytes, a text's UTF-8, a list's `count` items side by side (`size` bytes each),
+// or a struct's `count` fields, `parts`, as Unreal declares them, those of the one it derives from first: the match puts
+// each where its own struct has it. A list of structs has its items in `parts`
 typedef enum purr_unreal_kind { PURR_UNREAL_PLAIN, PURR_UNREAL_TEXT, PURR_UNREAL_LIST, PURR_UNREAL_STRUCT } purr_unreal_kind;
-typedef struct purr_unreal_value {
+typedef struct purr_unreal_value purr_unreal_value;
+struct purr_unreal_value {
     purr_unreal_kind kind;
     const void *data;
     uint32_t size, count;
-    const uint32_t *parts; // A struct's
-} purr_unreal_value;
+    const purr_unreal_value *parts;
+};
 
 // A field of the player's input, by its name
 typedef struct purr_unreal_named {
@@ -165,6 +167,7 @@ typedef struct purr_unreal_travel {
 typedef enum purr_unreal_ask {
     PURR_UNREAL_OPEN, PURR_UNREAL_CLOSE, PURR_UNREAL_JOIN, PURR_UNREAL_LEAVE, PURR_UNREAL_CONNECT,
     PURR_UNREAL_KICK, PURR_UNREAL_KICK_ALL, PURR_UNREAL_BAN, PURR_UNREAL_UNBAN, PURR_UNREAL_END, // Of the match this machine runs
+    PURR_UNREAL_START, // One of this machine's own, as the first was
 } purr_unreal_ask;
 
 typedef bool (*purr_unreal_file)(void *user, const char *name, const uint8_t *data, uint64_t size);
@@ -174,8 +177,9 @@ typedef struct purr_unreal_api {
 
     // Starts the game `folder` has the build of (UTF-8), one at a time a process. NULL, and `why` says what to do. With
     // `consensus`, the matches it opens and the codes it joins by are Consensus rooms', opened in PurrLay's `region`, ""
-    // for the one that answers first (notes/standalone-consensus.md)
-    purr_unreal_match *(*open)(const char *folder, const char *project_key, bool consensus, const char *region, char *why, uint32_t capacity);
+    // for the one that answers first (notes/standalone-consensus.md). `room`: the code the rooms it opens have, "" for a new
+    // one each time. In Consensus, where that room is there already, opening is joining it
+    purr_unreal_match *(*open)(const char *folder, const char *project_key, bool consensus, const char *region, const char *room, char *why, uint32_t capacity);
     void (*close)(purr_unreal_match *match);
 
     // The bit of a key in purr_unreal_input.keys, by its name in purr/devices.h (`w`, `digit1`, `leftShift`): -1 for none
@@ -193,27 +197,29 @@ typedef struct purr_unreal_api {
     void (*status)(const purr_unreal_match *match, purr_unreal_status *out);
     void (*log)(purr_unreal_match *match, purr_unreal_said said, void *user);
     // The players in the match the last frame showed, by number, the lowest first: how many, and the first `room` of them
-    uint32_t (*players)(const purr_unreal_match *match, uint32_t *numbers, uint32_t room);
+    uint32_t (*players)(purr_unreal_match *match, uint32_t *numbers, uint32_t room);
 
-    // What the last frame showed. A row is an entity's place in it, until the next frame
+    // What the last frame showed. A row is an entity's place in it, until the next frame, as is all that's handed out.
+    // Once what's shown was said (`follow`), a frame brings what was asked for by now alone: a component first read since is
+    // found in this frame too, and an event's first is one of the frame after `type` named it
     uint32_t (*entity_count)(const purr_unreal_match *match);
     bool (*entity)(const purr_unreal_match *match, uint32_t row, purr_unreal_entity *out);
 
     // A prefab's name, by its number from 0, NULL after the last. A Prefab's value is that number and one, 0 for none
     const char *(*prefab)(const purr_unreal_match *match, uint32_t index);
 
-    bool (*has)(const purr_unreal_match *match, uint32_t row, const char *component);
+    bool (*has)(purr_unreal_match *match, uint32_t row, const char *component);
     // A component's field, as the game lays it out: its bytes into `out`, which has to be of the field's size. False
     // where the entity hasn't the component, the component hasn't the field, or the size isn't its
-    bool (*read)(const purr_unreal_match *match, uint32_t row, const char *component, const char *field, void *out,
+    bool (*read)(purr_unreal_match *match, uint32_t row, const char *component, const char *field, void *out,
                  uint32_t size);
 
     // For showing a class's Actors. A type by its name, PURR_UNREAL_NONE where the game has none, the same while `build`
     // says the same. What this machine alone has of a component is a type of its own: `Animator.Animated.local`
     uint64_t (*build)(const purr_unreal_match *match);
-    uint32_t (*type)(const purr_unreal_match *match, const char *name);
+    uint32_t (*type)(purr_unreal_match *match, const char *name);
     bool (*field)(const purr_unreal_match *match, uint32_t type, const char *name, purr_unreal_field *out);
-    bool (*rows)(const purr_unreal_match *match, uint32_t component, purr_unreal_rows *out);
+    bool (*rows)(purr_unreal_match *match, uint32_t component, purr_unreal_rows *out);
     // An entity's row, by which it is: PURR_UNREAL_NONE where the last frame didn't show it. And its place: false where it
     // has none
     uint32_t (*find)(purr_unreal_match *match, uint64_t birth, uint64_t lineage);
@@ -291,6 +297,15 @@ typedef struct purr_unreal_api {
     bool (*consensus_unregistered)(purr_unreal_match *match, uint8_t simulation[32], uint32_t *players);
     void (*consensus_registered)(purr_unreal_match *match, const char *why);
 
+    // The host's edits in every editor of its match, for a match an editor plays (notes/shared-play.md): on as `machine`'s,
+    // with what its person answered before, and off by NULL. `share_next` tells a purr_share_event at a time, 0 for none,
+    // its bytes until the next call, and `share_say` answers with a purr_share_word: purr/share.h says what each is.
+    // `builds_from`: the folder that newer builds are taken from, NULL for the one the match was opened with
+    void (*share)(purr_unreal_match *match, const char *machine, uint32_t answer);
+    uint32_t (*share_next)(purr_unreal_match *match, const uint8_t **bytes, uint32_t *size);
+    bool (*share_say)(purr_unreal_match *match, uint32_t word, const void *bytes, uint32_t size);
+    void (*builds_from)(purr_unreal_match *match, const char *folder);
+
     // What fetching purr needs (unreal/Purr/Source/PurrEditor), with no match: a SHA-256, and a zip's files, each given
     // whole to `each` (a false of its own stops). Nothing is given where any file's name would land outside the folder
     // it's unpacked in. False, and `why` says what's wrong
@@ -301,7 +316,7 @@ typedef struct purr_unreal_api {
 } purr_unreal_api;
 
 // A field across every row, borrowed until the next frame. Its first value may be unaligned.
-static inline bool purr_unreal_column(const purr_unreal_api *api, const purr_unreal_match *match,
+static inline bool purr_unreal_column(const purr_unreal_api *api, purr_unreal_match *match,
                                       const char *component, const char *field, uint32_t size,
                                       purr_unreal_rows *out)
 {

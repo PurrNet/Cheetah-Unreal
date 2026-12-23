@@ -22,6 +22,7 @@ struct FPurrSpan
 {
 	FString Text;
 	FPurrPlace Place;
+	FString Tip; // Empty: where the place is
 };
 
 /** The names and lines of the match's Purr as the project's own, by what the last build left beside it (notes/unreal/schedule-window.md). */

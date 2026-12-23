@@ -36,8 +36,8 @@ private:
 		bool bHeld = false;  // At any time since the last tick, so none is lost
 		bool bWarned = false;
 	};
-	void Renew(const purr_unreal_api& Api, const purr_unreal_match* Match); // Another build has its fields elsewhere
-	void Learn(const purr_unreal_api& Api, const purr_unreal_match* Match);
+	void Renew(const purr_unreal_api& Api, purr_unreal_match* Match); // Another build has its fields elsewhere
+	void Learn(const purr_unreal_api& Api, purr_unreal_match* Match);
 	const UInputAction* AssetOf(FAction& Action, UWorld* World);
 
 	struct FSentCamera // The Purr's PurrCameraSent, which every input carries (notes/player-camera.md)

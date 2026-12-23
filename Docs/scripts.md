@@ -2,8 +2,6 @@
 
 # Simulated scripts
 
-> **Partly built in Unreal** (Batch reads for entities without host objects): The approved C++ field calls are implemented; they have no Blueprint nodes.
-
 A script is part of the match when it is a class that derives from `ASimulatedActor`. Every machine runs the match's code the same way, on
 the same ticks, with the same values: it is predicted, rolled back and checked every tick. Every other script (a HUD,
 a camera, a sound) stays a plain script and runs on this machine alone.
@@ -43,7 +41,9 @@ public:
 Derive from `ASimulatedActor` in place of `AActor`, or from `USimulatedComponent` in place of `UActorComponent` for a part
 several Actors share. Place the Actor in a level, spawn it from the match's code, or make a Blueprint of it for its mesh
 and its values. A Blueprint can derive from **Simulated Actor** itself, with no C++: its **Simulated Tick** and other
-simulated events run in the match, and every other graph is this machine's.
+simulated events run in the match, and every other graph is this machine's. Its variables may be of Structures and
+Enumerations you made in the editor. What only Unreal has of one, as its texture or its sound, stays on this machine:
+read it in **Event Tick** or a **(Local)** event.
 
 The examples on these pages are headers with each method's body in the class, to read in one place. In your project a body
 can go in the `.cpp` as usual. A header starts with its includes and ends them with its own generated one:
@@ -134,10 +134,11 @@ A method nothing in the match calls is plain C++, this machine's. A method of a 
 ## The types a field may have
 
 - Numbers (`int32`, `float`, `uint8`, ...), `bool`, `FString` (see [Text](text.md)) and enums (`UENUM()`).
-- `FVector`, `FVector2D`, `FRotator`, `FQuat`, `FIntVector` and `FLinearColor`, with their usual methods, and `FMath`'s
-  functions. A `FVector` is rounded to 32-bit floats as it's kept in the match.
+- `FVector`, `FVector2D`, `FRotator`, `FQuat`, `FIntVector`, `FLinearColor` and `FColor`, with their usual methods, and
+  `FMath`'s functions. A `FVector` is rounded to 32-bit floats as it's kept in the match.
 - `FPlayerID`, a player of the match (see [Spawning](spawning.md)).
-- Another simulated Actor or component by a pointer, and a class to spawn by `TSubclassOf`.
+- Another simulated Actor or component by a pointer, a class to spawn by `TSubclassOf`, and a data asset (see
+  [Read-only data assets](scriptable-objects.md)).
 - `TArray`, `TMap` and `TSet` of those (see [Collections](collections.md)).
 - Your own `USTRUCT()`s, kept as values.
 - `FMatchTask`, a method that waits, to stop it or wait for it (see [Coroutines](coroutines.md)).
@@ -200,5 +201,9 @@ Match->Read<FVector3f>("AShip", "Heading", [&](const auto& Rows)
 	for (int32 I = 0; I < Rows.Num(); ++I) WriteInstance(I, Rows[I]);
 });
 ```
+
+In a Blueprint, **Copy Match Field** does it: choose the Class and the Field in its Details, a variable of the class (or of
+a Component it has) or its Actor Location, Rotation or Transform. Values is an array for a Niagara system or an instanced
+mesh, and two nodes of one class give their values in the same order.
 
 A line the match can't run is refused before Play, at its line, with what to write instead.
