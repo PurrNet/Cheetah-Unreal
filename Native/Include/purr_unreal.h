@@ -11,7 +11,12 @@
 extern "C" {
 #endif
 
-#define PURR_UNREAL_VERSION 24u
+// The table below as it's written by hand: one more whenever that changes. What tools/embed_api.mjs writes of it changes
+// with the embed's own number, so the whole's version has both
+#define PURR_UNREAL_TABLE 26u
+// <embed_api version>
+#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 59u)
+// </embed_api>
 
 typedef struct purr_unreal_match purr_unreal_match;
 
@@ -253,17 +258,26 @@ typedef struct purr_unreal_api {
     // Writes a field of one of the game's local singletons, which its next ticks read. False where it has no such field
     bool (*local)(purr_unreal_match *match, uint32_t type, uint32_t offset, const void *value, uint32_t size);
 
-    // A debugger's, as purr/embed.h has each: keep seconds of ticks (0 for none), then pause or go on, step, show a tick
-    // kept and go on from it. A recording's bytes hold until the next call
-    void (*travel)(const purr_unreal_match *match, purr_unreal_travel *out);
+    // purr/embed.h's calls that take and give plain values, passed on as they are: what each does is said there
+    // <embed_api fields>
     void (*keep)(purr_unreal_match *match, float seconds);
     bool (*pause)(purr_unreal_match *match, bool paused);
     bool (*step)(purr_unreal_match *match);
     bool (*show)(purr_unreal_match *match, uint32_t tick);
     bool (*go_on)(purr_unreal_match *match);
+    void (*replay_end)(purr_unreal_match *match);
+    void (*profile)(purr_unreal_match *match, bool on);
+    void (*desync_check)(purr_unreal_match *match, bool on);
+    void (*correction_smoothing)(purr_unreal_match *match, float scale);
+    void (*consensus_registers)(purr_unreal_match *match, bool registers);
+    bool (*proof_wanted)(purr_unreal_match *match);
+    // </embed_api>
+
+    // A debugger's, as purr/embed.h has each: keep seconds of ticks (0 for none), then pause or go on, step, show a tick
+    // kept and go on from it, and end a replay (above). A recording's bytes hold until the next call
+    void (*travel)(const purr_unreal_match *match, purr_unreal_travel *out);
     const uint8_t *(*recording)(purr_unreal_match *match, uint32_t *size);
     bool (*replay)(purr_unreal_match *match, const uint8_t *data, uint32_t size);
-    void (*replay_end)(purr_unreal_match *match);
     // The match saved, on the machine that runs its server, its bytes until the next call, and a match begun again from
     // those. NULL or false where it can't be. `said` has why, or what was saved or loaded and what of it was dropped
     const uint8_t *(*checkpoint_save)(purr_unreal_match *match, uint32_t *size, char *said, uint32_t capacity);
@@ -271,19 +285,14 @@ typedef struct purr_unreal_api {
     // Changes a field of the match, on the machine that runs its server: its bytes, then its text or list
     bool (*change)(purr_unreal_match *match, uint32_t type, uint32_t offset, uint64_t birth, uint64_t lineage, const void *value, uint32_t size);
 
-    // Each tick made again, and one that comes out otherwise logged as an error (notes/desync.md). Off at first
-    void (*desync_check)(purr_unreal_match *match, bool on);
-
     // Where the match's time goes, as purr/embed.h has it: timed while it's on, off at first. The bytes are laid out as
     // purr_embed_profile_of says, hold until the next call, and are NULL before the first frame
-    void (*profile)(purr_unreal_match *match, bool on);
     const uint8_t *(*profile_of)(purr_unreal_match *match, uint32_t *size);
 
     // Who may join, where the game has a check of its own, as purr/embed.h has it ("Who the players are"): on, both are
     // asked for after each frame. A proof's bytes hold until the next call. An answer with no account turns the player
     // away with `message`
     void (*authenticates)(purr_unreal_match *match, bool on);
-    bool (*proof_wanted)(purr_unreal_match *match);
     void (*prove)(purr_unreal_match *match, const void *proof, uint32_t size);
     void (*prove_failed)(purr_unreal_match *match, const char *message);
     bool (*check_next)(purr_unreal_match *match, uint64_t *id, const uint8_t **proof, uint32_t *size);
@@ -293,7 +302,6 @@ typedef struct purr_unreal_api {
     // editor signed in to the project can: then `unregistered` is true every frame that a room waits for this build,
     // with its simulation's ID and its most players, until `registered` says how that went: NULL or "" for done, or
     // why it couldn't be, which the game hears
-    void (*consensus_registers)(purr_unreal_match *match, bool registers);
     bool (*consensus_unregistered)(purr_unreal_match *match, uint8_t simulation[32], uint32_t *players);
     void (*consensus_registered)(purr_unreal_match *match, const char *why);
 

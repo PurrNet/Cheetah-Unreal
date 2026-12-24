@@ -91,7 +91,7 @@ namespace
 
 	// The packaged game's Consensus rooms take its match once the project has it. A warning, not a failed package: the game
 	// may open no room at all
-	void Register(const FString& Name, const FString& Built, const FString& System)
+	void Register(const FString& Name, const FString& Work, const FString& System)
 	{
 		const UPurrSettings* Settings = GetDefault<UPurrSettings>();
 		const FString Project = Settings->ProjectKey.TrimStartAndEnd();
@@ -104,10 +104,15 @@ namespace
 			UE_LOG(LogPurr, Warning, TEXT("The match of %s has no PurrNet project, so Open and Join will be refused in this packaged game: rooms without one work in the editor only. Set Project Settings > Plugins > PurrNet Cheetah > Project Key to a free project's public key from purrnet.dev and package again. If the game doesn't use Consensus, set Hosting Mode there to Player Hosted."), *Name);
 			return;
 		}
-		const FString Why = FPurrConsensus::RegisterPackaged(Project, Built, System);
+		FPurrReplayOffer Offer;
+		FString Why = FPurrConsensus::RegisterPackaged(Project, Work / TEXT("Built"), System, Offer);
 		if (!Why.IsEmpty())
 		{
 			UE_LOG(LogPurr, Warning, TEXT("The match of %s isn't registered for Consensus, so Open will be refused in this packaged game. %s If the game doesn't use Consensus, set Project Settings > Plugins > PurrNet Cheetah > Hosting Mode to Player Hosted."), *Name, *Why);
+		}
+		else if (!Offer.Token.IsEmpty() && !(Why = FPurrConsensus::SendReplay(Offer, Work / TEXT("Source"), Work / TEXT("replay.prw"))).IsEmpty())
+		{
+			UE_LOG(LogPurr, Warning, TEXT("Consensus matches of %s can be played, but not watched on purrnet.dev yet: %s Package the game again to send the replay file."), *Name, *Why);
 		}
 	}
 
@@ -145,7 +150,7 @@ namespace
 			{
 				if (HasLevels(Name, Work / TEXT("Built"), Levels) && Stage(Work / TEXT("Built"), UPurrMatch::StagedFolder() / Key, End))
 				{
-					Register(Name, Work / TEXT("Built"), System);
+					Register(Name, Work, System);
 				}
 			}
 			else

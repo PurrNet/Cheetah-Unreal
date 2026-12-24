@@ -144,7 +144,8 @@ Use an `FVector`, an `FVector2D` or a `float` for `Position`, and an `FQuat` for
 Rotations take the shorter arc. A field's name alone has no effect.
 
 When a prediction is wrong, the match corrects immediately. The next frame keeps the hook where you saw it
-and eases out the difference. Every 75 ms the remaining error halves. New motion still shows up as usual.
+and eases out the difference. How long that takes follows the connection: half the error is gone in about 0.7 of the time
+your machine runs ahead of the server, so some 30 ms at a ping of 10, and never more than 75 ms. New motion still shows up as usual.
 Read the marked fields directly each frame. Adding another smoothing step would make the hook lag.
 Unmarked floating-point fields still blend between ticks but can jump on a correction.
 
@@ -154,6 +155,18 @@ also track a local offset like the crane tip.
 
 For a teleport, call `TeleportTo(GetActorLocation(), GetActorRotation())` in the match to clear the error and show the new
 pose immediately.
+
+## Make corrections softer or sharper
+
+The **correction smoothing** says how softly an object moves to its right place after a wrong prediction: `1`, the default,
+adapts to the player's ping, `2` takes twice as long and `0` jumps at once. It covers everything the simulation smooths and
+changes only what this machine shows, so each player can have their own.
+
+```cpp
+GetGameInstance()->GetSubsystem<UPurrMatch>()->SetCorrectionSmoothing(0.5f); // a Blueprint node too
+```
+
+The value it starts with is **Project Settings > Plugins > PurrNet Cheetah > Correction Smoothing**.
 
 ## Reacting when a field changes
 

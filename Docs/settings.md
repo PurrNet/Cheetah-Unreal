@@ -22,9 +22,10 @@ the one every player uses.
 | **Max Players** | Max players | `4` |
 | **Host Migration** | Host migration. It works with **Hosting Mode** at **Player Hosted** | off |
 | **Max Rewind** | Max rewind, in seconds | `0` |
+| **Correction Smoothing** | How softly Actors move to their right place after a wrong prediction ([Softer or sharper corrections](views.md#make-corrections-softer-or-sharper)) | `1` |
 | **Unreal Collision** | Simulated Actors keep Unreal's own collision, beside the match's. Turn it off for a crowd that moves ([Unreal's own collision](physics.md#unreals-own-collision)) | on |
 | **Authenticator** | Who may join: your `UMatchAuthenticator` class | anyone can join |
 | **Desync Check** | Runs each tick again to find what doesn't agree ([the desync check](testing.md#find-what-doesnt-agree-the-desync-check)) | off |
 
-**Unreal Collision** and **Desync Check** are each machine's own: players can differ in them. Clients keep up by rollback: a
+**Correction Smoothing**, **Unreal Collision** and **Desync Check** are each machine's own: players can differ in them. Clients keep up by rollback: a
 client guesses others' inputs and runs ticks again when a guess was wrong.

@@ -261,6 +261,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
 	bool IsServer() const;
 
+	/** How softly Actors move to their right place after a wrong prediction. 1 adapts to the player's ping, 2 takes twice as long, 0 jumps at once. Changes only what this machine shows. Starts as Project Settings > Plugins > PurrNet Cheetah > Correction Smoothing. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
+	void SetCorrectionSmoothing(float Smoothing);
+
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
+	float GetCorrectionSmoothing() const;
+
 	/** Turns the desync check on or off for this match: Project Settings > Plugins > PurrNet Cheetah > Desync Check says what it does, and starts every match with it. Does nothing in a Shipping game. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Debug")
 	void SetDesyncCheck(bool bOn);
@@ -381,6 +388,9 @@ public:
 #endif
 	/** How long every match keeps its ticks from its start. The editor sets it. */
 	static float KeepSeconds;
+
+	// What SetCorrectionSmoothing was last given, which later matches of this subsystem start with too
+	TOptional<float> CorrectionSmoothing;
 
 	/** Whether matches time their systems and views: the editor's Profiler window sets it (notes/unreal/profiler-window.md). */
 	static bool bProfiled;

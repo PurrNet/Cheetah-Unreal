@@ -6,6 +6,15 @@ In a Consensus room, **every player is a client**. The relay runs the clock and 
 same set of inputs for everyone. Each machine predicts its own actions, then corrects its simulation if
 the agreed inputs differ. The person who created the room can leave and everyone else can keep playing.
 
+## Watch a match again
+
+purrnet.dev can play a room's match again, on your project's **Relay** page. It needs the simulation of the build that was
+played, which is sent for you when you make a build with your project linked: the match's code and the data it reads,
+never your art, view code or source files. One build for any platform is enough. A match you play while developing can't
+be watched until you make a build of the same simulation.
+
+If the file can't be sent, a warning says why, and your build is still made. Build again to send it.
+
 ## What a room takes
 
 - 2 to 64 players, at 1 to 120 ticks a second.

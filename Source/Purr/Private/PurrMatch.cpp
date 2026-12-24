@@ -114,6 +114,7 @@ bool UPurrMatch::Start(const FString& Folder)
 		KeepTicks(KeepSeconds);
 	}
 	SetDesyncCheck(GetDefault<UPurrSettings>()->bDesyncCheck);
+	Native().correction_smoothing(Match, GetCorrectionSmoothing());
 	bChecksJoins = !GetDefault<UPurrSettings>()->Authenticator.IsNull();
 	if (bChecksJoins)
 	{
@@ -309,6 +310,20 @@ void UPurrMatch::Answer(uint64 Player, const FString& Account, const FString& Me
 	}
 	const FTCHARToUTF8 Bytes(*Account, Account.Len());
 	Native().check_answer(Match, Player, Account.IsEmpty() ? nullptr : Bytes.Get(), uint32(Bytes.Length()), TCHAR_TO_UTF8(*Message));
+}
+
+void UPurrMatch::SetCorrectionSmoothing(float Smoothing)
+{
+	CorrectionSmoothing = Smoothing;
+	if (Match)
+	{
+		Native().correction_smoothing(Match, Smoothing);
+	}
+}
+
+float UPurrMatch::GetCorrectionSmoothing() const
+{
+	return CorrectionSmoothing.Get(GetDefault<UPurrSettings>()->CorrectionSmoothing);
 }
 
 void UPurrMatch::SetDesyncCheck(bool bOn)

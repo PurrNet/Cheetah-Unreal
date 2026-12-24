@@ -154,7 +154,8 @@ It isn't simulated code, so it isn't part of the match: it runs on this machine 
 The same works between two computers anywhere: the room is on PurrNet's relay, so nobody opens a port. Both machines
 need the same build of the game. A Join from another is refused with a sentence that says so.
 
-**To play with friends**, package the game (**Platforms > Windows > Package Project**), zip the folder and send it: everybody
+**To play with friends**, first set **Project Settings > Maps & Modes > Game Default Map** to the level you saved: a packaged
+game opens that one. Then package the game (**Platforms > Windows > Package Project**), zip the folder and send it: everybody
 needs that same build. To try it with no account, set **Project Settings > Plugins > PurrNet Cheetah > Hosting Mode** to **Player
 Hosted** before you package. Rooms that nobody hosts need a free PurrNet project in a packaged game:
 [Where a match is played](network.md#rooms-on-purrnets-relay) has the steps.
