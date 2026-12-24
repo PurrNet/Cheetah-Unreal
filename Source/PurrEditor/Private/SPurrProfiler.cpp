@@ -24,6 +24,7 @@ const FName SPurrProfiler::Tab = "PurrProfiler";
 namespace
 {
 	constexpr double ReadEvery = 0.25, KeptSeconds = 16;
+	constexpr int32 PausedReads = 2; // So many with no tick are a pause
 	constexpr float ColumnWidth = 82;
 
 	/** Milliseconds, as precise as they are small. */
@@ -86,7 +87,7 @@ void SPurrProfiler::Construct(const FArguments&)
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
-				SNew(SCheckBox).ToolTipText(LOCTEXT("RecordTip", "Times each system and view of the match."))
+				SNew(SCheckBox).ToolTipText(LOCTEXT("RecordTip", "Times each system and view of the match. Turn it off to hold the numbers still while the game goes on."))
 				.IsChecked_Lambda([] { return GetDefault<UPurrEditorSettings>()->bRecordProfile ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 				.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
 				{
@@ -114,6 +115,10 @@ void SPurrProfiler::Construct(const FArguments&)
 				+ SSegmentedControl<int32>::Slot(1).Text(LOCTEXT("Second", "Last second"))
 				+ SSegmentedControl<int32>::Slot(5).Text(LOCTEXT("Five", "Last 5 seconds"))
 				+ SSegmentedControl<int32>::Slot(0).Text(LOCTEXT("Since", "Since cleared"))
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0)
+			[
+				SNew(STextBlock).TextStyle(FAppStyle::Get(), "SmallText").Text_Lambda([this] { return State(); }).Visibility(Seen([this] { return bShows; }))
 			]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
@@ -278,22 +283,48 @@ void SPurrProfiler::Follow()
 	const UGameInstance* Game = World ? World->GetGameInstance() : nullptr;
 	UPurrMatch* Plays = Game ? Game->GetSubsystem<UPurrMatch>() : nullptr;
 	Plays = Plays && Plays->IsRunning() ? Plays : nullptr;
-	if (Match.Get() != Plays || !Plays || !bRecord)
+	if (Plays && Match.Get() != Plays) // The last match's numbers stay until another one's come
 	{
 		Match = Plays;
 		History.Reset();
 		Cleared.Reset();
+		Still = 0;
 		bShows = false;
 	}
-	if (!Plays || !bRecord || (History.Num() && FPlatformTime::Seconds() - History.Last()->At < ReadEvery))
+	if (!Plays || !bRecord || World->bDebugPauseExecution)
+	{
+		SeenAt = 0;
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	Clock += SeenAt > 0 ? Now - SeenAt : 0;
+	SeenAt = Now;
+	if (History.Num() && Clock - ReadAt < ReadEvery)
 	{
 		return;
 	}
+	ReadAt = Clock;
 	const TSharedRef<FPurrProfile> Read = MakeShared<FPurrProfile>();
 	if (!Plays->ReadProfile(*Read))
 	{
 		return;
 	}
+	if (History.Num() && Read->Ticks == TicksRead) // Not kept: a pause pushes nothing out, and its time isn't the ticks'
+	{
+		if (++Still == PausedReads && History.Num() > 2) // The read it began in has some of its time
+		{
+			History.Pop();
+			Show();
+		}
+		return;
+	}
+	TicksRead = Read->Ticks;
+	if (History.Num() && Still >= PausedReads)
+	{
+		ReadAt = Clock = History.Last()->At + ReadEvery;
+	}
+	Still = 0;
+	Read->At = Clock;
 	if (History.Num() && Read->Ticks < History.Last()->Ticks) // Another match, begun in the same game
 	{
 		History.Reset();
@@ -309,6 +340,15 @@ void SPurrProfiler::Follow()
 	Show();
 }
 
+// Which numbers these are, where they aren't the match's as it runs
+FText SPurrProfiler::State() const
+{
+	const UWorld* World = GEditor ? GEditor->PlayWorld.Get() : nullptr;
+	return !World || !Match.IsValid() || !Match->IsRunning() ? LOCTEXT("LastPlay", "Last Play")
+		: !GetDefault<UPurrEditorSettings>()->bRecordProfile ? LOCTEXT("RecordOff", "Record is off")
+		: World->bDebugPauseExecution || Still >= PausedReads ? LOCTEXT("Paused", "Paused") : FText();
+}
+
 void SPurrProfiler::Show()
 {
 	const FPurrProfile* Then = Before();
@@ -320,10 +360,11 @@ void SPurrProfiler::Show()
 	const FPurrProfile& Now = *History.Last();
 	const double Took = Now.At - Then->At, Ran = double(Now.Ticks - Then->Ticks), Of = FMath::Max(Ran, 1.0);
 	const double InSystems = Now.SystemsMs - Then->SystemsMs, InRest = Now.AfterMs - Then->AfterMs;
-	Ticks = Ran == 0 ? LOCTEXT("NoTick", "No tick ran.") : FText::FromString(FString::Printf(TEXT("%.0f ticks a second, %s a tick: systems %s, then %s for adds, removes, handlers and tasks"),
-		Ran / Took, *Ms((InSystems + InRest) / Of), *Ms(InSystems / Of), *Ms(InRest / Of)));
+	// A client's rollbacks are among the ticks, and said apart: the rest are as many a second as the match's rate
 	const double Reran = double(Now.TicksAgain) - double(Then->TicksAgain), InThose = Now.AgainMs - Then->AgainMs;
-	Again = Reran <= 0 ? FText() : FText::FromString(FString::Printf(TEXT("Predicted again after corrections: %.0f ticks a second, %s each, %s a second"), Reran / Took, *Ms(InThose / Reran), *Ms(InThose / Took)));
+	Ticks = Ran == 0 ? LOCTEXT("NoTick", "No tick ran.") : FText::FromString(FString::Printf(TEXT("%.0f ticks a second, %s a tick: systems %s, then %s for adds, removes, handlers and tasks"),
+		(Ran - Reran) / Took, *Ms((InSystems + InRest) / Of), *Ms(InSystems / Of), *Ms(InRest / Of)));
+	Again = Reran <= 0 ? FText() : FText::FromString(FString::Printf(TEXT("Run again after corrections: %.0f more ticks a second, %s each. All ticks take %s a second"), Reran / Took, *Ms(InThose / Reran), *Ms((InSystems + InRest) / Took)));
 	const double Frames = FMath::Max(double(Now.Frames - Then->Frames), 1.0);
 	Frame = FText::FromString(FString::Printf(TEXT("In Unreal's frame: the match %s, updating Actors %s"), *Ms((Now.FrameMs - Then->FrameMs) / Frames), *Ms((Now.ShowMs - Then->ShowMs) / Frames)));
 	Bars.Reset();

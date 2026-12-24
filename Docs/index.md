@@ -25,7 +25,7 @@ joining. Then read [Simulated scripts](scripts.md).
 | [Spawning, owners and finding objects](spawning.md) | An object for each player, removing it, owners and players, finding objects, parents, teleporting |
 | [Commands and ownership](commands.md) | Buttons and menus that change the match, and who may send them |
 | [Events](events.md) | Events between objects, the built-in ones, and handlers on this machine |
-| [What only this machine shows](views.md) | Animation, sound and UI beside the match, never in it |
+| [What only this machine shows](views.md) | Animation, sound, UI, and showing or hiding an object, beside the match and never in it |
 | [Effects](effects.md) | Particles and sounds made on each machine once the tick has run |
 | [Simulated classes under other classes](inheritance.md) | Abstract and virtual classes, overrides, finding every one of a base |
 | [The match clock, pausing and slow motion](time-scale.md) | The match's time, and pausing it on every machine |

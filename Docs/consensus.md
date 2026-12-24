@@ -20,4 +20,14 @@ the agreed inputs differ. The person who created the room can leave and everyone
 
 A game that asks for more hears which limit it met when it opens a room.
 
-While you're in a room, a change you save waits until you leave it. The match you're in plays on.
+## Change the code while you play
+
+Save simulated code in the editor while a room plays on, and the change goes into the match. Alone in a room it's in at
+once. With others, it's sent to them ([Shared Play](shared-play.md)): each is asked once, and it goes in for everyone at
+the same moment, as soon as each machine has built it. Until then the match plays on with the old code, and after ten
+seconds the console says who is missing the change.
+
+A new field or asset isn't sent. It goes in once everyone has it, for example from the same commit.
+
+After a change, joining the room takes the code it runs now. Someone with the older code is told so, and can join once
+they have the change. A built game never changes code.

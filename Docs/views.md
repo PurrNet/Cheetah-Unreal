@@ -67,6 +67,46 @@ public:
 - **A member with no `UPROPERTY`** is this machine's: never sent, rolled back or checked. Only this machine's code reads and
   writes it.
 
+## Show or hide an object
+
+Keep a field of the match that says which object is seen, and set both from it in a `Tick`:
+
+```cpp
+UCLASS()
+class ARacket : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY() bool bRaised = false;                                 // the match's
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Up;   // two components, one for each pose
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Down;
+
+	ARacket()
+	{
+		Up = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Up"));
+		Up->SetupAttachment(RootComponent);
+		Down = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Down"));
+		Down->SetupAttachment(RootComponent);
+	}
+
+	COMMAND(WithOwnership) void Lift(bool bUp) { bRaised = bUp; }
+
+	virtual void Tick(float DeltaSeconds) override                    // this machine, every frame
+	{
+		Super::Tick(DeltaSeconds);
+		Up->SetVisibility(bRaised);
+		Down->SetVisibility(!bRaised);
+	}
+};
+```
+
+Every frame shows the field as it is now: from this machine's first frame, for a player who joins later, and after a
+prediction the server didn't agree with. Code that runs once, when the field changes, misses all three. Keep that for what
+plays once, such as a sound.
+
+This only shows and hides. When another object has to feel it (a collider that should stop touching, simulated code that
+should stop), it's the match's to change, in your simulated code.
+
 ## Smooth corrections on a model you place yourself
 
 The simulation already smooths prediction errors on the position and rotation of simulated transforms and physics

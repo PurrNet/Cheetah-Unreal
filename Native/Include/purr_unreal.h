@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PURR_UNREAL_VERSION 23u
+#define PURR_UNREAL_VERSION 24u
 
 typedef struct purr_unreal_match purr_unreal_match;
 
@@ -297,7 +297,7 @@ typedef struct purr_unreal_api {
     bool (*consensus_unregistered)(purr_unreal_match *match, uint8_t simulation[32], uint32_t *players);
     void (*consensus_registered)(purr_unreal_match *match, const char *why);
 
-    // The host's edits in every editor of its match, for a match an editor plays (notes/shared-play.md): on as `machine`'s,
+    // Edits in every editor of a match, its host's or in a Consensus room every player's, for a match an editor plays (notes/shared-play.md): on as `machine`'s,
     // with what its person answered before, and off by NULL. `share_next` tells a purr_share_event at a time, 0 for none,
     // its bytes until the next call, and `share_say` answers with a purr_share_word: purr/share.h says what each is.
     // `builds_from`: the folder that newer builds are taken from, NULL for the one the match was opened with
@@ -311,6 +311,10 @@ typedef struct purr_unreal_api {
     // it's unpacked in. False, and `why` says what's wrong
     void (*sha256)(const void *data, uint64_t size, uint8_t out[32]);
     bool (*unpack)(const uint8_t *zip, uint64_t size, purr_unreal_file each, void *user, char *why, uint32_t capacity);
+    // `theirs` with what `mine` changed of `base` in it, by line, given whole to `each` under the name "merged". False:
+    // both changed the same lines, where it has mine.
+    bool (*merge)(const uint8_t *base, uint64_t base_size, const uint8_t *mine, uint64_t mine_size, const uint8_t *theirs,
+                  uint64_t theirs_size, purr_unreal_file each, void *user);
     // Null when the host was built without development tools. Borrow the answer until the next call.
     const char *(*console)(purr_unreal_match *match, const char *line, uint32_t mode);
 } purr_unreal_api;
