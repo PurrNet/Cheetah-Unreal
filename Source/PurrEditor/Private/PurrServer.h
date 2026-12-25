@@ -5,7 +5,7 @@
 /**
  * The project's authenticator beside a dedicated server, which has no Unreal in it to check who joins: <server>.authenticator
  * names the program the server asks, an argument on each line. For Play that is this editor with no window, for a packaged
- * game's server the project itself, packaged into <server>.auth (notes/unreal/server.md).
+ * game's server the project itself, packaged into <server>.auth.
  */
 class FPurrServerAuth
 {

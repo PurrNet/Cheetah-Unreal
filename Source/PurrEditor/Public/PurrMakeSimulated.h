@@ -6,7 +6,7 @@ class AActor;
 
 /**
  * Unreal's Simulate Physics made the match's: each of these Actors that has it gets a Purr Body with its values, and what
- * a Physics Constraint ties to one comes too (notes/unreal/make-simulated.md). A right-click on an Actor calls this.
+ * a Physics Constraint ties to one comes too. A right-click on an Actor calls this.
  */
 namespace PurrMakeSimulated
 {

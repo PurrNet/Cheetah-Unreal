@@ -24,14 +24,14 @@ struct FPurrSpan
 	FString Tip; // Empty: where the place is
 };
 
-/** A line of the project's to change, and what for (notes/unreal/thread-hints.md). */
+/** A line of the project's to change, and what for. */
 struct FPurrThreadHint
 {
 	FPurrPlace Place;
 	FString Says;
 };
 
-/** The schedule purr left beside the last build, in the project's own names and places (notes/language/schedule-text.md). */
+/** The schedule purr left beside the last build, in the project's own names and places. */
 class FPurrPlaces
 {
 public:

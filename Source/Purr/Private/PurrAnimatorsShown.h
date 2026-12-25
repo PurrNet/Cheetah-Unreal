@@ -66,7 +66,7 @@ namespace Purr
 	};
 }
 
-/** The match's animators, read each frame and shown by their Actors' Purr Animators (notes/unreal/animator.md). */
+/** The match's animators, read each frame and shown by their Actors' Purr Animators. */
 class FPurrAnimators
 {
 public:

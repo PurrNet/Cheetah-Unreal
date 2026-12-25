@@ -1,4 +1,4 @@
-// A State Machine node as the TStateMachine C++ declares (notes/state-machines.md): the machine a static of the class,
+// A State Machine node as the TStateMachine C++ declares: the machine a static of the class,
 // each wired state's pin a method of its own, and the node where it runs Machine.Run(this)
 
 #include "PurrGraphWriter.h"

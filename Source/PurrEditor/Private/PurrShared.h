@@ -8,7 +8,7 @@ class FPurrProgram;
 
 /**
  * Keeps the C++ headers of what the project shares from Purr, its .purr files and the packages of its purr.packages, as
- * they're saved (notes/unreal/shared-libraries.md). Unreal's own build does the same with no editor open, by the script
+ * they're saved. Unreal's own build does the same with no editor open, by the script
  * this leaves it, which names the purr this machine has.
  */
 class FPurrShared

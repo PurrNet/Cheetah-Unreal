@@ -47,6 +47,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "1", ClampMax = "65536", UIMin = "1", UIMax = "64"))
 	int32 MaxPlayers = 16;
 
+	/** How many seconds a player can go silent before they're dropped from the match, and how long players wait for a silent host. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "2", ClampMax = "3600", UIMin = "2", UIMax = "60", Units = "s"))
+	int32 Timeout = 5;
+
 	/** When the host leaves, another player's machine takes the match over. It can only restore what that player could see, so leave it off in a game that hides state from players. */
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (EditCondition = "HostingMode == EPurrHostingMode::PlayerHosted"))
 	bool bHostMigration = false;

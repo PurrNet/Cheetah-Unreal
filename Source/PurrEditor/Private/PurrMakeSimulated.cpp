@@ -1,4 +1,4 @@
-// Unreal's Simulate Physics made the match's, as Unity's Make Bodies Simulated does it there (notes/unreal/make-simulated.md)
+// Unreal's Simulate Physics made the match's, as Unity's Make Bodies Simulated does it there
 
 #include "PurrMakeSimulated.h"
 

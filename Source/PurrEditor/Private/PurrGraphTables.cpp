@@ -1,4 +1,4 @@
-// Get Data Table Row and the nodes beside it, as what simulated C++ asks of a table (notes/unreal/data-tables.md)
+// Get Data Table Row and the nodes beside it, as what simulated C++ asks of a table
 
 #include "PurrGraphWriter.h"
 

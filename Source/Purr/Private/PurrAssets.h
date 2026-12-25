@@ -7,7 +7,7 @@
 
 /**
  * The project's data assets and curves in the match, which has each as a row of a type and names one by its place among
- * them, 0 for none (notes/unreal/data-assets.md, notes/unreal/curves.md). Of the match that runs, as a process has one.
+ * them, 0 for none. Of the match that runs, as a process has one.
  */
 class FPurrAssets
 {

@@ -255,7 +255,7 @@ void UPurrMatch::CheckPlayer(uint64 Id, TConstArrayView<uint8> Payload)
 	Authenticator->ValidateClientPayload(FString::ConstructFromPtrSize(reinterpret_cast<const UTF8CHAR*>(Payload.GetData()), Payload.Num()), Player);
 }
 
-// Who joins, where the project names an authenticator: what the match asks of it now. notes/authentication.md
+// Who joins, where the project names an authenticator: what the match asks of it now.
 void UPurrMatch::Authenticate()
 {
 	const purr_unreal_api& Api = Native();
@@ -854,7 +854,7 @@ void UPurrMatch::Advance(float DeltaSeconds)
 }
 
 // Opens the level of the scene the match shows, where Unreal has another, and says whether one is on its way. A scene of
-// the match that is a level says which by UnrealLevel, which OpenLevel's lowering adds (notes/unreal/scene-loads.md)
+// the match that is a level says which by UnrealLevel, which OpenLevel's lowering adds
 bool UPurrMatch::FollowLevel(const purr_unreal_api& Api)
 {
 	if (const uint64 Now = Api.build(Match); Now && Now != LevelsOf)
@@ -906,7 +906,7 @@ bool UPurrMatch::FollowLevel(const purr_unreal_api& Api)
 
 // Loads beside the level each level the match shows streamed, as LoadStreamLevel would, and lets go of each it no longer
 // shows. A streamed level's scene says which it is by UnrealStream, which LoadStreamLevel's lowering adds; its Actors are
-// the mirror's once Unreal shows it, and wait until then (notes/unreal/scene-loads.md)
+// the mirror's once Unreal shows it, and wait until then
 void UPurrMatch::FollowStreams(const purr_unreal_api& Api)
 {
 	const uint32 Type = Streams.Num() > 1 ? Api.type(Match, "UnrealStream") : 0;

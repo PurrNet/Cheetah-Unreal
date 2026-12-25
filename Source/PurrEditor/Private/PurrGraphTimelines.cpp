@@ -1,4 +1,4 @@
-// A Blueprint's Timelines in the match (notes/unreal/timelines.md). One a simulated graph plays, or reads, is a field of its
+// A Blueprint's Timelines in the match. One a simulated graph plays, or reads, is a field of its
 // class with methods beside it: Goes puts it at a time, Tick plays it, and each pin of its node with something wired to it is
 // one of its own. What Unreal's FTimeline does of them is compiler/unreal/timelines.inc's
 

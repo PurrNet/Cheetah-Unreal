@@ -1,5 +1,5 @@
 // What the match doesn't show this machine: Visibility::Set of an Actor, whose entity isn't among this machine's then, or of
-// a component of one, which has no row (notes/unreal/visibility.md). An Actor spawned for the match goes and is spawned
+// a component of one, which has no row. An Actor spawned for the match goes and is spawned
 // again. One of the level's stays, at rest, until this machine is shown it.
 
 #include "Components/ActorComponent.h"

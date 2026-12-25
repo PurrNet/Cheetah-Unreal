@@ -205,7 +205,7 @@ typedef struct purr_unreal_api {
 
     // Starts the game `folder` has the build of (UTF-8), one at a time a process. NULL, and `why` says what to do. With
     // `consensus`, the matches it opens and the codes it joins by are Consensus rooms', opened in PurrLay's `region`, ""
-    // for the one that answers first (notes/standalone-consensus.md). `room`: the code the rooms it opens have, "" for a new
+    // for the one that answers first. `room`: the code the rooms it opens have, "" for a new
     // one each time. In Consensus, where that room is there already, opening is joining it
     purr_unreal_match *(*open)(const char *folder, const char *project_key, bool consensus, const char *region, const char *room, char *why, uint32_t capacity);
     void (*close)(purr_unreal_match *match);
@@ -285,7 +285,7 @@ typedef struct purr_unreal_api {
     // match, on every machine in it, with a value for each thing it takes, plain ones alone. False, and `why`, as `command`
     bool (*opening)(purr_unreal_match *match, const char *name, const purr_unreal_value *values, uint32_t count, char *why, uint32_t capacity);
 
-    // Sets what this player's input is from now on, by its struct's name and its fields' (notes/csharp/set-input.md). One
+    // Sets what this player's input is from now on, by its struct's name and its fields'. One
     // left out keeps its default, or is the devices' to fill
     purr_unreal_input_set (*set_input)(purr_unreal_match *match, const char *name, const purr_unreal_named *fields, uint32_t count,
                                        char *why, uint32_t capacity);
@@ -306,6 +306,8 @@ typedef struct purr_unreal_api {
     void (*profile_clear)(purr_unreal_match *match);
     void (*desync_check)(purr_unreal_match *match, bool on);
     void (*correction_smoothing)(purr_unreal_match *match, float scale);
+    void (*timeout)(purr_unreal_match *match, uint32_t seconds);
+    void (*network_says_lost)(purr_unreal_match *match, bool says);
     void (*consensus_registers)(purr_unreal_match *match, bool registers);
     bool (*proof_wanted)(purr_unreal_match *match);
     // </embed_api>
@@ -343,7 +345,7 @@ typedef struct purr_unreal_api {
     bool (*consensus_unregistered)(purr_unreal_match *match, uint8_t simulation[32], uint32_t *players);
     void (*consensus_registered)(purr_unreal_match *match, const char *why);
 
-    // Edits shared with everyone in a match an editor plays (notes/shared-play.md), between the match and `purr edits`:
+    // Edits shared with everyone in a match an editor plays, between the match and `purr edits`:
     // the next line it has for it, NULL for none, until the next call, and one of the tool's answers, false for a line
     // that isn't a match's (purr/embed.h, purr_embed_edits_next)
     const char *(*edits_next)(purr_unreal_match *match);

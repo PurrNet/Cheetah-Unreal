@@ -33,7 +33,7 @@ private:
 	TArray<TArray<purr_unreal_value>> Held;
 };
 
-/** The player's input that the game's own code sets (Session::SetInput), held for the match: notes/unreal/input.md. */
+/** The player's input that the game's own code sets (Session::SetInput), held for the match: */
 class FPurrGiven
 {
 public:

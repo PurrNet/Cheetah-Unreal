@@ -7,7 +7,7 @@ struct purr_get;
 /**
  * The plugin's own purr: the one its release names (purr.json, written by tools/release.mjs), fetched once a machine,
  * without asking, into the folder every engine's package keeps its own in. The fetch is the native library's, and
- * Godot's is the same (platform/editor/get_purr.h, notes/unreal/purr-fetch.md).
+ * Godot's is the same (platform/editor/get_purr.h).
  */
 class PURREDITOR_API FPurrToolchain
 {

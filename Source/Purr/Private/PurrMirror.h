@@ -56,7 +56,7 @@ public:
 	 */
 	int32 CopyAll(const purr_unreal_api& InApi, purr_unreal_match* InMatch, const UClass& Class, const UClass* Part, FName Field, const FArrayProperty& Into, void* To, TFunctionRef<bool(uint32, FTransform&)> Place, FString& Why);
 
-	/** A streamed level Unreal has shown: the next Update finds the Actors of its scene among Shown (notes/unreal/scene-loads.md). */
+	/** A streamed level Unreal has shown: the next Update finds the Actors of its scene among Shown. */
 	void StreamShown(int32 Stream, const ULevel& Shown);
 	/** A level Unreal has shown, which may be a Level Instance's: the next Update finds the match's Actors that are in one there. */
 	void InstanceShown(const ULevel& Shown);
@@ -72,7 +72,7 @@ private:
 		const FProperty* Property;
 		purr_unreal_field Field;
 	};
-	struct FTag // One of the tags the match's code names, which every Actor there has a bool for (notes/unreal/tags.md)
+	struct FTag // One of the tags the match's code names, which every Actor there has a bool for
 	{
 		FName Name;
 		purr_unreal_field Field;
@@ -113,13 +113,13 @@ private:
 		bool bStatic = false; // A static VIEW_CALL, which no Actor plays: the class does
 	};
 
-	struct FTrackedWheel // An entity of its own, which its Actor's component of a name shows (notes/unreal/wheels.md)
+	struct FTrackedWheel // An entity of its own, which its Actor's component of a name shows
 	{
 		TWeakObjectPtr<UPurrWheelComponent> Wheel; // None until its Actor's Blueprint has made it
 		TWeakObjectPtr<ASimulatedActor> Car;
 		uint64 Which = 0;
 	};
-	struct FTrackedSwitch // A collision component simulated code turns off and on, an entity of its own too (notes/unreal/collision-enabled.md)
+	struct FTrackedSwitch // A collision component simulated code turns off and on, an entity of its own too
 	{
 		TWeakObjectPtr<ASimulatedActor> Car;
 		uint64 Which = 0;

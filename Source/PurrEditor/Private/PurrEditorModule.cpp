@@ -59,9 +59,7 @@ public:
 		UPurrMatch::BuildLevel = [this](const FString& Level) { return Builds(Level); };
 		UPurrMatch::Starting = [this](UPurrMatch& Match) { Starts(Match); };
 		FEditorDelegates::PrePIEEnded.AddRaw(this, &FPurrEditorModule::Ending);
-		Reload.OnBuilding = [this] { Edits.Building(); };
 		Reload.OnBuilt = [this] { Built(); };
-		Reload.OnFailed = [this] { Edits.Failed(); };
 		UPurrMatch::Edits = IsRunningCommandlet() ? nullptr : &Edits;
 		if (!IsRunningCommandlet())
 		{

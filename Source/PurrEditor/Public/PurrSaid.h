@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-/** An error or a warning of the project's code: one of purr's, as it says them to a program (notes/messages.md), or the editor's own. */
+/** An error or a warning of the project's code: one of purr's, as it says them to a program, or the editor's own. */
 struct FPurrSaid
 {
 	FPurrSaid() = default;

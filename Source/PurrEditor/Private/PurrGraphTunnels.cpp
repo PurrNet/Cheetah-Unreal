@@ -1,4 +1,4 @@
-// Collapsed graphs and macros in a simulated graph (notes/unreal/blueprint.md). A wire goes through one as if what's in it were
+// Collapsed graphs and macros in a simulated graph. A wire goes through one as if what's in it were
 // drawn in its place, as Blueprint's own compiler has it: a collapsed graph's nodes are read where they are, and a macro's in
 // a copy for each node that is one, since two of them share the graph and not what its nodes give
 

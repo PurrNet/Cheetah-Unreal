@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-/** Builds the match of each level a packaged game has, as its content is cooked (notes/unreal/package.md). */
+/** Builds the match of each level a packaged game has, as its content is cooked. */
 class FPurrPackage
 {
 public:

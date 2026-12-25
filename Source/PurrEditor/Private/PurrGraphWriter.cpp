@@ -579,7 +579,7 @@ void FPurrGraphWriter::RunFind(const UK2Node_CallFunction* Node)
 }
 
 // Open Level (by Name), and by Object Reference: the match's, at the end of the tick and on every machine, as simulated C++'s
-// UGameplayStatics::OpenLevel is (notes/unreal/scene-loads.md). The build reads which level: one typed on the node, one
+// UGameplayStatics::OpenLevel is. The build reads which level: one typed on the node, one
 // chosen in its Level, or Get Current Level Name wired to it for the one it's in, again
 void FPurrGraphWriter::RunOpenLevel(const UK2Node_CallFunction* Node, bool bSoft)
 {
@@ -627,7 +627,7 @@ FString FPurrGraphWriter::LevelOn(const UEdGraphPin* Level, bool bSoft)
 	return Named == TEXT("None") ? FString() : Named.ReplaceCharWithEscapedChar();
 }
 
-// Load and Unload Stream Level, by Name and by Object Reference: simulated C++'s (notes/unreal/scene-loads.md). The match
+// Load and Unload Stream Level, by Name and by Object Reference: simulated C++'s. The match
 // has done it at the end of the tick, so what's wired to one, its Completed, goes on in the next, as after a Delay
 void FPurrGraphWriter::RunStream(const UK2Node_CallFunction* Node)
 {

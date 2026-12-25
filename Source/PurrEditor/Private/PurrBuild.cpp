@@ -1123,7 +1123,7 @@ FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Field
 		: Fill(Writer, Level, TEXT("PurrLevel(with Main, UnrealOpening opening)"), TEXT("    if (opening.level > 0) return;\n"));
 	FPurrLevelText Text;
 	auto Stop = [&Text](const FString& Why) { Text.Errors.Emplace(Why); Text.bGood = false; };
-	// Each level simulated code opens or streams, a scene of the match (notes/unreal/scene-loads.md)
+	// Each level simulated code opens or streams, a scene of the match
 	auto FillNamed = [&](const FString& Named, const FString& Head, const TCHAR* Does)
 	{
 		const FString Path = LevelPath(Named);
@@ -1498,7 +1498,7 @@ bool FPurrBuildRun::Start(const FString& InPurr, UWorld* InLevel, const FString&
 	}
 	const FString Library = IPluginManager::Get().FindPlugin(TEXT("Purr"))->GetBaseDir() / TEXT("Source/Purr/Simulated"); // What is simulated C++ of the plugin's own
 	const UPurrSettings& Game = *GetDefault<UPurrSettings>(); // Held to what purr takes, as DefaultGame.ini may say anything
-	FString Flags = FString::Printf(TEXT(" --tick-rate %d --max-players %d"), FMath::Clamp(Game.TickRate, 1, 1000), FMath::Clamp(Game.MaxPlayers, 1, 65536));
+	FString Flags = FString::Printf(TEXT(" --tick-rate %d --max-players %d --timeout %d"), FMath::Clamp(Game.TickRate, 1, 1000), FMath::Clamp(Game.MaxPlayers, 1, 65536), FMath::Clamp(Game.Timeout, 2, 3600));
 	if (Game.bHostMigration && Game.HostingMode == EPurrHostingMode::PlayerHosted)
 	{
 		Flags += TEXT(" --host-migration");

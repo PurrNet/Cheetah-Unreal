@@ -8,7 +8,7 @@ struct FRichCurve;
 
 /**
  * The curves in the match: each a row of `UCurveBase`, the project's assets and those drawn in Details alike
- * (compiler/unreal/curves.inc, notes/unreal/curves.md). One is written once, whatever has it, with what Unreal works out
+ * (compiler/unreal/curves.inc). One is written once, whatever has it, with what Unreal works out
  * between two keys worked out as far as no time asked for changes.
  */
 class FPurrCurveRows

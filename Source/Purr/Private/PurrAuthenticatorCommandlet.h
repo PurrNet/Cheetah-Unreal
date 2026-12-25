@@ -6,7 +6,7 @@
 
 /**
  * -run=PurrAuthenticator: the project's authenticator beside a dedicated server, which has no Unreal in it. The server asks a
- * line a player on its standard input, and it's answered on its output (notes/authentication.md). It ends as its input does.
+ * line a player on its standard input, and it's answered on its output. It ends as its input does.
  */
 UCLASS()
 class UPurrAuthenticatorCommandlet : public UCommandlet

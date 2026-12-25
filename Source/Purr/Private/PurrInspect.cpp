@@ -1,4 +1,4 @@
-// Details in Play (notes/unreal/time-travel.md): a Purr Body's and a Purr Wheel's settings as the match has them, one that's
+// Details in Play: a Purr Body's and a Purr Wheel's settings as the match has them, one that's
 // changed there put in the match, and which of an Actor's fields a person can change
 
 #include "Algo/Find.h"

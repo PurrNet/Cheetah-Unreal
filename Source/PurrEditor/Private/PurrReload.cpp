@@ -74,10 +74,6 @@ void FPurrReload::Done()
 	Watch.Follow(FPurrBuild::Reads); // A package the project now lists has files of its own
 	if (bStale)
 	{
-		if (OnFailed)
-		{
-			OnFailed();
-		}
 		FPurrMessages::Notify(NSLOCTEXT("Purr", "NotReloaded", "The match plays on without your change, which has an error"));
 	}
 	else if (OnBuilt)
@@ -86,20 +82,9 @@ void FPurrReload::Done()
 	}
 }
 
-// Whether there's more to wait for
-bool FPurrReload::Step()
-{
-	const bool bLast = Run->IsLast(), bMore = Run->Step();
-	if (bMore && !bLast && Run->IsLast() && OnBuilding)
-	{
-		OnBuilding();
-	}
-	return bMore;
-}
-
 bool FPurrReload::IsCurrent(const FString& Level)
 {
-	while (Run && Step())
+	while (Run && Run->Step())
 	{
 		FPlatformProcess::Sleep(0.01f);
 	}
@@ -114,7 +99,7 @@ bool FPurrReload::Follow(float)
 {
 	if (Run)
 	{
-		if (!Step())
+		if (!Run->Step())
 		{
 			Done();
 		}

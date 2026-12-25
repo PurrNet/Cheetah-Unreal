@@ -20,8 +20,8 @@ struct purr_unreal_input;
 struct purr_unreal_api;
 
 /**
- * What follows the match that Play runs, for others to be in it with the code the host saves: the editor's, none in a game
- * (notes/shared-play.md). It carries lines between the match and `purr edits` (purr/embed.h, purr_embed_edits_next), in UTF-8.
+ * What follows the match that Play runs, for others to be in it with the code the host saves: the editor's, none in a game.
+ * It carries lines between the match and `purr edits` (purr/embed.h, purr_embed_edits_next), in UTF-8.
  */
 class IPurrEdits
 {
@@ -375,7 +375,7 @@ public:
 	/** Sends a command, as ASimulatedActor::SendCommand does, by the name it has in Purr. False, and Why says what's wrong. */
 	bool Command(const FPurrEntity& Entity, const FString& Name, TConstArrayView<Purr::FArgument> Arguments, FString& Why);
 
-	// Time travel, for a debugger: the editor's Time Travel window calls these (notes/unreal/time-travel.md)
+	// Time travel, for a debugger: the editor's Time Travel window calls these
 
 	/** Keeps the last Seconds of ticks to show again, and records the match. 0 for none. */
 	void KeepTicks(float Seconds);
@@ -406,14 +406,14 @@ public:
 	// What SetCorrectionSmoothing was last given, which later matches of this subsystem start with too
 	TOptional<float> CorrectionSmoothing;
 
-	/** Whether matches time their systems and views: the editor's Profiler window sets it (notes/unreal/profiler-window.md). */
+	/** Whether matches time their systems and views: the editor's Profiler window sets it. */
 	static bool bProfiled;
 	/** What was timed in the last Seconds, or since ClearProfile for 0. Whether Out has other numbers than it had. */
 	bool ReadProfile(float Seconds, FPurrProfile& Out) const;
 	void ClearProfile();
 	/** Milliseconds of Unreal's frame spent in the match, and then on the Actors that show it: the average of the last frames timed. */
 	FVector2D ProfiledFrame() const;
-	/** For the editor's Match window (notes/unreal/match-window.md). */
+	/** For the editor's Match window. */
 	FPurrStatus ReadStatus() const;
 	/** Empty for nothing to say. */
 	FString Words(EPurrWords Of) const;
@@ -441,7 +441,7 @@ public:
 	/** The level the editor's build was made of, written beside it. */
 	static FString LevelFile();
 
-	/** Whether that is the build compiled as a packaged game's is, in a folder of its own: the editor's to set (notes/unreal/optimized-play.md). */
+	/** Whether that is the build compiled as a packaged game's is, in a folder of its own: the editor's to set. */
 	static bool bOptimized;
 
 	/** The folder of the build the match runs, or ran last. */
@@ -530,7 +530,7 @@ private:
 #if WITH_EDITOR
 	TArray<TWeakObjectPtr<UActorComponent>> Inspected; // Bodies and wheels a Details panel has shown
 #endif
-	// The levels simulated code opens, by their number in the match: 0 is the one it began in (notes/unreal/scene-loads.md)
+	// The levels simulated code opens, by their number in the match: 0 is the one it began in
 	TArray<FString> Levels;
 	void ReadLevels();
 	uint64 LevelsOf = 0;       // The build they're of
@@ -545,7 +545,7 @@ private:
 	FString Opening;           // The level Unreal is opening for the match, until it's there
 	FString Sought;            // That level still, once another came in its place
 	bool FollowLevel(const purr_unreal_api& Api);
-	// The levels simulated code streams, by their number in the match: 0 is none (notes/unreal/scene-loads.md)
+	// The levels simulated code streams, by their number in the match: 0 is none
 	TArray<FString> Streams;
 	struct FStreamed
 	{

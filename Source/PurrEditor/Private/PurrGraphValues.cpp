@@ -794,7 +794,6 @@ FString FPurrGraphWriter::Moves(const UK2Node_CallFunction* Node)
 
 // A simulated class's own, a Blueprint Function Library's, a data asset's, a static one of any C++ class under Source, or what
 // a curve is asked: purr reads them all
-// (notes/unreal/functions.md)
 bool FPurrGraphWriter::IsProjects(const UFunction* Function)
 {
 	const UClass* Of = Function ? Function->GetOwnerClass()->GetAuthoritativeClass() : nullptr;

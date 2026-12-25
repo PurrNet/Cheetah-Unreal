@@ -3,7 +3,7 @@
 #include "ClassTemplateEditorSubsystem.h"
 #include "PurrClassTemplates.generated.h"
 
-/** What Tools > New C++ Class writes for a class of the match's, from the plugin's Templates (notes/unreal/new-class.md). */
+/** What Tools > New C++ Class writes for a class of the match's, from the plugin's Templates. */
 UCLASS(Abstract)
 class UPurrClassTemplate : public UClassTemplate
 {

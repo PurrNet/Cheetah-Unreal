@@ -1,4 +1,4 @@
-// A Physics Constraint's nodes in a simulated graph (notes/unreal/constraints.md): each is the C++ call of its name, which
+// A Physics Constraint's nodes in a simulated graph: each is the C++ call of its name, which
 // purr reads (compiler/unreal/constraints.inc), and what this machine's own events can't do with one.
 
 #include "PurrGraphWriter.h"

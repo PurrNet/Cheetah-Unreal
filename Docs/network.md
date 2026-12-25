@@ -151,8 +151,8 @@ The match receives `PlayerLeft` for the departed host. See [recovering a player]
 when a guest or the original host comes back.
 
 A clean departure or a disconnect reported by the transport can start the handover immediately.
-If the host simply goes silent, connected guests wait five seconds after the last message before
-starting the handover. Reconnecting to the new host takes additional time.
+If the host simply goes silent, connected guests wait for the [timeout](settings.md) (five seconds unless you
+change it) after the last message before starting the handover. Reconnecting to the new host takes additional time.
 
 **Project Settings > Plugins > PurrNet Cheetah > Host Migration**. It works in relay rooms, not for a machine joined with
 `ConnectTo`.
@@ -163,16 +163,17 @@ No player holds the whole world in a game that hides state from players, so host
 ## When a player's game freezes
 
 Loading a level, compiling shaders or building models can lock the game for seconds. While it's locked it sends
-nothing and hears nothing. What that does depends on who runs the match:
+nothing and hears nothing. How long the others wait is the game's [timeout](settings.md), 5 seconds unless you change it.
+What a longer freeze does depends on who runs the match:
 
-| Freeze of over 5 seconds | In a [Consensus room](consensus.md) | In a match a player hosts |
+| Freeze longer than the timeout | In a [Consensus room](consensus.md) | In a match a player hosts |
 |---|---|---|
 | A guest | Stays in, and catches up. If the room does lose them, joining with the same code gives their seat back | The host drops them |
 | The host | Nobody hosts: like any other player | The guests lose the match, or move to a new host with host migration |
 
-After a freeze of over 5 seconds in a match with others, that machine logs a warning with how long it lasted. If a
-player times out, look for that warning on both machines before you suspect the network or the relay. Freezes under
-5 seconds drop nobody, but the player still sees a hitch.
+After a freeze longer than the timeout in a match with others, that machine logs a warning with how long it lasted. If a
+player times out, look for that warning on both machines before you suspect the network or the relay. Shorter
+freezes drop nobody, but the player still sees a hitch.
 
 To avoid it, do the heavy work behind a loading screen, **before** you open or join a match.
 

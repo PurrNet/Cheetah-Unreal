@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-/** Where a game hosts or joins by itself as it starts, by Project Settings' start flags (notes/unreal/start-flags.md). */
+/** Where a game hosts or joins by itself as it starts, by Project Settings' start flags. */
 struct FPurrStarts
 {
 	static constexpr int32 Port = 7777; // The one Open and ConnectTo have where none is said

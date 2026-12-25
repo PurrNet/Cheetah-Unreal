@@ -6,7 +6,7 @@
 
 class UTimelineComponent;
 
-/** A Timeline as the match has it, by compiler/unreal/timelines.inc's names (notes/unreal/timelines.md). */
+/** A Timeline as the match has it, by compiler/unreal/timelines.inc's names. */
 USTRUCT()
 struct FPurrTimeline
 {

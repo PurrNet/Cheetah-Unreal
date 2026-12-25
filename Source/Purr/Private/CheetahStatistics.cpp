@@ -1,4 +1,4 @@
-// The match's numbers on the screen, as Unity's CheetahStatistics.cs has them (notes/unreal/match-window.md)
+// The match's numbers on the screen, as Unity's CheetahStatistics.cs has them
 
 #include "CheetahStatistics.h"
 

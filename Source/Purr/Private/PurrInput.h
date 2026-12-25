@@ -40,7 +40,7 @@ private:
 	void Learn(const purr_unreal_api& Api, purr_unreal_match* Match);
 	const UInputAction* AssetOf(FAction& Action, UWorld* World);
 
-	bool bCamera = false; // Whether the match's inputs carry this machine's camera (notes/player-camera.md)
+	bool bCamera = false; // Whether the match's inputs carry this machine's camera
 	uint32 ScreenType = PURR_UNREAL_NONE, Mouse = PURR_UNREAL_NONE, Pointing = PURR_UNREAL_NONE, Size = PURR_UNREAL_NONE, Control = PURR_UNREAL_NONE; // UnrealScreen's fields
 	struct FFinger
 	{

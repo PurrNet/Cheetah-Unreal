@@ -1,4 +1,4 @@
-// What the match takes of an Actor, for the Outliner's column and the Details (notes/unreal/hints.md). What it says of
+// What the match takes of an Actor, for the Outliner's column and the Details. What it says of
 // collision and joints is what the bake says as it takes them: FPurrBodies::Takes and PurrJoints::Takes
 
 #include "PurrHints.h"

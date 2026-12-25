@@ -1,5 +1,5 @@
 // Interfaces in a simulated graph, made as a Blueprint Interface or in the project's C++: written as C++ has them, and a call
-// of one as its Execute_ (notes/unreal/interfaces.md)
+// of one as its Execute_
 
 #include "PurrGraphWriter.h"
 

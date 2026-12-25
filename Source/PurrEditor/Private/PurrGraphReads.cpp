@@ -1,5 +1,5 @@
 // What a part of an event graph reads of nodes it doesn't run: another event's, or, of what a Timeline's pin or a state's of a
-// State Machine node runs, those that ran before it (notes/unreal/blueprint.md). As in Unreal, what a node gave is there until
+// State Machine node runs, those that ran before it. As in Unreal, what a node gave is there until
 // it runs again, so it's a field of the class's, set where the node runs. Which ones are is known before any graph is written
 
 #include "PurrGraphWriter.h"

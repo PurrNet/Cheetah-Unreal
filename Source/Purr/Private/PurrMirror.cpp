@@ -1571,7 +1571,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	Api->changes(InMatch, &Frame); // Nothing, where the match has no simulated class
 
 	TMap<uint32, uint64> InLevel; // What the level put there, by its row
-	TMap<uint32, TPair<uint64, int32>> FromStream; // What a streamed level did: its key and the level's number (notes/unreal/scene-loads.md)
+	TMap<uint32, TPair<uint64, int32>> FromStream; // What a streamed level did: its key and the level's number
 	purr_unreal_rows Section;
 	if (Frame.came_count && Level.Num() && Api->rows(Match, Api->type(Match, "PurrLevelActor"), &Section) && Section.stride == sizeof(uint64))
 	{

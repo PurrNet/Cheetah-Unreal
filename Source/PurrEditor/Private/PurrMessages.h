@@ -11,7 +11,7 @@ struct FPurrSaid;
 
 /**
  * Window > Message Log > PurrNet Cheetah: the plugin's errors and warnings that the Output Log has, each with a link to the C++
- * at its line or the Blueprint at its node (notes/unreal/play.md).
+ * at its line or the Blueprint at its node.
  */
 class FPurrMessages : public FOutputDevice
 {

@@ -98,14 +98,6 @@ struct FPurrEdits::FTool
 FPurrEdits::FPurrEdits() = default;
 FPurrEdits::~FPurrEdits() = default;
 
-void FPurrEdits::Building()
-{
-	if (Tool)
-	{
-		Tool->Tell(FString(TEXT("\tbuilding")));
-	}
-}
-
 void FPurrEdits::Built(const FString& From, const FString& To)
 {
 	if (!Tool)
@@ -130,14 +122,6 @@ void FPurrEdits::Built(const FString& From, const FString& To)
 		Line += TEXT("\t--project-packages\t") + Project;
 	}
 	Tool->Tell(Line);
-}
-
-void FPurrEdits::Failed()
-{
-	if (Tool)
-	{
-		Tool->Tell(FString(TEXT("\tfailed")));
-	}
 }
 
 void FPurrEdits::End()

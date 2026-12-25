@@ -19,7 +19,7 @@ namespace Purr
 
 	/**
 	 * Whether a struct may have members the match has none of, a texture or a colour: a row of a Data Table, or one made in
-	 * the editor (notes/unreal/editor-types.md).
+	 * the editor.
 	 */
 	PURR_API bool IsLoose(const UStruct& Struct);
 	/** Which those are, by game.fields' `left` lines, and whether one is. The game thread's. */

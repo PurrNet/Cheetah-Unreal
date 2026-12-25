@@ -9,7 +9,7 @@ class FObjectProperty;
 /**
  * How far the value of each Input Action that simulated code reads can go, by the keys the project maps to it: the constants
  * that the player's input is held to as it goes into the match, so a changed client can say no more than a stick or a key
- * does (notes/unreal/input.md).
+ * does.
  */
 class PURREDITOR_API FPurrActionLimits
 {

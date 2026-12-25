@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Widgets/SCompoundWidget.h"
 
-/** Play with the match's code compiled as a packaged game's is, by the toolbar's second Play button (notes/unreal/optimized-play.md). */
+/** Play with the match's code compiled as a packaged game's is, by the toolbar's second Play button. */
 struct PURREDITOR_API FPurrOptimizedPlay
 {
 	/** What a press does: Play where nothing plays, else its end. */

@@ -4,7 +4,7 @@
 
 class UPurrMatch;
 
-/** Play stopped and pressed again goes on with its match, where Editor Preferences ask it to (notes/unreal/play-resume.md). */
+/** Play stopped and pressed again goes on with its match, where Editor Preferences ask it to. */
 struct PURREDITOR_API FPurrResume
 {
 	/** As Play ends, its match still there: saves the match of the level Play was pressed in, or forgets the one saved. */

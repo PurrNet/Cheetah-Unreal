@@ -146,7 +146,7 @@ namespace
 	}
 
 	// A simulated C++ class's UFUNCTION(BlueprintNativeEvent) of that name, or a data asset's, which a Blueprint under it
-	// overrides as C++ does, in Name_Implementation (pick f1 of notes/unreal/surface.md)
+	// overrides as C++ does, in Name_Implementation
 	const UFunction* NativeEvent(const UClass* Class, FName Name)
 	{
 		while (BlueprintOf(Class)) // Past a Blueprint between them that overrides it too

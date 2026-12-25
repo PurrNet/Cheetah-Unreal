@@ -267,7 +267,7 @@ reasons, and a join that fails is heard once, as its failure.
 ## Good to know
 
 - **A guest disappears without leaving.** In a standalone match the host drops a connected guest after
-  five seconds without hearing from it. Leave explicitly for a prompt disconnect. A test that kills a guest
+  the game's [timeout](settings.md), five seconds unless you change it, without hearing from it. Leave explicitly for a prompt disconnect. A test that kills a guest
   process should wait for the game's leave handler and allow extra time for the host to process the timeout.
 
 - **One account in one run of the game.** A game that was in a match as one account, and tries that same match as

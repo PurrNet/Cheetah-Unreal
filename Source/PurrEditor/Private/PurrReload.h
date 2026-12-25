@@ -16,17 +16,12 @@ public:
 	/** Level: whose match was just built, by its package's name. */
 	void Begin(const FString& Level);
 	void End();
-	/** Called as purr begins on the files that a build of its is made from... */
-	TFunction<void()> OnBuilding;
-	/** ...as it's whole... */
+	/** Called as a build of its is whole. */
 	TFunction<void()> OnBuilt;
-	/** ...or has errors. */
-	TFunction<void()> OnFailed;
 	/** Whether that build is what the project's code is now, once one that's under way is done. */
 	bool IsCurrent(const FString& Level);
 
 private:
-	bool Step();
 	void Done();
 	bool Follow(float);
 

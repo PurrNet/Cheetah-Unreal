@@ -2,7 +2,7 @@
 
 # Call a native function
 
-> **Not in Unreal yet.** The approved TArrayView<float> function is ordinary C++ compiled by Unreal and needs no frontend binding.
+> **Not in Unreal yet.** The TArrayView<float> function is ordinary C++ compiled by Unreal and needs no frontend binding.
 
 Use a native function when you have a buffer of values to process and need the result immediately. For example,
 double the heights of a terrain patch before uploading it to a mesh. The function runs on the calling thread.

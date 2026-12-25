@@ -1,4 +1,4 @@
-// Array, Map and Set nodes of a simulated graph, as what simulated C++ has for TArray, TMap and TSet (notes/unreal/maps.md)
+// Array, Map and Set nodes of a simulated graph, as what simulated C++ has for TArray, TMap and TSet
 
 #include "PurrGraphWriter.h"
 

@@ -4,7 +4,7 @@
 
 /**
  * Consensus rooms take the builds registered with their purrnet.dev project: the editor registers what it plays and
- * packages, by purr register, which every engine's builds are registered by (notes/unreal/consensus.md).
+ * packages, by purr register, which every engine's builds are registered by.
  */
 class FPurrConsensus
 {

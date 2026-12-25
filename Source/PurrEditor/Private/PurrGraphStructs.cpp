@@ -1,5 +1,4 @@
 // Structs in a simulated graph, and those and the enums made in the editor, written as the C++ they'd be
-// (notes/unreal/editor-types.md)
 
 #include "PurrGraphWriter.h"
 

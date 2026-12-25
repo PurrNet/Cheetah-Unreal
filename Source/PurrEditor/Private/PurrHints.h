@@ -13,7 +13,7 @@ enum class EPurrHint : uint8
 	NotTaken,  // One would expect it to matter, and it's left out: Why says what to do
 };
 
-/** What the match takes of an Actor of a level, in the bake's own words (notes/unreal/hints.md). */
+/** What the match takes of an Actor of a level, in the bake's own words. */
 struct FPurrHint
 {
 	struct FRow

@@ -17,7 +17,7 @@ struct FPurrLevelText
 	bool bGood = true;                  // Else it was said why not
 };
 
-/** The project's simulated C++ and a level's simulated Actors, built into the match that Play runs (notes/unreal/play.md). */
+/** The project's simulated C++ and a level's simulated Actors, built into the match that Play runs. */
 class PURREDITOR_API FPurrBuild
 {
 public:
@@ -32,7 +32,7 @@ public:
 	/** Builds it into Built, from the Purr written into Source and Graphs. How: more words for purr, each after a space. Server: builds that program, and no match to play. */
 	static bool Build(UWorld* Level, const FString& Source, const FString& Graphs, const FString& Built, const FString& How, const FString& Server = FString());
 
-	/** Builds a dedicated server of a level's match, a program with no Unreal in it, with the project's authenticator beside it (notes/unreal/server.md). Program: without .exe. bPackaged: for packaged games, else for Play. */
+	/** Builds a dedicated server of a level's match, a program with no Unreal in it, with the project's authenticator beside it. Program: without .exe. bPackaged: for packaged games, else for Play. */
 	static bool BuildServer(UWorld* Level, const FString& Program, bool bPackaged, bool bLinux = false);
 
 	/** Fields: what `purr unreal` wrote of what the match holds. Named: the curves its Blueprints' graphs name. */

@@ -1,5 +1,5 @@
-// Unreal's timer nodes in a simulated graph, as the match's timers by the names simulated C++ has for them
-// (notes/unreal/timers.md). A Blueprint knows a timer by the event it calls, so a node that sets one again starts it over:
+// Unreal's timer nodes in a simulated graph, as the match's timers by the names simulated C++ has for them.
+// A Blueprint knows a timer by the event it calls, so a node that sets one again starts it over:
 // each event a node sets a timer of has a handle of its own in its class, Timer_Reload, which a Return Value is a copy of
 
 #include "PurrGraphWriter.h"

@@ -6,7 +6,7 @@
 class UCurveBase;
 
 /**
- * A curve as the match has it (notes/unreal/curves.md): an asset of the project's, or keys drawn in Details, of one FRichCurve,
+ * A curve as the match has it: an asset of the project's, or keys drawn in Details, of one FRichCurve,
  * of a vector's three or of a color's four. Points at what it was taken from.
  */
 struct PURR_API FPurrCurve

@@ -7,7 +7,7 @@ class UScriptStruct;
 
 /**
  * The project's data assets and Data Tables in the match: each a row, `UArmoryItem.Rifle_1a2b3c4d`, of the type the match has
- * for the class at the top of its family (compiler/unreal/assets.inc, notes/unreal/data-assets.md and data-tables.md).
+ * for the class at the top of its family (compiler/unreal/assets.inc).
  */
 class FPurrAssetRows
 {
