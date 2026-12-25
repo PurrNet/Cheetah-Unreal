@@ -7,7 +7,7 @@
 
 namespace
 {
-	constexpr int32 MostQuads = 2048; // Along a side of one field (packages/box3d/bridge.c, HEIGHTS_MOST)
+	constexpr int32 MostQuads = 2048; // Along a side of one field (BOX3D_HEIGHTS, packages/box3d/box3d_limits.h: 2049 by 2049 heights)
 
 	template <typename T>
 	void Put(TArray<uint8>& Out, T Value)

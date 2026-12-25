@@ -91,3 +91,13 @@ In a Blueprint they are **Save Checkpoint** and **Load Checkpoint** of Purr Matc
 - **A few frames pass** until the Actors show what was loaded, so wait for the state you expect before you send a command.
 - **After a code change** fields are matched by name, and some may start again. `Message` says what was dropped, on success
   too. Keep the last save until a new one is written.
+
+## Who comes back to a saved match
+
+A loaded [checkpoint](testing.md#save-and-restore-the-match) starts a session with the player who saved it, and nobody
+hears `PlayerLeft` for the others. As each one joins it, the match hears them join with `bRejoined`, the second parameter of an `ON(PlayerJoined)` method, true, since their
+player number was in the saved match ([A player who comes back](events.md#a-player-who-comes-back)).
+
+**Only the player who saved it is known to be the same person.** The others get their numbers in the order they join, so a
+friend may come back as the player somebody else was, with what that player had. Where that matters, keep what a
+person owns by their [account](who-joins.md#when-a-player-number-is-reused), in storage you trust.

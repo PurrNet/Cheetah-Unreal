@@ -101,6 +101,22 @@ struct FMatchInput
 };
 
 /**
+ * What the match's result derives from: who won, the scores, how long it took. A game has one. Simulated code sets it, or changes
+ * it as the match goes on, and what the tick of Match::Finish() leaves in it is final.
+ *
+ * USTRUCT(BlueprintType) struct FRaceResult : public FMatchResult { GENERATED_BODY()  UPROPERTY() FPlayerID Winner; };
+ * Match::Result<FRaceResult>().Winner = OwnerId;   // In simulated code
+ *
+ * Tick, a widget and other code of this machine's read it by the same line, still after the match. It holds what means something
+ * then: players, numbers, bool, text, enums, vectors, and structs, arrays, sets and maps of those. An Actor is gone by then.
+ */
+USTRUCT()
+struct FMatchResult
+{
+	GENERATED_BODY()
+};
+
+/**
  * What a simulated method that waits returns: FMatchTask Reload() { co_await Match::Wait(1.5f); Ammo = 6; }. Reload();
  * starts one, which runs until its first wait and goes on by itself. Keep what it returns in a UPROPERTY to stop it or
  * wait for it. It ends with its Actor.
@@ -642,6 +658,9 @@ namespace Purr
 	 */
 	PURR_API bool SetInput(const UScriptStruct& Struct, const void* Value, const UObject* In = nullptr);
 
+	/** What Match::Result gives this machine's own code: the running game's match's as the last frame shows it, and its last once it's over. */
+	PURR_API void* Result(const UScriptStruct& Struct);
+
 	/** Whether this tick has the physics step, which under a time scale not each does: what the plugin's own simulated classes ask. */
 	inline bool StepsNow() { return Outside<bool>(TEXT("Purr::StepsNow")); }
 	/** Match::FloorMotion, and the weight in kilograms of who asks presses down on a body there: UPurrCharacterMovement's. */
@@ -744,8 +763,9 @@ public:
 	/** As it leaves the match: ON(Destroyed). */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Cheetah", meta = (DisplayName = "On Destroyed (Simulated)"))
 	void OnMatchDestroyed();
+	/** A player joined the match: ON(PlayerJoined). Rejoined: they were in this match before, and what it keeps of theirs is theirs still. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Cheetah", meta = (DisplayName = "On Player Joined (Simulated)"))
-	void OnPlayerJoined(FPlayerID Player);
+	void OnPlayerJoined(FPlayerID Player, bool bRejoined);
 	UFUNCTION(BlueprintImplementableEvent, Category = "Cheetah", meta = (DisplayName = "On Player Left (Simulated)"))
 	void OnPlayerLeft(FPlayerID Player);
 
@@ -826,8 +846,9 @@ public:
 	/** As its Actor leaves the match: ON(Destroyed). */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Cheetah", meta = (DisplayName = "On Destroyed (Simulated)"))
 	void OnMatchDestroyed();
+	/** A player joined the match: ON(PlayerJoined). Rejoined: they were in this match before, and what it keeps of theirs is theirs still. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Cheetah", meta = (DisplayName = "On Player Joined (Simulated)"))
-	void OnPlayerJoined(FPlayerID Player);
+	void OnPlayerJoined(FPlayerID Player, bool bRejoined);
 	UFUNCTION(BlueprintImplementableEvent, Category = "Cheetah", meta = (DisplayName = "On Player Left (Simulated)"))
 	void OnPlayerLeft(FPlayerID Player);
 
@@ -1036,6 +1057,16 @@ namespace Match
 
 	/** Ends the match for everyone, at this tick's end. Each machine's session says that it finished. */
 	inline void Finish() { Purr::OnlySimulated(TEXT("Match::Finish")); }
+	/**
+	 * What the match comes to: the one value of your USTRUCT that derives from FMatchResult. Simulated code sets it in any tick,
+	 * Match::Result<FRaceResult>().Winner = OwnerId;, and this machine's own code reads it, still after the match, for a winner screen.
+	 */
+	template <typename T>
+	T& Result()
+	{
+		static_assert(std::is_base_of_v<FMatchResult, T> && !std::is_same_v<FMatchResult, T>, "Match::Result takes a USTRUCT of yours that derives from FMatchResult: Match::Result<FRaceResult>()");
+		return *static_cast<T*>(Purr::Result(*T::StaticStruct()));
+	}
 
 	/** co_await Match::Wait(1.5f): goes on that many seconds of the match later, and a tick later at the soonest. */
 	inline FMatchTask Wait(float Seconds) { return Purr::Outside<FMatchTask>(TEXT("Match::Wait")); }

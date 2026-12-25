@@ -80,3 +80,5 @@ place in the tree:
 ```cpp
 Brain.Reset(this);
 ```
+
+Given another guard, it starts that one over.

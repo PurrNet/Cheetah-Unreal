@@ -19,7 +19,7 @@ the one every player uses.
 | Setting | What it is | Default |
 |---|---|---|
 | **Tick Rate** | Tick rate. `Match::DeltaTime()` is one tick | `60` |
-| **Max Players** | Max players | `4` |
+| **Max Players** | Max players | `16` |
 | **Host Migration** | Host migration. It works with **Hosting Mode** at **Player Hosted** | off |
 | **Max Rewind** | Max rewind, in seconds | `0` |
 | **Correction Smoothing** | How softly Actors move to their right place after a wrong prediction ([Softer or sharper corrections](views.md#make-corrections-softer-or-sharper)) | `1` |

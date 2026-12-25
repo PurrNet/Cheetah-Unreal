@@ -23,15 +23,10 @@ const FName SPurrProfiler::Tab = "PurrProfiler";
 
 namespace
 {
-	constexpr double ReadEvery = 0.25, KeptSeconds = 16;
-	constexpr int32 PausedReads = 2; // So many with no tick are a pause
+	constexpr float SpanSeconds[] = { 1, 5, 0 }; // 0: since it was cleared
+	constexpr double AskEvery = 0.125;           // Whether the match has other numbers, which it has four times a second
+	constexpr int32 MostBars = 64;               // 16 seconds
 	constexpr float ColumnWidth = 82;
-
-	/** Milliseconds, as precise as they are small. */
-	FString Ms(double Of, bool bUnit = true)
-	{
-		return (Of >= 10 ? FString::Printf(TEXT("%.1f"), Of) : Of >= 1 ? FString::Printf(TEXT("%.2f"), Of) : FString::Printf(TEXT("%.3f"), Of)) + (bUnit ? TEXT(" ms") : TEXT(""));
-	}
 
 	/** A tick's time over the last seconds, a bar a quarter second, the newest at the right. */
 	class SPurrBars : public SLeafWidget
@@ -57,11 +52,12 @@ namespace
 				FSlateDrawElement::MakeBox(Out, On, Geometry.ToPaintGeometry(Of, FSlateLayoutTransform(At)), White, ESlateDrawEffect::None, Color);
 			};
 			Draw(Layer, FVector2f::ZeroVector, Size, FStyleColors::Recessed.GetSpecifiedColor());
-			const TArray<float>& Bars = Owner->GetBars();
-			const float Most = Bars.IsEmpty() ? 0 : FMath::Max(Bars), Width = Size.X / float(KeptSeconds / ReadEvery);
+			const TArray<double>& Bars = Owner->GetBars();
+			const double Most = Bars.IsEmpty() ? 0 : FMath::Max(Bars);
+			const float Width = Size.X / MostBars;
 			for (int32 i = 0; i < Bars.Num() && Most > 0; i++)
 			{
-				const float X = Size.X - float(Bars.Num() - i) * Width, High = Bars[i] / Most * (Size.Y - 2);
+				const float X = Size.X - float(Bars.Num() - i) * Width, High = float(Bars[i] / Most) * (Size.Y - 2);
 				if (X >= 0)
 				{
 					Draw(Layer + 1, FVector2f(X + 1, Size.Y - High), FVector2f(FMath::Max(Width - 2, 1.0f), High), FStyleColors::Primary.GetSpecifiedColor());
@@ -78,7 +74,7 @@ namespace
 void SPurrProfiler::Construct(const FArguments&)
 {
 	const auto Seen = [](TFunction<bool()> When) { return TAttribute<EVisibility>::CreateLambda([When] { return When() ? EVisibility::Visible : EVisibility::Collapsed; }); };
-	const auto Line = [Seen](const FText& Of, const TCHAR* Style) { return SNew(STextBlock).TextStyle(FAppStyle::Get(), Style).AutoWrapText(true).Text_Lambda([&Of] { return Of; }).Visibility(Seen([&Of] { return !Of.IsEmpty(); })); };
+	const auto Line = [Seen](TFunction<FText()> Of, const TCHAR* Style) { return SNew(STextBlock).TextStyle(FAppStyle::Get(), Style).AutoWrapText(true).Text_Lambda([Of] { return Of(); }).Visibility(Seen([Of] { return !Of().IsEmpty(); })); };
 	ChildSlot.Padding(8)
 	[
 		SNew(SVerticalBox)
@@ -107,23 +103,23 @@ void SPurrProfiler::Construct(const FArguments&)
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
-				SNew(SSegmentedControl<int32>).Value_Lambda([this] { return Seconds; }).OnValueChanged_Lambda([this](int32 Of)
+				SNew(SSegmentedControl<int32>).Value_Lambda([this] { return Span; }).OnValueChanged_Lambda([this](int32 Of)
 				{
-					Seconds = Of;
+					Span = Of;
 					Show();
 				})
-				+ SSegmentedControl<int32>::Slot(1).Text(LOCTEXT("Second", "Last second"))
-				+ SSegmentedControl<int32>::Slot(5).Text(LOCTEXT("Five", "Last 5 seconds"))
-				+ SSegmentedControl<int32>::Slot(0).Text(LOCTEXT("Since", "Since cleared"))
+				+ SSegmentedControl<int32>::Slot(0).Text(LOCTEXT("Second", "Last second"))
+				+ SSegmentedControl<int32>::Slot(1).Text(LOCTEXT("Five", "Last 5 seconds"))
+				+ SSegmentedControl<int32>::Slot(2).Text(LOCTEXT("Since", "Since cleared"))
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0)
 			[
-				SNew(STextBlock).TextStyle(FAppStyle::Get(), "SmallText").Text_Lambda([this] { return State(); }).Visibility(Seen([this] { return bShows; }))
+				SNew(STextBlock).TextStyle(FAppStyle::Get(), "SmallText").Text_Lambda([this] { return State(); }).Visibility(Seen([this] { return Shows(); }))
 			]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
 		[
-			SNew(STextBlock).AutoWrapText(true).Visibility(Seen([this] { return !bShows; })).Text_Lambda([this]
+			SNew(STextBlock).AutoWrapText(true).Visibility(Seen([this] { return !Shows(); })).Text_Lambda([this]
 			{
 				return !Match.IsValid() || !Match->IsRunning() ? LOCTEXT("NoPlay", "Press Play in a level with simulated Actors to time its match.")
 					: !GetDefault<UPurrEditorSettings>()->bRecordProfile ? LOCTEXT("Off", "Turn on Record to see where the match's time goes.") : LOCTEXT("Measuring", "Measuring...");
@@ -131,12 +127,12 @@ void SPurrProfiler::Construct(const FArguments&)
 		]
 		+ SVerticalBox::Slot().FillHeight(1)
 		[
-			SNew(SScrollBox).Visibility(Seen([this] { return bShows; }))
-			+ SScrollBox::Slot()[Line(Ticks, TEXT("NormalText.Important"))]
-			+ SScrollBox::Slot()[Line(Again, TEXT("NormalText"))]
-			+ SScrollBox::Slot()[Line(Frame, TEXT("NormalText"))]
+			SNew(SScrollBox).Visibility(Seen([this] { return Shows(); }))
+			+ SScrollBox::Slot()[Line([this] { return Now().Summary; }, TEXT("NormalText.Important"))]
+			+ SScrollBox::Slot()[Line([this] { return Now().Cost; }, TEXT("NormalText"))]
+			+ SScrollBox::Slot()[Line([this] { return Frame; }, TEXT("NormalText"))]
 			+ SScrollBox::Slot().Padding(0, 8, 0, 0)[SNew(SPurrBars, this)]
-			+ SScrollBox::Slot().Padding(0, 0, 0, 8)[Line(Slowest, TEXT("SmallText"))]
+			+ SScrollBox::Slot().Padding(0, 0, 0, 8)[Line([this] { return Now().Highest; }, TEXT("SmallText"))]
 			+ SScrollBox::Slot()[Head(LOCTEXT("Systems", "Systems"), LOCTEXT("ATick", "a tick"))]
 			+ SScrollBox::Slot()[SAssignNew(Systems.Box, SVerticalBox)]
 			+ SScrollBox::Slot().Padding(0, 12, 0, 0)[Head(LOCTEXT("Views", "Views"), LOCTEXT("AFrame", "a frame"))]
@@ -178,65 +174,51 @@ TSharedRef<SWidget> SPurrProfiler::Head(const FText& Name, const FText& Per) con
 // The row that is now at that place: they change places as they're read
 TSharedRef<SWidget> SPurrProfiler::Row(const FTable& Table, int32 Index) const
 {
-	const auto Is = [&Table, Index]() -> const FRow&
+	const auto Is = [this, &Table, Index]() -> const FPurrProfileRow&
 	{
-		static const FRow None;
-		return Table.Rows.IsValidIndex(Index) ? Table.Rows[Index] : None;
+		static const FPurrProfileRow None;
+		const TArray<FPurrProfileRow>& Rows = Now().*Table.Of;
+		return Rows.IsValidIndex(Index) ? Rows[Index] : None;
 	};
-	const auto When = [Is](bool bLink) { return TAttribute<EVisibility>::CreateLambda([Is, bLink] { return Is().Place.IsKnown() == bLink ? EVisibility::Visible : EVisibility::Collapsed; }); };
+	const auto At = [&Table, Index] { return Table.Places.IsValidIndex(Index) ? Table.Places[Index] : FPurrPlace(); };
+	const auto When = [At](bool bLink) { return TAttribute<EVisibility>::CreateLambda([At, bLink] { return At().IsKnown() == bLink ? EVisibility::Visible : EVisibility::Collapsed; }); };
 	const TSharedRef<SHorizontalBox> Its = SNew(SHorizontalBox);
 	Its->AddSlot().FillWidth(1)
 	[
 		SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth()[SNew(SHyperlink).Visibility(When(true)).Text_Lambda([Is] { return Is().Name; })
-			.ToolTipText_Lambda([Is] { return FText::FromString(Is().Place.ToString()); }).OnNavigate_Lambda([Is] { Is().Place.Open(); })]
-		+ SHorizontalBox::Slot().AutoWidth()[SNew(STextBlock).Visibility(When(false)).Text_Lambda([Is] { return Is().Name; })]
+		+ SHorizontalBox::Slot().AutoWidth()[SNew(SHyperlink).Visibility(When(true)).Text_Lambda([Is] { return FText::FromString(Is().Name); })
+			.ToolTipText_Lambda([At] { return FText::FromString(At().ToString()); }).OnNavigate_Lambda([At] { At().Open(); })]
+		+ SHorizontalBox::Slot().AutoWidth()[SNew(STextBlock).Visibility(When(false)).Text_Lambda([Is] { return FText::FromString(Is().Name); })]
 	];
 	for (int32 i = 0; i < 5; i++)
 	{
-		Its->AddSlot().AutoWidth()[SNew(SBox).WidthOverride(ColumnWidth).HAlign(HAlign_Right)[SNew(STextBlock).Text_Lambda([Is, i] { return Is().Words[i]; })]];
+		Its->AddSlot().AutoWidth()[SNew(SBox).WidthOverride(ColumnWidth).HAlign(HAlign_Right)[SNew(STextBlock).Text_Lambda([Is, i] { return Is().Columns[i]; })]];
 	}
 	return SNew(SOverlay)
 		+ SOverlay::Slot()
 		[
 			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda([Is] { return Is().Share; }))
+			+ SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda([Is] { return float(Is().Share); }))
 			[
 				SNew(SImage).Image(FAppStyle::GetBrush("WhiteBrush")).ColorAndOpacity(FStyleColors::Primary.GetSpecifiedColor().CopyWithNewOpacity(0.2f))
 			]
-			+ SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda([Is] { return 1 - Is().Share; }))
+			+ SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda([Is] { return float(1 - Is().Share); }))
 		]
 		+ SOverlay::Slot().Padding(0, 1)[Its];
 }
 
-void SPurrProfiler::Fill(FTable& Table, const TArray<FPurrProfileRow>& Now, const TArray<FPurrProfileRow>& Then, double Per)
+void SPurrProfiler::Fill(FTable& Table)
 {
-	Table.Rows.Reset(Now.Num());
-	double All = 0;
-	for (int32 i = 0; i < Now.Num(); i++)
+	const TArray<FPurrProfileRow>& Rows = Now().*Table.Of;
+	Table.Places.Reset(Rows.Num());
+	for (const FPurrProfileRow& Row : Rows)
 	{
-		const FPurrProfileRow None, &Of = Now[i], &Was = Then.IsValidIndex(i) && Then[i].Revision == Of.Revision ? Then[i] : None; // Another declaration's starts over
-		const double Took = Of.Ms - Was.Ms, Runs = double(Of.Runs - Was.Runs);
-		FRow& Its = Table.Rows.AddDefaulted_GetRef();
-		const FPurrPlace* Place = Places.Find(Of.Name);
-		Its.Place = Place ? *Place : FPurrPlace();
-		Its.Name = FText::FromString(Place ? Place->Name : Of.Name);
-		Its.Ms = Took / Per;
-		Its.Words[2] = FText::FromString(Ms(Runs > 0 ? Took / Runs : 0, false));
-		Its.Words[3] = FText::FromString(Ms(Of.LastMs, false));
-		Its.Words[4] = FText::FromString(Runs / Per < 10 ? FString::Printf(TEXT("%.2f"), Runs / Per) : FString::Printf(TEXT("%.0f"), Runs / Per));
-		All += Its.Ms;
+		const FPurrPlace* Place = Places.Find(Row.Name); // Where it's now, as the code may have changed under the match
+		Table.Places.Add(Place ? *Place : FPurrPlaces::At(Row.File, Row.Line, Row.Column));
 	}
-	Table.Rows.Sort([](const FRow& A, const FRow& B) { return A.Ms > B.Ms; });
-	for (FRow& Its : Table.Rows)
+	if (Table.Made != Rows.Num())
 	{
-		Its.Share = All > 0 ? float(Its.Ms / All) : 0;
-		Its.Words[0] = FText::FromString(Ms(Its.Ms, false));
-		Its.Words[1] = FText::FromString(FString::Printf(TEXT("%.1f"), Its.Share * 100));
-	}
-	if (Table.Made != Table.Rows.Num())
-	{
-		Table.Made = Table.Rows.Num();
+		Table.Made = Rows.Num();
 		Table.Box->ClearChildren();
 		for (int32 i = 0; i < Table.Made; i++)
 		{
@@ -245,36 +227,19 @@ void SPurrProfiler::Fill(FTable& Table, const TArray<FPurrProfileRow>& Now, cons
 	}
 }
 
-// The read the span begins at, null where it has none but the last
-const FPurrProfile* SPurrProfiler::Before() const
-{
-	if (History.Num() < 2)
-	{
-		return nullptr;
-	}
-	const FPurrProfile* From = Seconds ? &*History[0] : Cleared.Get();
-	for (const TSharedRef<FPurrProfile>& Read : History)
-	{
-		if (Seconds && Read->At <= History.Last()->At - Seconds)
-		{
-			From = &*Read;
-		}
-	}
-	return From == &*History.Last() ? nullptr : From;
-}
-
 void SPurrProfiler::Clear()
 {
-	Cleared.Reset();
-	if (History.Num())
+	for (FPurrProfile& One : Spans)
 	{
-		Cleared = History.Last();
-		History = { Cleared.ToSharedRef() };
+		One = FPurrProfile();
 	}
-	Show();
+	if (Match.IsValid())
+	{
+		Match->ClearProfile();
+	}
 }
 
-// Four times a second, what the match that plays has measured
+// What the match that plays has measured, where that's other than what is shown
 void SPurrProfiler::Follow()
 {
 	const bool bRecord = GetDefault<UPurrEditorSettings>()->bRecordProfile;
@@ -286,58 +251,29 @@ void SPurrProfiler::Follow()
 	if (Plays && Match.Get() != Plays) // The last match's numbers stay until another one's come
 	{
 		Match = Plays;
-		History.Reset();
-		Cleared.Reset();
-		Still = 0;
-		bShows = false;
-	}
-	if (!Plays || !bRecord || World->bDebugPauseExecution)
-	{
-		SeenAt = 0;
-		return;
-	}
-	const double Now = FPlatformTime::Seconds();
-	Clock += SeenAt > 0 ? Now - SeenAt : 0;
-	SeenAt = Now;
-	if (History.Num() && Clock - ReadAt < ReadEvery)
-	{
-		return;
-	}
-	ReadAt = Clock;
-	const TSharedRef<FPurrProfile> Read = MakeShared<FPurrProfile>();
-	if (!Plays->ReadProfile(*Read))
-	{
-		return;
-	}
-	if (History.Num() && Read->Ticks == TicksRead) // Not kept: a pause pushes nothing out, and its time isn't the ticks'
-	{
-		if (++Still == PausedReads && History.Num() > 2) // The read it began in has some of its time
+		for (FPurrProfile& One : Spans)
 		{
-			History.Pop();
-			Show();
+			One = FPurrProfile();
 		}
+	}
+	const double Clock = FPlatformTime::Seconds();
+	if (!Plays || !bRecord || Clock - AskedAt < AskEvery)
+	{
 		return;
 	}
-	TicksRead = Read->Ticks;
-	if (History.Num() && Still >= PausedReads)
+	AskedAt = Clock;
+	bool bOther = false;
+	for (int32 i = 0; i < UE_ARRAY_COUNT(Spans); i++)
 	{
-		ReadAt = Clock = History.Last()->At + ReadEvery;
+		bOther |= Plays->ReadProfile(SpanSeconds[i], Spans[i]);
 	}
-	Still = 0;
-	Read->At = Clock;
-	if (History.Num() && Read->Ticks < History.Last()->Ticks) // Another match, begun in the same game
+	if (bOther)
 	{
-		History.Reset();
-		Cleared.Reset();
+		const FVector2D Of = Plays->ProfiledFrame();
+		Frame = FText::FromString(FString::Printf(TEXT("In Unreal's frame: the match %.2f ms, updating Actors %.2f ms"), Of.X, Of.Y));
+		Places.Renew();
+		Show();
 	}
-	History.Add(Read);
-	Cleared = Cleared ? Cleared : Read;
-	while (History.Num() > 2 && Read->At - History[0]->At > KeptSeconds)
-	{
-		History.RemoveAt(0);
-	}
-	Places.Renew();
-	Show();
 }
 
 // Which numbers these are, where they aren't the match's as it runs
@@ -346,36 +282,13 @@ FText SPurrProfiler::State() const
 	const UWorld* World = GEditor ? GEditor->PlayWorld.Get() : nullptr;
 	return !World || !Match.IsValid() || !Match->IsRunning() ? LOCTEXT("LastPlay", "Last Play")
 		: !GetDefault<UPurrEditorSettings>()->bRecordProfile ? LOCTEXT("RecordOff", "Record is off")
-		: World->bDebugPauseExecution || Still >= PausedReads ? LOCTEXT("Paused", "Paused") : FText();
+		: World->bDebugPauseExecution || Now().bPaused ? LOCTEXT("Paused", "Paused") : FText();
 }
 
 void SPurrProfiler::Show()
 {
-	const FPurrProfile* Then = Before();
-	bShows = Then != nullptr;
-	if (!Then)
-	{
-		return;
-	}
-	const FPurrProfile& Now = *History.Last();
-	const double Took = Now.At - Then->At, Ran = double(Now.Ticks - Then->Ticks), Of = FMath::Max(Ran, 1.0);
-	const double InSystems = Now.SystemsMs - Then->SystemsMs, InRest = Now.AfterMs - Then->AfterMs;
-	// A client's rollbacks are among the ticks, and said apart: the rest are as many a second as the match's rate
-	const double Reran = double(Now.TicksAgain) - double(Then->TicksAgain), InThose = Now.AgainMs - Then->AgainMs;
-	Ticks = Ran == 0 ? LOCTEXT("NoTick", "No tick ran.") : FText::FromString(FString::Printf(TEXT("%.0f ticks a second, %s a tick: systems %s, then %s for adds, removes, handlers and tasks"),
-		(Ran - Reran) / Took, *Ms((InSystems + InRest) / Of), *Ms(InSystems / Of), *Ms(InRest / Of)));
-	Again = Reran <= 0 ? FText() : FText::FromString(FString::Printf(TEXT("Run again after corrections: %.0f more ticks a second, %s each. All ticks take %s a second"), Reran / Took, *Ms(InThose / Reran), *Ms((InSystems + InRest) / Took)));
-	const double Frames = FMath::Max(double(Now.Frames - Then->Frames), 1.0);
-	Frame = FText::FromString(FString::Printf(TEXT("In Unreal's frame: the match %s, updating Actors %s"), *Ms((Now.FrameMs - Then->FrameMs) / Frames), *Ms((Now.ShowMs - Then->ShowMs) / Frames)));
-	Bars.Reset();
-	for (int32 i = 1; i < History.Num(); i++)
-	{
-		const FPurrProfile &A = *History[i - 1], &B = *History[i];
-		Bars.Add(B.Ticks == A.Ticks ? 0.0f : float((B.SystemsMs - A.SystemsMs + B.AfterMs - A.AfterMs) / double(B.Ticks - A.Ticks)));
-	}
-	Slowest = FText::FromString(FString::Printf(TEXT("Highest bar: %s a tick"), *Ms(FMath::Max(Bars))));
-	Fill(Systems, Now.Systems, Then->Systems, Of);
-	Fill(Views, Now.Views, Then->Views, Frames);
+	Fill(Systems);
+	Fill(Views);
 }
 
 #undef LOCTEXT_NAMESPACE

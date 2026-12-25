@@ -174,6 +174,11 @@ public:
 
 	ON(PlayerJoined) void Join(FPlayerID Player)
 	{
+		for (AArenaPlayer* Theirs : Match::FindAll<AArenaPlayer>())
+		{
+			if (Theirs->Player == Player) return; // They came back, and still have it
+		}
+
 		AArenaPlayer* Body = Match::Spawn(PlayerClass, SpawnPoints[Joined % SpawnPoints.Num()]);
 		Body->Player = Player;
 		Body->GiveOwnership(Player);
@@ -191,7 +196,8 @@ public:
 ```
 
 - **A player joining is an event of the match**: its handler runs on every machine as someone joins, the host too, as
-  Play starts.
+  Play starts. Someone who comes back joins again, so it looks for a player of theirs first: a match loaded from a
+  checkpoint still has it.
 - **`GiveOwnership(Player)`** makes the new player theirs: the player's tick then runs with their input.
 - **`Match::FindAll<T>()`** is every player in the match, in the same order on every machine.
 

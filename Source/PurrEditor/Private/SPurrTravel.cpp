@@ -114,26 +114,25 @@ void SPurrTravel::Construct(const FArguments&)
 {
 	using EState = FPurrTravel::EState;
 	const auto Paused = [this] { return Is.IsPaused(); };
+	const auto Can = [this](FPurrTravel::ECan What) { return [this, What] { return (Is.Can & What) != 0; }; };
 	const auto Replays = [this] { return Is.State == EState::Replay; };
 	const auto Seen = [](TSharedRef<SWidget> Its, TFunction<bool()> When)
 	{
 		Its->SetVisibility(TAttribute<EVisibility>::CreateLambda([When] { return When() ? EVisibility::Visible : EVisibility::Collapsed; }));
 		return Its;
 	};
-	const auto Can = [this] { return Is.CanPause(); };
 
 	const TSharedRef<SWrapBox> Row = SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(4, 4));
 	const auto Add = [&Row](TSharedRef<SWidget> Its) { Row->AddSlot().VAlign(VAlign_Center)[Its]; };
-	Add(Seen(Button(LOCTEXT("Pause", "Pause"), LOCTEXT("PauseTip", "Pauses at the latest tick. Other players keep playing."), [](UPurrMatch& On) { On.SetPaused(true); }, Can), [Paused] { return !Paused(); }));
-	Add(Seen(Button(LOCTEXT("Resume", "Resume"), LOCTEXT("ResumeTip", "Goes on from the latest tick, or plays the recording."), [](UPurrMatch& On) { On.SetPaused(false); }, Can), Paused));
-	Add(Button(LOCTEXT("Back", "Back"), LOCTEXT("BackTip", "Shows the previous tick."), [this](UPurrMatch&) { Choose(Is.Shown - 1); }, [this, Paused] { return Paused() && Is.Shown > Is.First; }));
-	Add(Button(LOCTEXT("Step", "Step"), LOCTEXT("StepTip", "Shows the next tick, or runs one at the latest."), [](UPurrMatch& On) { On.StepTick(); }, Paused));
+	Add(Seen(Button(LOCTEXT("Pause", "Pause"), LOCTEXT("PauseTip", "Pauses at the latest tick. Other players keep playing."), [](UPurrMatch& On) { On.SetPaused(true); }, Can(FPurrTravel::Pause)), [Paused] { return !Paused(); }));
+	Add(Seen(Button(LOCTEXT("Resume", "Resume"), LOCTEXT("ResumeTip", "Goes on from the latest tick, or plays the recording."), [](UPurrMatch& On) { On.SetPaused(false); }, Can(FPurrTravel::Pause)), Paused));
+	Add(Button(LOCTEXT("Back", "Back"), LOCTEXT("BackTip", "Shows the previous tick."), [this](UPurrMatch&) { Choose(Is.Shown - 1); }, Can(FPurrTravel::Back)));
+	Add(Button(LOCTEXT("Step", "Step"), LOCTEXT("StepTip", "Shows the next tick, or runs one at the latest."), [](UPurrMatch& On) { On.StepTick(); }, Can(FPurrTravel::Step)));
 	Add(Button(LOCTEXT("Continue", "Continue From Here"), LOCTEXT("ContinueTip", "Resumes the match from this tick and drops the later ones, for every player."),
-		[](UPurrMatch& On) { On.ContinueFromHere(); }, [this] { return Is.State == EState::Paused && !Is.Followed; }));
-	Add(Button(LOCTEXT("Save", "Save Recording..."), LOCTEXT("SaveTip", "Saves the match from its start as a .purrrec file."), [this](UPurrMatch& On) { Save(On); },
-		[this, Can, Replays] { return Can() && !Replays() && Is.Followed != 1 && Is.Followed != 2; }));
+		[](UPurrMatch& On) { On.ContinueFromHere(); }, Can(FPurrTravel::Continue)));
+	Add(Button(LOCTEXT("Save", "Save Recording..."), LOCTEXT("SaveTip", "Saves the match from its start as a .purrrec file."), [this](UPurrMatch& On) { Save(On); }, Can(FPurrTravel::Save)));
 	Add(Seen(Button(LOCTEXT("Open", "Open Recording..."), LOCTEXT("OpenTip", "Replays a .purrrec file and checks that this build gives the same results."), [this](UPurrMatch& On) { Open(On); },
-		[this] { return Is.State != EState::Off; }), [Replays] { return !Replays(); }));
+		Can(FPurrTravel::Open)), [Replays] { return !Replays(); }));
 	Add(Seen(Button(LOCTEXT("End", "Back to the Match"), LOCTEXT("EndTip", "Closes the recording and returns to the paused match."), [](UPurrMatch& On) { On.EndReplay(); }, Replays), Replays));
 	Add(SNew(STextBlock).Text(LOCTEXT("Keep", "Keep")));
 	Add(SNew(SSpinBox<float>).MinValue(0.0f).MaxValue(120.0f).Delta(1.0f).MinDesiredWidth(50.0f).ToolTipText(LOCTEXT("KeepTip", "How many seconds of the match to keep. 0 turns time travel off."))
@@ -163,8 +162,8 @@ void SPurrTravel::Construct(const FArguments&)
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[Row]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 4)[SNew(SPurrTicks, this)]
-		+ SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text(this, &SPurrTravel::Where)]
-		+ SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).AutoWrapText(true).Text(this, &SPurrTravel::Note)]
+		+ SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text_Lambda([this] { return Where; })]
+		+ SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).AutoWrapText(true).Text_Lambda([this] { return Note; })]
 	];
 }
 
@@ -175,7 +174,13 @@ void SPurrTravel::Choose(int32 Tick)
 
 void SPurrTravel::Refresh()
 {
-	Is = Match.IsValid() && Match->IsRunning() ? Match->GetTravel() : FPurrTravel();
+	const bool bRuns = Match.IsValid() && Match->IsRunning();
+	Is = bRuns ? Match->GetTravel() : FPurrTravel();
+	Where = bRuns ? FText::FromString(Match->Words(EPurrWords::Travel)) : FText();
+	Note = !Problem.IsEmpty() ? FText::FromString(Problem)
+		: !bRuns ? LOCTEXT("NoPlay", "Press Play in a level with simulated Actors to use time travel.")
+		: Is.State == FPurrTravel::EState::Off ? LOCTEXT("Off", "Set Keep above 0 to keep ticks.")
+		: FText::FromString(Match->Words(EPurrWords::TravelNote));
 }
 
 SPurrTravel::~SPurrTravel()
@@ -204,61 +209,6 @@ void SPurrTravel::Follow()
 	}
 	Chosen = INDEX_NONE;
 	Refresh();
-}
-
-FText SPurrTravel::Where() const
-{
-	const FText Shown = FText::AsNumber(Is.Shown, &FNumberFormattingOptions::DefaultNoGrouping()), Last = FText::AsNumber(Is.Last, &FNumberFormattingOptions::DefaultNoGrouping());
-	switch (Is.State)
-	{
-	case FPurrTravel::EState::Live:
-		return FText::Format(LOCTEXT("Live", "Tick {0}, keeping from {1}, {2} a second"), Last, FText::AsNumber(Is.First, &FNumberFormattingOptions::DefaultNoGrouping()), Is.TickRate);
-	case FPurrTravel::EState::Paused:
-		return FText::Format(Is.bBackground ? LOCTEXT("Behind", "Tick {0} of {1}. The match keeps running for the others") : LOCTEXT("Paused", "Tick {0} of {1}"), Shown, Last);
-	case FPurrTravel::EState::Replay:
-		return FText::Format(Is.bPlaying ? LOCTEXT("Playing", "Recording: tick {0} of {1}, playing") : LOCTEXT("Recording", "Recording: tick {0} of {1}"), Shown, Last);
-	default:
-		return FText();
-	}
-}
-
-FText SPurrTravel::Note() const
-{
-	const auto Number = [](int32 Tick) { return FText::AsNumber(Tick, &FNumberFormattingOptions::DefaultNoGrouping()); };
-	if (!Problem.IsEmpty())
-	{
-		return FText::FromString(Problem);
-	}
-	if (!Match.IsValid() || !Match->IsRunning())
-	{
-		return LOCTEXT("NoPlay", "Press Play in a level with simulated Actors to use time travel.");
-	}
-	if (Is.State == FPurrTravel::EState::Off)
-	{
-		return LOCTEXT("Off", "Set Keep above 0 to keep ticks.");
-	}
-	if (Is.State == FPurrTravel::EState::None)
-	{
-		return Is.Why.IsEmpty() ? LOCTEXT("NoMatch", "No match yet.") : FText::FromString(Is.Why);
-	}
-	if (!Is.Refused.IsEmpty())
-	{
-		return FText::FromString(Is.Refused);
-	}
-	if (Is.State != FPurrTravel::EState::Replay)
-	{
-		return FText();
-	}
-	if (Is.Differs)
-	{
-		return FText::Format(LOCTEXT("Differs", "Tick {0} gives a different result in this build than in the recording (world hash {1}, recorded {2})."), Number(Is.Differs),
-			FText::FromString(FString::Printf(TEXT("%016llx"), Is.Got)), FText::FromString(FString::Printf(TEXT("%016llx"), Is.Expected)));
-	}
-	if (Is.Unreadable)
-	{
-		return FText::Format(LOCTEXT("Unreadable", "This build can't replay tick {0} of the recording."), Number(Is.Unreadable));
-	}
-	return Is.OtherBuild == 2 ? LOCTEXT("OtherData", "This recording comes from a build with other data, so its ticks aren't checked.") : FText();
 }
 
 void SPurrTravel::Save(UPurrMatch& On)

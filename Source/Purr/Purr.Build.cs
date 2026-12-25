@@ -7,6 +7,7 @@ public class Purr : ModuleRules
 	public Purr(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+		bUseUnity = false; // Files here share names of their own, which Unreal joins where the plugin is committed to Git
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "DeveloperSettings", "Engine", "InputCore", "PhysicsCore" });
 		PrivateDependencyModuleNames.AddRange(new[] { "ApplicationCore", "EngineSettings", "EnhancedInput", "Projects", "Slate", "SlateCore", "Sockets" });
 

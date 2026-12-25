@@ -1,6 +1,5 @@
 #include "PurrPlaces.h"
 
-#include "Algo/BinarySearch.h"
 #include "Dom/JsonObject.h"
 #include "EdGraph/EdGraphNode.h"
 #include "Editor.h"
@@ -37,197 +36,106 @@ void FPurrPlace::Open() const
 	}
 }
 
-FString FPurrPlaces::Built(const TCHAR* File)
-{
-	return FPaths::GetPath(UPurrMatch::LevelFile()) / File;
-}
-
-// A line of game.purr.map, by the file it names: a Blueprint's says in its first line which asset it was written of
-FPurrPlace FPurrPlaces::Mapped(const FString& File, int32 Line, int32 Column, TMap<FString, FString>& Blueprints) const
+// A Blueprint's code is a file of the editor's, whose first line says which asset it was written of
+FPurrPlace FPurrPlaces::At(const FString& File, int32 Line, int32 Column)
 {
 	FPurrPlace Place;
-	if (FPaths::IsRelative(File)) // The simulation's own, which no project has
+	if (File.IsEmpty() || FPaths::IsRelative(File)) // The plugin's own, which no project has
 	{
 		return Place;
+	}
+	if (FPaths::GetCleanFilename(FPaths::GetPath(File)) == TEXT("PurrBlueprints"))
+	{
+		FString Text, First, Rest;
+		FFileHelper::LoadFileToString(Text, *File, FFileHelper::EHashOptions::None, FILEREAD_Silent);
+		if (!Text.Left(1024).Split(TEXT("Generated from the Blueprint "), nullptr, &Rest) || !Rest.Split(TEXT(" by the "), &First, nullptr))
+		{
+			return Place; // Gone since: what was written of it is nothing to open
+		}
+		Place.Blueprint = First;
 	}
 	Place.File = File;
 	Place.Line = Line;
 	Place.Column = Column;
-	if (FPaths::GetCleanFilename(FPaths::GetPath(File)) == TEXT("PurrBlueprints"))
-	{
-		const FString* Known = Blueprints.Find(File);
-		if (!Known)
-		{
-			FString Text, First, Rest;
-			FFileHelper::LoadFileToString(Text, *File, FFileHelper::EHashOptions::None, FILEREAD_Silent);
-			First = Text.Left(1024);
-			Known = &Blueprints.Add(File, First.Split(TEXT("Generated from the Blueprint "), nullptr, &Rest) && Rest.Split(TEXT(" by the "), &First, nullptr) ? First : FString());
-		}
-		Place.Blueprint = *Known;
-		if (Place.Blueprint.IsEmpty()) // Gone since: what was written of it is nothing to open
-		{
-			return FPurrPlace();
-		}
-	}
 	return Place;
 }
 
 bool FPurrPlaces::Renew()
 {
-	const FString Outline = Built(TEXT("outline.json"));
-	const FDateTime Now = IFileManager::Get().GetTimeStamp(*Outline);
+	const FString File = FPaths::GetPath(UPurrMatch::LevelFile()) / TEXT("schedule.json");
+	const FDateTime Now = IFileManager::Get().GetTimeStamp(*File);
 	if (Now == Of)
 	{
 		return false;
 	}
-	Of = Now;
-	Names.Reset();
-	Lowered.Reset();
-	Lines.Reset();
-
-	TMap<FString, FString> Blueprints;
-	TArray<FString> Map;
-	FFileHelper::LoadFileToStringArray(Map, *(FPaths::ProjectIntermediateDir() / TEXT("PurrSource/game.purr.map")));
-	for (const FString& One : Map)
-	{
-		TArray<FString> Words; // game.purr's line, the file, its line and column
-		if (One.ParseIntoArray(Words, TEXT("\t"), false) >= 4 && Words[0].IsNumeric())
-		{
-			Lines.Add({ FCString::Atoi(*Words[0]), Mapped(Words[1], FCString::Atoi(*Words[2]), FCString::Atoi(*Words[3]), Blueprints) });
-		}
-	}
-
 	FString Text;
 	TSharedPtr<FJsonObject> Whole;
-	const TArray<TSharedPtr<FJsonValue>>* Declared = nullptr;
-	if (!FFileHelper::LoadFileToString(Text, *Outline, FFileHelper::EHashOptions::None, FILEREAD_Silent) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Whole)
-		|| !Whole->TryGetArrayField(TEXT("declarations"), Declared))
+	if (Now != FDateTime::MinValue() && (!FFileHelper::LoadFileToString(Text, *File, FFileHelper::EHashOptions::None, FILEREAD_Silent)
+		|| !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Whole) || !Whole))
 	{
-		Of = FDateTime::MinValue(); // A build is writing it: whole the next time
-		return true;
+		return false; // A build is writing it: whole the next time
 	}
-	TMap<FString, FString> Classes; // By purr's name, as its author has it
-	for (const TSharedPtr<FJsonValue>& One : *Declared)
+	Of = Now;
+	Names.Reset();
+	Lines.Reset();
+	Hints.Reset();
+	const auto Each = [&Whole](const TCHAR* Field, TFunctionRef<void(const FJsonObject&)> Do)
 	{
-		const TSharedPtr<FJsonObject> Is = One->AsObject();
-		const FString Name = Is->GetStringField(TEXT("name")), File = Is->GetStringField(TEXT("file"));
-		const int32 Line = Is->GetIntegerField(TEXT("line"));
-		FPurrPlace Place;
-		if (FPaths::GetCleanFilename(File) == TEXT("game.purr"))
+		const TArray<TSharedPtr<FJsonValue>>* All = nullptr;
+		if (Whole && Whole->TryGetArrayField(Field, All))
 		{
-			Lowered.Add(Name);
-			const int32 At = Algo::BinarySearchBy(Lines, Line, &FMapped::Line);
-			Place = At == INDEX_NONE ? Place : Lines[At].Place;
-		}
-		else if (FPaths::IsUnderDirectory(File, FPaths::ConvertRelativePathToFull(FPaths::GameSourceDir()))) // A .purr file of the project's own
-		{
-			Place.File = File;
-			Place.Line = Line;
-			Place.Column = Is->GetIntegerField(TEXT("column"));
-		}
-		if (!Place.IsKnown())
-		{
-			continue;
-		}
-		Place.Name = Place.Blueprint.IsEmpty() ? Name : Place.ToString();
-		if (Is->GetStringField(TEXT("kind")) == TEXT("component"))
-		{
-			Classes.Add(Name, Place.Name);
-		}
-		else
-		{
-			Place.Name = Name;
-		}
-		Names.Add(Name, Place);
-	}
-	// A class's method is <class>_<method> in Purr: the longest class that begins it, as one's name may begin another's
-	for (TPair<FString, FPurrPlace>& One : Names)
-	{
-		if (Classes.Contains(One.Key))
-		{
-			continue;
-		}
-		for (int32 At = One.Key.Len() - 1; At > 0; At--)
-		{
-			const FString* Class = One.Key[At] == '_' && At + 1 < One.Key.Len() ? Classes.Find(One.Key.Left(At)) : nullptr;
-			if (Class)
+			for (const TSharedPtr<FJsonValue>& One : *All)
 			{
-				One.Value.Name = *Class + TEXT("::") + One.Key.Mid(At + 1);
-				break;
+				Do(*One->AsObject());
 			}
 		}
+	};
+	TMap<FString, FPurrPlace> Known; // One a Blueprint's file is read for is asked for by many lines
+	const auto PlaceOf = [&Known](const FJsonObject& Is)
+	{
+		FString Named;
+		int32 Line = 0, Column = 0;
+		if (!Is.TryGetStringField(TEXT("file"), Named) || !Is.TryGetNumberField(TEXT("line"), Line) || !Is.TryGetNumberField(TEXT("column"), Column))
+		{
+			return FPurrPlace();
+		}
+		const FPurrPlace* Its = Known.Find(Named);
+		FPurrPlace Place = Its ? *Its : Known.Add(Named, At(Named, Line, Column));
+		Place.Line = Line;
+		Place.Column = Column;
+		return Place;
+	};
+	Each(TEXT("systems"), [&](const FJsonObject& Is)
+	{
+		if (const FPurrPlace Place = PlaceOf(Is); Place.IsKnown())
+		{
+			Names.Add(Is.GetStringField(TEXT("name")), Place);
+		}
+	});
+	Each(TEXT("lines"), [&](const FJsonObject& Is)
+	{
+		TArray<FPurrSpan>& Line = Lines.AddDefaulted_GetRef();
+		for (const TSharedPtr<FJsonValue>& One : Is.GetArrayField(TEXT("spans")))
+		{
+			const FJsonObject& Span = *One->AsObject();
+			FPurrSpan& To = Line.Add_GetRef({ Span.GetStringField(TEXT("text")), PlaceOf(Span) });
+			Span.TryGetStringField(TEXT("tip"), To.Tip);
+			if (To.Place.Blueprint.Len() && To.Text == FString::Printf(TEXT("%s:%d"), *FPaths::GetCleanFilename(To.Place.File), To.Place.Line))
+			{
+				To.Text = To.Place.ToString(); // No line of a file its author has
+			}
+		}
+	});
+	if (Lines.Num() && Lines[0].Num())
+	{
+		Lines[0][0].Text.RemoveFromStart(TEXT("PurrSource: ")); // The folder it was built of
 	}
+	Each(TEXT("hints"), [&](const FJsonObject& Is)
+	{
+		if (const FPurrPlace Place = PlaceOf(Is); Place.IsKnown())
+		{
+			Hints.Add({ Place, Is.GetStringField(TEXT("id")) + TEXT(": ") + Is.GetStringField(TEXT("message")) });
+		}
+	});
 	return true;
-}
-
-FPurrPlace FPurrPlaces::At(int32 Line) const
-{
-	const int32 Next = Algo::UpperBoundBy(Lines, Line, &FMapped::Line);
-	return Next > 0 ? Lines[Next - 1].Place : FPurrPlace();
-}
-
-TArray<FPurrSpan> FPurrPlaces::Read(const FString& Line) const
-{
-	TArray<FPurrSpan> Out;
-	FString Plain;
-	const auto Put = [&](const FString& Text, const FPurrPlace& Place)
-	{
-		if (Plain.Len())
-		{
-			Out.Add({ Plain, FPurrPlace() });
-			Plain.Reset();
-		}
-		Out.Add({ Text, Place });
-	};
-	const auto Number = [&Line](int32& From) // The digits there, past which From goes
-	{
-		int32 Value = 0;
-		for (; From < Line.Len() && FChar::IsDigit(Line[From]); From++)
-		{
-			Value = FMath::Min(Value, 100000000) * 10 + (Line[From] - '0');
-		}
-		return Value;
-	};
-	bool bOfLowered = false; // It begins with a name of game.purr's, whose lines the ones it says are then
-	bool bFirst = true;
-	for (int32 i = 0; i < Line.Len();)
-	{
-		if (!FChar::IsAlpha(Line[i]) && Line[i] != '_')
-		{
-			Plain += Line[i++];
-			continue;
-		}
-		int32 End = i;
-		while (End < Line.Len() && (FChar::IsAlnum(Line[End]) || Line[End] == '_' || (Line[End] == '.' && End + 1 < Line.Len() && FChar::IsAlpha(Line[End + 1]))))
-		{
-			End++;
-		}
-		const FString Word = Line.Mid(i, End - i);
-		bOfLowered = bFirst ? Lowered.Contains(Word) : bOfLowered;
-		bFirst = false;
-		int32 Past = End + 1;
-		const bool bPlace = End < Line.Len() && ((Word == TEXT("game.purr") && Line[End] == ':') || (Word == TEXT("line") && bOfLowered && Line[End] == ' '));
-		const int32 Said = bPlace ? Number(Past) : 0;
-		const FPurrPlace There = Said ? At(Said) : FPurrPlace();
-		if (There.IsKnown())
-		{
-			Put(There.ToString(), There);
-			i = Past;
-			continue;
-		}
-		if (const FPurrPlace* Known = Find(Word))
-		{
-			Put(Known->Name, *Known);
-		}
-		else
-		{
-			Plain += Word;
-		}
-		i = End;
-	}
-	if (Plain.Len())
-	{
-		Out.Add({ Plain, FPurrPlace() });
-	}
-	return Out;
 }

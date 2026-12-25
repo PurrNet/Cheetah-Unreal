@@ -2,10 +2,7 @@
 
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
-#include "HAL/FileManager.h"
 #include "HAL/PlatformApplicationMisc.h"
-#include "Misc/FileHelper.h"
-#include "PurrHeld.h"
 #include "Styling/AppStyle.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SHyperlink.h"
@@ -105,34 +102,17 @@ TSharedRef<ITableRow> SPurrSchedule::Row(FLine Line, const TSharedRef<STableView
 // The last build's, read again after each
 void SPurrSchedule::Follow()
 {
-	const FString File = FPurrPlaces::Built(TEXT("schedule.txt"));
-	const FDateTime Now = IFileManager::Get().GetTimeStamp(*File);
-	if (!Places.Renew() && Now == Of)
+	if (!Places.Renew())
 	{
 		return;
 	}
-	Of = Now;
 	Lines.Reset();
 	Widest = 0;
-	FString Whole;
-	FFileHelper::LoadFileToString(Whole, *File, FFileHelper::EHashOptions::None, FILEREAD_Silent); // None is no error: nothing was built yet
-	TArray<FString> Text;
-	Whole.ParseIntoArrayLines(Text, false);
-	const TMap<FString, FPurrHeld> Held = FPurrHeld::Of(Text, Places);
-	for (FString& One : Text)
+	for (const TArray<FPurrSpan>& Line : Places.Lines)
 	{
-		if (Lines.IsEmpty())
-		{
-			One.RemoveFromStart(TEXT("PurrSource: ")); // The folder it was built of
-		}
-		Lines.Add(MakeShared<TArray<FPurrSpan>>(Places.Read(One)));
-		if (const FPurrHeld* Its = One.StartsWith(TEXT("stage ")) ? Held.Find(FPurrHeld::Method(One)) : nullptr)
-		{
-			Lines.Last()->Add({ TEXT("   <- hint: ") });
-			Lines.Last()->Add({ Its->Place.ToString(), Its->Place, Its->Says });
-		}
+		Lines.Add(MakeShared<TArray<FPurrSpan>>(Line));
 		int32 Letters = 0;
-		for (const FPurrSpan& Span : *Lines.Last())
+		for (const FPurrSpan& Span : Line)
 		{
 			Letters += Span.Text.Len();
 		}
@@ -144,7 +124,7 @@ void SPurrSchedule::Follow()
 FText SPurrSchedule::Said() const
 {
 	return Lines.IsEmpty() ? LOCTEXT("None", "Press Play in a level with simulated Actors: its match's schedule shows here once it's built.")
-		: FText::Format(LOCTEXT("From", "From the build of {0}"), FText::AsDateTime(Of));
+		: FText::Format(LOCTEXT("From", "From the build of {0}"), FText::AsDateTime(Places.Of));
 }
 
 #undef LOCTEXT_NAMESPACE

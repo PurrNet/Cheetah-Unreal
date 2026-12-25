@@ -21,18 +21,16 @@ struct purr_unreal_api;
 
 /**
  * What follows the match that Play runs, for others to be in it with the code the host saves: the editor's, none in a game
- * (notes/shared-play.md). An event and a word are purr/share.h's.
+ * (notes/shared-play.md). It carries lines between the match and `purr edits` (purr/embed.h, purr_embed_edits_next), in UTF-8.
  */
 class IPurrEdits
 {
 public:
 	virtual ~IPurrEdits() = default;
-	/** Folder: where the build it runs is. */
-	virtual void Began(UPurrMatch& Match, const FString& Folder) = 0;
+	/** Folder: where the build it runs is. Whether to follow it. */
+	virtual bool Began(UPurrMatch& Match, const FString& Folder) = 0;
 	virtual void Ended(UPurrMatch& Match) = 0;
-	virtual void Told(UPurrMatch& Match, uint32 Event, TConstArrayView<uint8> Bytes) = 0;
-	/** Another build came into the match, which went on in it, or began again for Why. */
-	virtual void TookIn(UPurrMatch& Match, const FString& Why) = 0;
+	virtual void Told(UPurrMatch& Match, const char* Line) = 0;
 };
 
 /** A field across this frame's rows. The packet can be unaligned, so read each value by copy. */
@@ -121,11 +119,13 @@ struct FPurrTravel
 	bool bPlaying = false, bBackground = false;
 	uint8 OtherBuild = 0; // 1: its rules were others. 2: its data too, so nothing is checked
 	uint8 Followed = 0;   // 1 and 2: kept to show, not to go on from or save. 3: another machine's, which can be saved
+	enum ECan : uint8 { Pause = 1, Back = 2, Step = 4, Continue = 8, Save = 16, Open = 32 };
+	uint8 Can = 0; // What would do something now: ECan's, or-ed
 	uint64 Hash = 0;              // The shown tick's world's
 	uint64 Got = 0, Expected = 0; // At Differs: this build's, and the recording's
 	FString Why, Refused;
 
-	bool CanPause() const { return State > EState::None; }
+	bool CanPause() const { return (Can & Pause) != 0; }
 	bool IsPaused() const { return State == EState::Paused || (State == EState::Replay && !bPlaying); }
 };
 
@@ -136,31 +136,38 @@ struct FPurrStatus
 	bool bServer = false, bOpen = false; // This machine runs it, and others can join it
 	uint8 Consensus = 0;                 // 1 while a Consensus room opens, 2 in one
 	uint16 Match = 0;                    // Which: another once one is started, joined or taken over
-	int32 Player = 0, PingMs = 0, Tick = 0, Confirmed = 0, DelayTicks = 0;
-	uint32 Again = 0, Desyncs = 0;       // Ticks run again after a correction, and worlds sent again, in this match so far
-	uint64 Sent = 0, Received = 0;       // Bytes
+	int32 Player = 0, PingMs = 0, Tick = 0, DelayTicks = 0;
+	int32 AheadTicks = 0;                // Run past the last confirmed one
+	uint32 Desyncs = 0;                  // Worlds sent again, in this match so far
+	uint32 SentRate = 0, ReceivedRate = 0, AgainRate = 0; // Bytes, bytes and ticks run again after a correction, a second
 	FString Room, Message;               // The message: why the last match ended, or why there is no room
 	TArray<int32> Players;               // Who is in it, the lowest number first
 };
 
-/** A system of the tick, or a view of the frame, as the match timed it. */
-struct FPurrProfileRow
+/** What UPurrMatch::Words says: the editor's windows have the same in every engine. */
+enum class EPurrWords : uint8
 {
-	FString Name, File; // As purr has them
-	int32 Line = 0;
-	uint64 Revision = 0; // Another once the row is another declaration's, after a reload
-	uint64 Runs = 0;
-	double Ms = 0, LastMs = 0; // All its runs together, and the last
+	Session,    // What this machine does in the match
+	Travel,     // Where time travel is
+	TravelNote, // What to know of it: why the match can't be paused, why a recording wasn't shown, what differs in it
 };
 
-/** Where a match's time went, each number added up from its start: a reader takes two and subtracts. */
+/** A row of the Profiler window: a system of the tick or a view of the frame, over the span asked for. */
+struct FPurrProfileRow
+{
+	FString Name, File; // As the project's code has them
+	int32 Line = 0, Column = 0;
+	double Share = 0;   // Of the time of all its table's, 0 to 1
+	FText Columns[5];   // Milliseconds a tick (a view's: a frame), percent, milliseconds a run, the last run's, runs a tick
+};
+
+/** What the Profiler window shows of a span of the match, slowest first, in words (purr/embed.h, purr_embed_profile_window). */
 struct FPurrProfile
 {
-	double At = 0; // FPlatformTime::Seconds() as it was read
-	uint32 Ticks = 0, TicksAgain = 0;             // The second are those among them run again after a correction
-	double SystemsMs = 0, AfterMs = 0, AgainMs = 0; // After: adds, removes, handlers and tasks, which follow a tick's systems
-	uint32 Frames = 0;               // Of Unreal's, while it's timed
-	double FrameMs = 0, ShowMs = 0;  // What those spent in the match, and then on the Actors that show it
+	uint32 Number = 0; // Another whenever the rest is, 0 for nothing yet
+	bool bPaused = false; // No tick runs
+	FText Summary, Cost, Highest; // The second is what rollbacks cost, empty where no tick ran
+	TArray<double> Bars; // A tick's milliseconds in each quarter second kept, the newest last
 	TArray<FPurrProfileRow> Systems, Views;
 };
 
@@ -286,6 +293,8 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Save")
 	bool LoadCheckpoint(const TArray<uint8>& Bytes, FString& Message);
+	/** Lost: what changed code couldn't keep of it, empty for nothing. */
+	bool LoadCheckpoint(const TArray<uint8>& Bytes, FString& Message, FString& Lost);
 
 	/** This machine left a match, was sent out of it, or failed to join one. */
 	UPROPERTY(BlueprintAssignable, Category = "Cheetah|Session")
@@ -344,6 +353,11 @@ public:
 	/** What the Blueprint node Copy Match Field does, for a UPROPERTY of a class or of its Actors' component, or their place. INDEX_NONE where it can't: Why. */
 	int32 CopyField(const UClass& Class, const UClass* Component, FName Field, const FArrayProperty& Into, void* To, FString& Why) const;
 
+	/** Match::Result's, for this game instance's match: as its last frame shows it, or as one starts where there's none. */
+	void* Result(const UScriptStruct& Struct);
+	/** ...into a struct of that type. False where the match has none of it, as one starts, and Why where it never will. */
+	bool CopyResult(const UScriptStruct& Struct, void* Into, FString& Why) const;
+
 	/** Whose devices the match reads: null for the game instance's first local player. */
 	void UseInputOf(APlayerController* Player) { InputOf = Player; }
 
@@ -394,10 +408,15 @@ public:
 
 	/** Whether matches time their systems and views: the editor's Profiler window sets it (notes/unreal/profiler-window.md). */
 	static bool bProfiled;
-	/** What was timed since the match started. False where nothing was. */
-	bool ReadProfile(FPurrProfile& Out) const;
+	/** What was timed in the last Seconds, or since ClearProfile for 0. Whether Out has other numbers than it had. */
+	bool ReadProfile(float Seconds, FPurrProfile& Out) const;
+	void ClearProfile();
+	/** Milliseconds of Unreal's frame spent in the match, and then on the Actors that show it: the average of the last frames timed. */
+	FVector2D ProfiledFrame() const;
 	/** For the editor's Match window (notes/unreal/match-window.md). */
 	FPurrStatus ReadStatus() const;
+	/** Empty for nothing to say. */
+	FString Words(EPurrWords Of) const;
 
 	/**
 	 * Registers a build with the project a Consensus room is of, for a match whose room waits for it: the editor's to set,
@@ -416,11 +435,8 @@ public:
 
 	/** Who follows the matches of this process: the editor's to set, null in a game. */
 	static IPurrEdits* Edits;
-	void ShareEdits(const FString& Machine, bool bAccepts);
-	/** False where the word doesn't fit what is going on. */
-	bool SayOfEdits(uint32 Word, TConstArrayView<uint8> Bytes);
-	/** The folder newer builds are taken from. Empty: the one the match began from. */
-	void TakeBuildsFrom(const FString& Folder);
+	/** A line of `purr edits` for the match. False for one that's the editor's. */
+	bool EditsTake(const char* Line);
 
 	/** The level the editor's build was made of, written beside it. */
 	static FString LevelFile();
@@ -447,29 +463,29 @@ public:
 
 	// Who joins a dedicated server's matches, which has no Unreal in it: the project's authenticator with no match here, each
 	// player's answer given to Answers. False where there's none to make, which the Output Log says
-	using FAnswers = TFunction<void(uint64 Player, const FString& Account, const FString& Message)>;
+	using FAnswers = TFunction<void(uint64 Player, const FString& Account, const FString* Message)>;
 	bool CheckFor(FAnswers Answers);
 	void CheckPlayer(uint64 Player, TConstArrayView<uint8> Payload);
 
-	// UMatchAuthenticator's answers
+	// UMatchAuthenticator's answers. With no payload or account and no message either, the check is broken: purr has words for it
 	bool IsCheckedBy(const UMatchAuthenticator* One) const { return (Match || Checks) && Authenticator == One; }
-	void Prove(const FString* Payload, const FString& Message);
-	void Answer(uint64 Player, const FString& Account, const FString& Message);
+	void Prove(const FString* Payload, const FString* Message);
+	void Answer(uint64 Player, const FString& Account, const FString* Message);
 
 private:
 	bool bProfiling = false; // This match was told to
-	uint32 ProfiledFrames = 0;
-	double ProfiledFrameMs = 0, ProfiledShowMs = 0;
+	TArray<FVector2D> ProfiledFrames; // The last ones, from ProfiledNext round
+	int32 ProfiledNext = 0;
 	uint64 ViewFrame = 0;
 	bool ColumnBytes(const ANSICHAR* Component, const ANSICHAR* Field, uint32 Size, const uint8*& Data, int32& Count, uint32& Stride) const;
 	void Authenticate();
 	bool MakeAuthenticator();
 	void RegisterBuild();
 	void FollowEdits();
+	bool bEdits = false; // Edits follows this match
 	void Begin(UWorld* World);
 	purr_unreal_status StatusNow() const;
-	bool Ask(int32 What, const FString& Text, int32 Number);
-	bool AskAsHost(int32 What, const TCHAR* Name, const FString& Text, const FPlayerID* Player = nullptr);
+	bool Ask(int32 What, const FString& Text = FString(), int32 Number = 0);
 	// Open, Join or ConnectTo asked for before the level whose match it is of: the last of them, for that match's start
 	struct FAsked
 	{
@@ -510,6 +526,7 @@ private:
 	TSharedPtr<FPurrInput> Input;
 	TSharedPtr<FPurrGiven> Given; // The player's input that the game's own code sets, once it has
 	TSharedPtr<FPurrMirror> Mirror;
+	TSharedPtr<class FPurrResult> Results; // What the game's own code read of the match's result, once it has
 #if WITH_EDITOR
 	TArray<TWeakObjectPtr<UActorComponent>> Inspected; // Bodies and wheels a Details panel has shown
 #endif
@@ -547,6 +564,5 @@ private:
 		bool bPlaced = false; // ...once it has been put there
 	};
 	TMap<FPurrEntity, FShown> Shown; // By Show
-	uint32 Disconnects = 0; // Said so far
 	FString Said; // The last problem, said once while it lasts
 };

@@ -16,7 +16,9 @@ alongside those objects.
 In Unity, the **Player Spawner** component does this without code: give it a player prefab and, if you like, spawn
 points. To do more than that, write your own.
 
-Hear each player join, make their object, and give it to them:
+Hear each player join, make their object, and give it to them. A player who comes back, or who joins a match loaded
+from a checkpoint, may still have theirs ([A player who comes back](events.md#a-player-who-comes-back)), so look for it
+first:
 
 ```cpp
 UCLASS()
@@ -29,6 +31,11 @@ public:
 
 	ON(PlayerJoined) void Join(FPlayerID Player)
 	{
+		for (AHero* Body : Match::FindAll<AHero>())
+		{
+			if (Body->OwnerId == Player) return;             // they still have theirs
+		}
+
 		AHero* Hero = Match::Spawn(HeroClass, FVector(Joined * 400, 0, 100));
 		Hero->Number = Joined;                               // its values: the lines right after the Spawn
 		Hero->GiveOwnership(Player);                         // its owner: their input steers it
@@ -193,6 +200,15 @@ simulated code asks for. In `Tick`, code of yours may give an Actor any tag simu
 
 A `UPROPERTY` of a simulated class's type (`UPROPERTY() TObjectPtr<ATarget> Target;`) names another Actor on every machine.
 It reads as `nullptr` once the Actor is gone, and `IsValid(Target)` is false. Any other pointer is this machine's.
+
+A reference to an object that is gone, or that was never set, names nothing. A read through it gives zeros, a change
+through it does nothing and the match goes on. While you develop, the line logs an error once that names the reference.
+Test it first, and it says nothing:
+
+```cpp
+if (!IsValid(Target)) return;
+Target->Hurt(1);
+```
 
 ## Changing the parent
 

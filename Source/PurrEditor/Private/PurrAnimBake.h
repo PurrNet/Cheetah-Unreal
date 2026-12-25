@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "PurrAnimGraph.h"
+#include "PurrSaid.h"
 
 class USkeletalMeshComponent;
 
@@ -16,12 +17,12 @@ public:
 	FString Of(const AActor* Actor);
 	/** The match's number of a bone or a socket, of a mesh of the Actor that was given to Of last. None where no animator plays it. */
 	int32 BoneOf(const USkeletalMeshComponent* On, FName Bone) const;
-	/** What those play: controllers, their animations, and the notifies the match hears. After every Actor. */
+	/** What those play: controllers, their animations and the notifies the match hears go to Files, as purr bakes them. After every Actor. Gives the Purr the level has besides. */
 	FString Text();
 
 	TArray<FString> Lines;              // For game.fields
-	TMap<FString, TArray<uint8>> Files; // Each animation's poses, which Text names
-	TArray<FString> Errors;             // Where code asks for what an Animation Blueprint hasn't, by the code's line. And warnings
+	TMap<FString, TArray<uint8>> Files; // animators.purrbake (compiler/src/bake_animators.h) and its map, and each animation's poses, which it names
+	TArray<FPurrSaid> Errors;           // Where code uses an animator its Actor hasn't, by the code's line. And warnings
 	bool bGood = true;
 
 private:
@@ -56,12 +57,12 @@ private:
 	void Miss(const AActor* Actor);
 	void Check(const AActor* Actor, FPlayed& Its);
 	void CheckSet(const FPlayed& Its) const;
-	bool Lacks(const FAsk& Ask, const FPurrAnimGraph& Graph, FString& Why) const;
 	FHeard* Hears(FName Name) { return Name.IsNone() ? nullptr : Heard.Find(Name); }
 	FString Clip(const FPlayed& Its, const FPurrAnimGraph::FClip& Is); // Its name, written the first time
 	TArray<FEvent> EventsOf(const FPurrAnimGraph::FClip& Is, double Length);
 	FString Controller(const FPlayed& Its);
-	FString Notifies();
+	FString Notifies(TArray<FString>& Sent);
+	FString Uses(FString& Map) const;
 
 	TArray<FAsk> Asks;
 	TMap<FName, FHeard> Heard;
@@ -71,6 +72,6 @@ private:
 	TSet<FString> Here, Playing;  // The classes of the match's Actors, and of those with an animator
 	TSet<FString> Missed;         // The classes whose Actors have no animator their code uses, said once each
 	TMap<FString, FString> Clips; // Their text, by their names
-	TArray<FString> Changes;      // A line each for a state that sends one as it's entered or left
+	TArray<FString> Players;      // Which controller the Actors of which classes play
 	bool bAny = false;            // Code sets a variable whose name or animator the match alone knows
 };

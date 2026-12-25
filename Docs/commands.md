@@ -82,8 +82,10 @@ public:
 ```
 
 With `WithSender` the method's first parameter is the `FPlayerID` who sent it. A component's command is sent through it:
-`Hero->Health->SendCommand<&UHealth::Refill>(5)`. Sending one where no match runs, or for an Actor that has left it, changes
-nothing, and the Output Log says why.
+`Hero->Health->SendCommand<&UHealth::Refill>(5)`.
+
+A command sent while this machine is in no match, or while too many are still waiting to be sent, isn't kept for later. It's
+an error that says which command and why, like `Health.Refill wasn't sent: this machine is in no match.`
 
 ## What a command can carry
 
@@ -94,9 +96,11 @@ and a `TArray` of them, in the struct too: several orders as a `TArray<FOrder>`,
 Use [input](input.md) for a held control such as throttle. The match samples it every tick.
 For a discrete action such as switching tracks, send one command when the player presses the button.
 
-Each player can queue up to 32 unsent commands per channel. A headless test can run hundreds of frames
-between ticks. Sending a command every frame can fill that queue before the match advances. Have the
-test send the request once and wait for its result in the match, with a timeout.
+You can send many commands at once, like one for each object a player places from a blueprint. They all arrive, in
+the order you sent them: the match runs up to 16 of a player's commands in a channel each tick, and the rest wait
+their turn. A command is refused, with a message, once 4,096 are waiting in its channel, which only code that sends
+without stopping gets to. A headless test can run hundreds of frames between ticks, so have it send a request once
+and wait for its result in the match, with a timeout.
 
 ## Who runs a command
 

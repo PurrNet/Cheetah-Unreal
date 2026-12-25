@@ -7,6 +7,7 @@
 #include "EdGraphSchema_K2.h"
 #include "Engine/DataTable.h"
 #include "InputCoreTypes.h"
+#include "K2Node_MatchResult.h"
 #include "K2Node_StructOperation.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Misc/StringOutputDevice.h"
@@ -27,6 +28,8 @@ namespace
 	// Of those, the ones sent or heard, and the player's input: the one there is, whoever made it
 	TSet<const UScriptStruct*> Sent;
 	const UScriptStruct* Steers = nullptr;
+	// ...and the match's result, one too
+	const UScriptStruct* Ends = nullptr;
 
 	FEdGraphPinType PinType(const FProperty& Property)
 	{
@@ -65,7 +68,7 @@ void FPurrGraphWriter::ForgetTypes()
 	InEditor.Reset();
 	Names.Reset();
 	Sent.Reset();
-	Steers = nullptr;
+	Steers = Ends = nullptr;
 	ForgetFaces();
 }
 
@@ -129,6 +132,79 @@ void FPurrGraphWriter::Says(const UEdGraphNode* Node, const UScriptStruct* Struc
 	{
 		Fail(Node, FString::Printf(TEXT("%s is the player's input, which the match only reads, and an event too. Make a structure for each."), *Name));
 	}
+	if (Struct == Ends)
+	{
+		Fail(Node, FString::Printf(TEXT("%s is the match's result too. Make a structure for each."), *Name));
+	}
+}
+
+// The first member that means nothing once the match is over: an Actor, or what only this build of the game can name
+static FString GoesWithMatch(const UScriptStruct& Struct, bool& bActor)
+{
+	const auto Points = [&bActor](const FProperty* Is)
+	{
+		const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(Is);
+		const FStructProperty* In = CastField<FStructProperty>(Is);
+		bActor = Is && (Is->IsA<FInterfaceProperty>() || (Object && !Is->IsA<FClassProperty>() && Object->PropertyClass->IsChildOf(AActor::StaticClass())));
+		return bActor || Object || (In && FPurrCurve::IsOne(In->Struct));
+	};
+	for (TFieldIterator<FProperty> It(&Struct); It; ++It)
+	{
+		const FProperty* Of = *It;
+		const FProperty* Key = nullptr;
+		if (const FArrayProperty* Array = CastField<FArrayProperty>(Of)) Of = Array->Inner;
+		else if (const FSetProperty* Set = CastField<FSetProperty>(Of)) Of = Set->ElementProp;
+		else if (const FMapProperty* Map = CastField<FMapProperty>(Of))
+		{
+			Of = Map->ValueProp;
+			Key = Map->KeyProp;
+		}
+		const FString Name = Struct.GetAuthoredNameForField(*It);
+		if ((Key && Points(Key)) || Points(Of))
+		{
+			return Name;
+		}
+		const FStructProperty* In = CastField<FStructProperty>(Of);
+		if (const FString Its = In && Purr::IsLoose(*In->Struct) ? GoesWithMatch(*In->Struct, bActor) : FString(); !Its.IsEmpty())
+		{
+			return Name + TEXT("'s ") + Its;
+		}
+	}
+	return FString();
+}
+
+FString FPurrGraphWriter::Result(const UK2Node_MatchResult* Node)
+{
+	const UScriptStruct* Struct = Node->Struct;
+	if (!Struct)
+	{
+		return Fail(Node, TEXT("It has lost its result: the C++ USTRUCT was renamed or removed, or the structure's asset deleted. Delete the node, and add the one that has the result's name."));
+	}
+	const FString Name = Struct->GetName();
+	if (Ends && Ends != Struct)
+	{
+		return Fail(Node, FString::Printf(TEXT("A match has one result, and another graph has %s. Put the members of %s in it, and use that here."), *Ends->GetName(), *Name));
+	}
+	if (!Struct->IsNative()) // Else C++ says what it derives from, and holds
+	{
+		FString Type;
+		bool bActor = false;
+		if (Struct == Steers || Sent.Contains(Struct))
+		{
+			return Fail(Node, FString::Printf(TEXT("%s is %s too. Make a structure for each."), *Name, Struct == Steers ? TEXT("the player's input") : TEXT("an event")));
+		}
+		if (const FString Member = GoesWithMatch(*Struct, bActor); !Member.IsEmpty())
+		{
+			return Fail(Node, bActor ? FString::Printf(TEXT("%s can't be the match's result with its %s, an Actor, which is gone when the match is over. Keep its player, a Player ID, or a number or its name."), *Name, *Member)
+				: FString::Printf(TEXT("%s can't be the match's result with its %s, which only this build of the game can name. Keep its name, a String."), *Name, *Member));
+		}
+		if (const FString Member = CantSay(*Struct, false, Type); !Member.IsEmpty())
+		{
+			return Fail(Node, FString::Printf(TEXT("%s can't be the match's result with its %s, %s, which the match has none of. It holds players, numbers, booleans, text, enums, vectors, and structures, arrays, sets and maps of those."), *Name, *Member, *Type));
+		}
+	}
+	Ends = Struct;
+	return TEXT("Match::Result<") + NameOf(*Struct) + TEXT(">()");
 }
 
 // Enum to String and Enum to Name: the names Unreal's own nodes give in the editor
@@ -178,7 +254,8 @@ FString FPurrGraphWriter::EditorTypes()
 			}
 			const UScriptStruct* Struct = CastChecked<UScriptStruct>(One);
 			const FString Name = Purr::CodeName(*Struct);
-			Out += FString::Printf(TEXT("USTRUCT() struct %s : public %s\n{\n\tGENERATED_BODY()\n"), *Name, Struct == Steers ? TEXT("FMatchInput") : Sent.Contains(Struct) ? TEXT("FTableRowBase, public FMatchEvent") : TEXT("FTableRowBase"));
+			Out += FString::Printf(TEXT("USTRUCT() struct %s : public %s\n{\n\tGENERATED_BODY()\n"), *Name, Struct == Steers ? TEXT("FMatchInput") : Struct == Ends ? TEXT("FMatchResult")
+				: Sent.Contains(Struct) ? TEXT("FTableRowBase, public FMatchEvent") : TEXT("FTableRowBase"));
 			const FStructOnScope Its(Struct);
 			for (TFieldIterator<FProperty> It(Struct); It; ++It)
 			{

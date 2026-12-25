@@ -76,6 +76,12 @@ A name the Animation Blueprint doesn't have is an error at your line, with the n
 Root motion moves the Actor in the match when the Animation Blueprint's **Root Motion Mode** is **Root Motion from
 Everything**. Call `Animator->SetApplyRootMotion(...)` to change it as the game runs.
 
+### Reading it from this machine's code
+
+A HUD, a sound or a `Tick` reads the Purr Animator by the same functions: they answer as the last frame showed
+the match's animator, where it is in a blend included. It changes nothing of the match there, so a change (`SetFloat`, `Play`)
+is left undone and an error says so. Send a [command](commands.md) to ask the match for it.
+
 ## Clip events
 
 A clip event runs a match event at a moment of an animation, on every machine, when the match's animation crosses it.

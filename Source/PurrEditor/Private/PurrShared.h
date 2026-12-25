@@ -2,6 +2,7 @@
 
 #include "Containers/Ticker.h"
 #include "CoreMinimal.h"
+#include "PurrWatch.h"
 
 class FPurrProgram;
 
@@ -29,7 +30,7 @@ private:
 	static void WriteScript(const FString& Purr);
 
 	FTSTicker::FDelegateHandle Ticker;
-	FDelegateHandle Saved, Listed;
+	FPurrWatch Watch;
 	double Changed = 0; // When something last was, until its headers are written. Files come a few at a time
 	TUniquePtr<FPurrProgram> Program;
 };

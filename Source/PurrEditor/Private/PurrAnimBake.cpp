@@ -26,9 +26,35 @@ using namespace PurrText;
 
 namespace
 {
+	// What's written is JSON, a row's fields named as the package's (compiler/src/bake_animators.h)
+	FString Listed(const TArray<FString>& Is)
+	{
+		return TEXT("[") + FString::Join(Is, TEXT(", ")) + TEXT("]");
+	}
+
+	FString Values(std::initializer_list<double> All)
+	{
+		TArray<FString> Out;
+		for (const double One : All)
+		{
+			Out.Add(Number(One));
+		}
+		return Listed(Out);
+	}
+
+	FString Numbers(const TArray<float>& All)
+	{
+		return TEXT("[") + FString::JoinBy(All, TEXT(", "), [](float One) { return Number(One); }) + TEXT("]");
+	}
+
+	FString Numbers(const TArray<int32>& All)
+	{
+		return TEXT("[") + FString::JoinBy(All, TEXT(", "), [](int32 One) { return FString::FromInt(One); }) + TEXT("]");
+	}
+
 	FString Pair(const FVector2D& V)
 	{
-		return FString::Printf(TEXT("float2(%s, %s)"), *Number(V.X), *Number(V.Y));
+		return Values({ V.X, V.Y });
 	}
 
 	FString Quoted(const FString& Is)
@@ -36,35 +62,26 @@ namespace
 		return TEXT("\"") + Is.Replace(TEXT("\\"), TEXT("\\\\")).Replace(TEXT("\""), TEXT("\\\"")).Replace(TEXT("\n"), TEXT("\\n")).Replace(TEXT("\r"), TEXT("\\r")).Replace(TEXT("\t"), TEXT("\\t")) + TEXT("\"");
 	}
 
-	FString Floats(const TArray<float>& All)
-	{
-		return TEXT("[") + FString::JoinBy(All, TEXT(", "), [](float One) { return Float(One); }) + TEXT("]");
-	}
-
-	FString Ints(const TArray<int32>& All)
-	{
-		return TEXT("[") + FString::JoinBy(All, TEXT(", "), [](int32 One) { return FString::FromInt(One); }) + TEXT("]");
-	}
-
-	FString Hashed(const FString& Name)
-	{
-		return FString::FromInt(Purr::NameHash(Name));
-	}
-
-	// A value of the package's, its fields said where they aren't what it has without
+	// One of them: its fields said where they aren't what the package has without
 	struct FFields
 	{
 		TArray<FString> All;
 
-		void Say(const TCHAR* Name, const FString& Is) { All.Add(FString::Printf(TEXT("%s = %s"), Name, *Is)); }
+		void Say(const TCHAR* Name, const FString& Is) { All.Add(FString::Printf(TEXT("\"%s\": %s"), Name, *Is)); }
 		void Say(const TCHAR* Name, double Is, double Without) { if (Is != Without) Say(Name, Number(Is)); }
+		void Text(const TCHAR* Name, const FString& Is) { if (!Is.IsEmpty()) Say(Name, Quoted(Is)); }
 		void Index(const TCHAR* Name, int32 Is, int32 Without = INDEX_NONE) { if (Is != Without) Say(Name, FString::FromInt(Is)); }
 		void Flag(const TCHAR* Name, bool bIs) { if (bIs) Say(Name, FString(TEXT("true"))); }
-		void List(const TCHAR* Name, const TArray<FString>& Is) { if (Is.Num()) Say(Name, TEXT("[") + FString::Join(Is, TEXT(", ")) + TEXT("]")); }
+		void List(const TCHAR* Name, const TArray<FString>& Is) { if (Is.Num()) Say(Name, Listed(Is)); }
 
-		FString As(const TCHAR* Type) const { return All.IsEmpty() ? FString::Printf(TEXT("Animator.%s { }"), Type) : FString::Printf(TEXT("Animator.%s { %s }"), Type, *FString::Join(All, TEXT(", "))); }
-		FString Data(const TCHAR* Type, const FString& Name) const { return FString::Printf(TEXT("data Animator.%s %s\n{\n    %s\n}\n"), Type, *Name, *FString::Join(All, TEXT(",\n    "))); }
+		FString Object() const { return All.IsEmpty() ? FString(TEXT("{ }")) : TEXT("{ ") + FString::Join(All, TEXT(", ")) + TEXT(" }"); }
 	};
+
+	TArray<uint8> Utf8(const FString& Is)
+	{
+		const FTCHARToUTF8 Bytes(*Is);
+		return TArray<uint8>(reinterpret_cast<const uint8*>(Bytes.Get()), Bytes.Length());
+	}
 
 	// The end of a name that keeps it apart from another's
 	FString Apart(const FString& Key)
@@ -72,10 +89,10 @@ namespace
 		return FString::Printf(TEXT("_%08x"), uint32(Purr::NameHash(Key)));
 	}
 
-	// The one the plugin finds a sequence by, as this machine shows it: none for a pose
-	int32 HashOf(const FPurrAnimGraph::FClip& Is)
+	// The name whose hash the plugin finds a sequence by, as this machine shows it: none for a pose
+	FString SequenceOf(const FPurrAnimGraph::FClip& Is)
 	{
-		return Is.Of && Is.Frame == INDEX_NONE ? Purr::NameHash(Is.Of->GetPathName() + (Is.bLoop ? TEXT("|loop") : TEXT("|once"))) : 0;
+		return Is.Of && Is.Frame == INDEX_NONE ? Is.Of->GetPathName() + (Is.bLoop ? TEXT("|loop") : TEXT("|once")) : FString();
 	}
 
 	// Where a mesh is on its Actor, the same for each Actor of a class wherever that is
@@ -91,19 +108,6 @@ namespace
 			Out = Out * One->GetRelativeTransform();
 		}
 		return Out;
-	}
-
-	FString Listed(TArray<FString> Names)
-	{
-		constexpr int32 Most = 12;
-		Names.RemoveAll([](const FString& One) { return One.IsEmpty(); });
-		const int32 More = Names.Num() - Most;
-		if (More > 0)
-		{
-			Names.SetNum(Most);
-			Names.Add(FString::Printf(TEXT("%d more"), More));
-		}
-		return Names.IsEmpty() ? FString(TEXT("none")) : FString::Join(Names, TEXT(", "));
 	}
 
 	// Each notify of an animation and when it is, those of a composite's parts too
@@ -180,9 +184,7 @@ namespace
 
 	// By an EKind
 	const TCHAR* const Kinds[] = { TEXT("Float"), TEXT("Int"), TEXT("Bool") };
-	const TCHAR* const Called[] = { TEXT("a float"), TEXT("a whole number"), TEXT("a bool") };
 	const TCHAR* const Setters[] = { TEXT("SetFloat"), TEXT("SetInteger"), TEXT("SetBool") };
-	const TCHAR* const Getters[] = { TEXT("GetFloat"), TEXT("GetInteger"), TEXT("GetBool") };
 
 	// An Actor's class and those of its simulated components, and what they're made from: whose code is about it
 	TSet<FString> ClassesOf(const AActor* Actor)
@@ -299,91 +301,7 @@ int32 FPurrAnimBake::BoneOf(const USkeletalMeshComponent* On, FName Bone) const
 	return On && On == Last && !Bone.IsNone() ? All[LastIs]->Graph.Bones.IndexOfByPredicate([Bone](const FBone& One) { return One.Name == Bone; }) : INDEX_NONE;
 }
 
-// ---- The names code has for what's in one
-
-// Whether it hasn't what's asked for, and what to do
-bool FPurrAnimBake::Lacks(const FAsk& Ask, const FPurrAnimGraph& Graph, FString& Why) const
-{
-	const auto Is = [&Ask](const FString& Name) { return Name.Equals(Ask.Name, ESearchCase::IgnoreCase); };
-	TArray<FString> Names;
-	if (Ask.Kind == TEXT("parameter"))
-	{
-		const FParameter* Its = Graph.Parameters.FindByPredicate([&Is](const FParameter& One) { return Is(One.Name); });
-		if (!Its)
-		{
-			for (const FParameter& One : Graph.Parameters)
-			{
-				Names.Add(One.Name);
-			}
-			Why = FString::Printf(TEXT("uses the variable \"%s\", and there's no number, bool or enum of that name in it. It has %s. Use one of those, or add \"%s\" to its Variables"), *Ask.Name, *Listed(Names), *Ask.Name);
-			return true;
-		}
-		const int32 Has = int32(Its->Kind), Wants = Ask.Type == TEXT("Float") ? 0 : Ask.Type == TEXT("Int") ? 1 : 2;
-		if (Has != Wants && !(Has == 0 && Wants == 1)) // A whole number is a float too
-		{
-			Why = FString::Printf(TEXT("uses the variable \"%s\" as %s, and in it that's %s. Use %s and %s"), *Ask.Name, Called[Wants], Called[Has], Setters[Has], Getters[Has]);
-			return true;
-		}
-		return false;
-	}
-	if (Ask.Kind == TEXT("state"))
-	{
-		const int32 Layer = Ask.Type.IsEmpty() ? INDEX_NONE : FCString::Atoi(*Ask.Type);
-		const bool bOne = Graph.Layers.IsValidIndex(Layer);
-		for (const FPurrAnimGraph::FState& One : Graph.States)
-		{
-			int32 Machine = One.Machine;
-			while (bOne && Machine != INDEX_NONE && Machine != Graph.Layers[Layer].Machine)
-			{
-				Machine = Graph.Machines[Machine].Parent;
-			}
-			if (Machine == INDEX_NONE)
-			{
-				continue; // Another layer's
-			}
-			if (Is(One.Name) || Is(One.Path))
-			{
-				return false;
-			}
-			Names.AddUnique(One.Path);
-		}
-		Why = FString::Printf(TEXT("asks for the state \"%s\", which isn't in it%s. It has %s there. Use one of those, by its path or its last name alone, or add the state to its state machine"), *Ask.Name,
-			bOne ? *FString::Printf(TEXT(" on layer %d, %s"), Layer, *Graph.Layers[Layer].Name) : TEXT(""), *Listed(Names));
-		return true;
-	}
-	if (Ask.Kind == TEXT("layer"))
-	{
-		for (const FPurrAnimGraph::FLayer& One : Graph.Layers)
-		{
-			if (Is(One.Name))
-			{
-				return false;
-			}
-			Names.Add(One.Name);
-		}
-		Why = FString::Printf(TEXT("asks for the layer \"%s\", which isn't in it. Each state machine and player of its AnimGraph is one, by its name: %s. Use one of those"), *Ask.Name, *Listed(Names));
-		return true;
-	}
-	if (Ask.Kind == TEXT("bone"))
-	{
-		for (const FBone& One : Graph.Bones)
-		{
-			const FString Name = One.Name.IsNone() ? FString() : One.Name.ToString();
-			if (Is(Name))
-			{
-				return false;
-			}
-			if (!Name.IsEmpty() && (Name.Contains(Ask.Name) || Ask.Name.Contains(Name)))
-			{
-				Names.Add(Name);
-			}
-		}
-		Why = FString::Printf(TEXT("asks for the bone or socket \"%s\", which its Skeletal Mesh hasn't. "), *Ask.Name)
-			+ (Names.Num() ? FString::Printf(TEXT("Near that are %s: use one of those, or add a socket named \"%s\" in its Skeleton Tree"), *Listed(Names), *Ask.Name) : FString(TEXT("Use a name of its Skeleton Tree, or add a socket there")));
-		return true;
-	}
-	return false;
-}
+// ---- The names code has for what's in one, which purr holds to it (bake_animators.c)
 
 // One with no animator: a method that uses one never runs for it
 void FPurrAnimBake::Miss(const AActor* Actor)
@@ -395,14 +313,24 @@ void FPurrAnimBake::Miss(const AActor* Actor)
 	{
 		Missed.Add(Class);
 		bGood = false;
-		Errors.Add(FString::Printf(TEXT("%s:1: error: PUE0018: %s uses its Actor's Purr Animator, and %s has none, so the match couldn't run this. Add one to %s, in its constructor (Animator = CreateDefaultSubobject<UPurrAnimatorComponent>(TEXT(\"Animator\"))) or with Add in its Blueprint's Components."),
-			*Ask->At, *Ask->Class, *Actor->GetActorNameOrLabel(), *Class));
+		Errors.Add(FPurrSaid::Of(Ask->At, TEXT("PUE0018"), FString::Printf(TEXT("%s uses its Actor's Purr Animator, and %s has none, so the match couldn't run this. Add one to %s, in its constructor (Animator = CreateDefaultSubobject<UPurrAnimatorComponent>(TEXT(\"Animator\"))) or with Add in its Blueprint's Components."),
+			*Ask->Class, *Actor->GetActorNameOrLabel(), *Class)));
 	}
 }
 
 void FPurrAnimBake::Check(const AActor* Actor, FPlayed& Its)
 {
 	const TSet<FString> Classes = ClassesOf(Actor);
+	TArray<FString> Names;
+	for (const FString& One : Classes)
+	{
+		Names.Add(Quoted(One));
+	}
+	Names.Sort();
+	FFields Player;
+	Player.Text(TEXT("controller"), Its.Name);
+	Player.List(TEXT("classes"), Names);
+	Players.AddUnique(Player.Object());
 	const bool bLooks = Asks.ContainsByPredicate([&Classes](const FAsk& One) { return One.Kind == TEXT("looks") && Classes.Contains(One.Class); })
 		|| Its.Graph.Bones.ContainsByPredicate([](const FBone& One) { return One.Name == TEXT("head"); });
 	for (int32 i = 0; i < Asks.Num(); i++)
@@ -417,17 +345,11 @@ void FPurrAnimBake::Check(const AActor* Actor, FPlayed& Its)
 		{
 			Its.Set.Add(Ask.Name.ToLower());
 		}
-		FString Why;
 		if (Ask.Kind == TEXT("head") && !bLooks)
 		{
-			Why = TEXT("looks at something, and its Skeletal Mesh has no bone named head to look with. Name the one that looks in the same method: Animator->SetLookAtBone(TEXT(\"...\"))");
+			bGood = false;
+			Errors.Add(FPurrSaid::Of(Ask.At, TEXT("PUE0018"), FString::Printf(TEXT("%s looks at something, and the Skeletal Mesh of %s has no bone named head to look with. Name the one that looks in the same method: Animator->SetLookAtBone(TEXT(\"...\"))."), *Ask.Class, *Actor->GetActorNameOrLabel())));
 		}
-		else if (!Lacks(Ask, Its.Graph, Why))
-		{
-			continue;
-		}
-		bGood = false;
-		Errors.Add(FString::Printf(TEXT("%s:1: error: PUE0018: %s, played by %s's Purr Animator: %s %s."), *Ask.At, *Its.Blueprint->GetName(), *Actor->GetActorNameOrLabel(), *Ask.Class, *Why));
 	}
 }
 
@@ -564,155 +486,136 @@ FString FPurrAnimBake::Clip(const FPlayed& Its, const FPurrAnimGraph::FClip& Is)
 		return Name;
 	}
 	FPurrAnimClip Made(Its.Graph, Is, Its.Mesh);
-	const FString File = TEXT("clips/") + Name + TEXT(".clip");
-	const int32 Hash = HashOf(Is);
+	const FString File = TEXT("clips/") + Name + TEXT(".clip"), Sequence = SequenceOf(Is);
 	FFields Out;
+	Out.Text(TEXT("name"), Name);
+	Out.Text(TEXT("called"), Sequence);
+	Out.Text(TEXT("file"), File);
 	Out.Say(TEXT("length"), Number(Made.Length));
-	Out.Say(TEXT("loop"), FString(Is.bLoop ? TEXT("true") : TEXT("false")));
-	Out.Say(TEXT("rate"), Number(Made.Rate));
+	Out.Flag(TEXT("loop"), Is.bLoop);
 	Out.Say(TEXT("frames"), FString::FromInt(Made.Frames));
 	Out.Say(TEXT("tracks"), FString::FromInt(Made.Tracks));
-	Out.Say(TEXT("trackOf"), Ints(Made.TrackOf));
-	Out.Say(TEXT("samples"), TEXT("S_") + Name);
+	Out.Say(TEXT("trackOf"), Numbers(Made.TrackOf));
 	Out.Flag(TEXT("rooted"), Made.bRooted);
-	TArray<FString> Events, Functions, Strings;
+	TArray<FString> Events;
 	for (const FEvent& One : EventsOf(Is, Made.Length))
 	{
-		Events.Add(FString::Printf(TEXT("Animator.ClipEvent { time = %s, kind = %s, floatParameter = %s, intParameter = %d }"), *Number(One.Time), *Hashed(One.Name), *Number(One.Float), One.Int));
-		Functions.Add(Quoted(One.Name));
-		Strings.Add(Quoted(One.Text));
+		FFields Event;
+		Event.Say(TEXT("time"), One.Time, 0);
+		Event.Text(TEXT("function"), One.Name);
+		Event.Say(TEXT("float"), One.Float, 0);
+		Event.Index(TEXT("int"), One.Int, 0);
+		Event.Text(TEXT("string"), One.Text);
+		Events.Add(Event.Object());
 	}
 	Out.List(TEXT("events"), Events);
-	Out.List(TEXT("eventFunctions"), Functions);
-	Out.List(TEXT("eventStrings"), Strings);
-	Out.Index(TEXT("hash"), Hash, 0);
-	if (Hash)
+	if (!Sequence.IsEmpty())
 	{
-		Lines.AddUnique(FString::Printf(TEXT("clip\t%d\t%s\t%s"), Hash, Is.bLoop ? TEXT("loop") : TEXT("once"), *Of));
+		Lines.AddUnique(FString::Printf(TEXT("clip\t%d\t%s\t%s"), Purr::NameHash(Sequence), Is.bLoop ? TEXT("loop") : TEXT("once"), *Of));
 	}
 	Files.Add(File, MoveTemp(Made.Samples));
-	Clips.Add(Name, FString::Printf(TEXT("asset List<byte> S_%s = \"%s\";\n"), *Name, *File) + Out.Data(TEXT("Clip"), Name));
+	Clips.Add(Name, Out.Object());
 	return Name;
 }
 
 namespace
 {
-	// Every list of a controller's that others count into
-	struct FLists
+	// The ways out of something
+	TArray<FString> Ways(const TArray<FPurrAnimGraph::FTransition>& All)
 	{
-		TArray<FString> Conditions, Transitions, States, Machines, Layers, Motions, Children, Planes;
-		TArray<int32> Triangles;
-		TArray<float> Shares, Eases;
-		TArray<FString> Marks;
-
-		// Adds the ways out of something, and says which are its
-		void Ways(const TArray<FPurrAnimGraph::FTransition>& All, FFields& Of, const TCHAR* First, const TCHAR* Count)
+		const TCHAR* const Modes[] = { TEXT("If"), TEXT("IfNot"), TEXT("Greater"), TEXT("Less"), TEXT("Equals"), TEXT("NotEqual"), TEXT("GreaterOrEqual"), TEXT("LessOrEqual") };
+		const TCHAR* const Measures[] = { TEXT("Parameter"), TEXT("Seconds"), TEXT("Part"), TEXT("Left"), TEXT("PartLeft"), TEXT("Ending"), TEXT("InState") };
+		TArray<FString> Out;
+		for (const FPurrAnimGraph::FTransition& One : All)
 		{
-			const TCHAR* const Modes[] = { TEXT("If"), TEXT("IfNot"), TEXT("Greater"), TEXT("Less"), TEXT("Equals"), TEXT("NotEqual"), TEXT("GreaterOrEqual"), TEXT("LessOrEqual") };
-			const TCHAR* const Measures[] = { TEXT("Parameter"), TEXT("Seconds"), TEXT("Part"), TEXT("Left"), TEXT("PartLeft"), TEXT("Ending"), TEXT("InState") };
-			if (All.IsEmpty())
+			TArray<FString> Conditions;
+			for (const FPurrAnimGraph::FCondition& When : One.When)
 			{
-				return;
+				FFields What;
+				What.Text(TEXT("mode"), Modes[int32(When.Mode)]);
+				What.Index(TEXT("parameter"), When.Parameter, 0);
+				What.Say(TEXT("threshold"), When.Threshold, 0);
+				What.Text(TEXT("of"), Measures[int32(When.Of)]);
+				What.Index(TEXT("against"), When.Against);
+				Conditions.Add(What.Object());
 			}
-			Of.Index(First, Transitions.Num(), 0);
-			Of.Index(Count, All.Num(), 0);
-			for (const FPurrAnimGraph::FTransition& One : All)
-			{
-				FFields Is;
-				Is.Index(TEXT("destination"), One.To.State);
-				Is.Index(TEXT("destinationMachine"), One.To.Machine);
-				Is.Index(TEXT("firstCondition"), Conditions.Num(), 0);
-				Is.Index(TEXT("conditions"), One.When.Num(), 0);
-				Is.Say(TEXT("duration"), One.Duration, 0);
-				Is.Index(TEXT("ease"), One.Ease);
-				if (One.Takes != FPurrAnimGraph::ETakes::Part) Is.Say(TEXT("takes"), FString(TEXT("Animator.Takes.")) + (One.Takes == FPurrAnimGraph::ETakes::Whole ? TEXT("Whole") : TEXT("Cubic")));
-				Is.Flag(TEXT("early"), One.bEarly);
-				Is.Flag(TEXT("stops"), One.bStops);
-				Transitions.Add(Is.As(TEXT("Transition")));
-				for (const FPurrAnimGraph::FCondition& When : One.When)
-				{
-					FFields What;
-					What.Say(TEXT("mode"), FString(TEXT("Animator.ConditionMode.")) + Modes[int32(When.Mode)]);
-					What.Index(TEXT("parameter"), When.Parameter, 0);
-					What.Say(TEXT("threshold"), When.Threshold, 0);
-					if (When.Of != FPurrAnimGraph::EMeasure::Parameter) What.Say(TEXT("of"), FString(TEXT("Animator.Measure.")) + Measures[int32(When.Of)]);
-					What.Index(TEXT("against"), When.Against);
-					Conditions.Add(What.As(TEXT("Condition")));
-				}
-			}
-		}
-
-		void Layer(const FPurrAnimGraph::FLayer& One, int32 Bones)
-		{
-			const TCHAR* const Blendings[] = { TEXT("Override"), TEXT("AdditiveOnParent"), TEXT("AdditiveOnMesh"), TEXT("OverrideOnMesh") };
 			FFields Is;
-			TArray<float> Its = One.Shares;
-			if (One.WeightParameter == INDEX_NONE && One.Hides == INDEX_NONE)
-			{
-				Is.Say(TEXT("weight"), One.Weight, 1);
-			}
-			else if (One.Weight != 1) // Its weight is how much of it is on, so what that's times goes to the bones
-			{
-				if (Its.IsEmpty()) Its.Init(1, Bones);
-				for (float& Share : Its) Share *= float(One.Weight);
-			}
-			Is.Say(TEXT("blending"), FString(TEXT("Animator.LayerBlending.")) + Blendings[int32(One.Blending)]);
-			Is.Say(TEXT("machine"), FString::FromInt(One.Machine));
-			if (Its.Num())
-			{
-				Is.Say(TEXT("firstShare"), FString::FromInt(Shares.Num()));
-				Shares.Append(Its);
-			}
-			Is.Index(TEXT("synced"), One.Synced);
-			Is.Flag(TEXT("quiet"), One.Synced != INDEX_NONE);
-			Is.Index(TEXT("weightParameter"), One.WeightParameter);
-			Is.Index(TEXT("steps"), One.Steps, 3);
-			Is.Flag(TEXT("jumps"), One.bJumps);
-			Is.Flag(TEXT("startsOver"), One.bStartsOver);
-			Is.Flag(TEXT("ticks"), One.bTicks);
-			Is.Index(TEXT("hides"), One.Hides);
-			Is.Say(TEXT("hash"), Hashed(One.Name));
-			Layers.Add(Is.As(TEXT("Layer")));
+			Is.Index(TEXT("destination"), One.To.State);
+			Is.Index(TEXT("destinationMachine"), One.To.Machine);
+			Is.List(TEXT("conditions"), Conditions);
+			Is.Say(TEXT("duration"), One.Duration, 0);
+			Is.Index(TEXT("ease"), One.Ease);
+			Is.Text(TEXT("takes"), One.Takes == FPurrAnimGraph::ETakes::Part ? TEXT("Part") : One.Takes == FPurrAnimGraph::ETakes::Whole ? TEXT("Whole") : TEXT("Cubic"));
+			Is.Flag(TEXT("early"), One.bEarly);
+			Is.Flag(TEXT("stops"), One.bStops);
+			Out.Add(Is.Object());
 		}
+		return Out;
+	}
 
-		// One that blends others
-		void Blend(const FPurrAnimGraph::FMotion& One)
+	FString Layer(const FPurrAnimGraph::FLayer& One, int32 Bones)
+	{
+		const TCHAR* const Blendings[] = { TEXT("Override"), TEXT("AdditiveOnParent"), TEXT("AdditiveOnMesh"), TEXT("OverrideOnMesh") };
+		FFields Is;
+		Is.Text(TEXT("name"), One.Name);
+		TArray<float> Its = One.Shares;
+		if (One.WeightParameter == INDEX_NONE && One.Hides == INDEX_NONE)
 		{
-			const TCHAR* const Blends[] = { TEXT("Clip"), TEXT("Blend1D"), TEXT("Triangles2D"), TEXT("Direct") };
-			FFields Is;
-			Is.Say(TEXT("kind"), FString(TEXT("Animator.MotionKind.")) + Blends[int32(One.Kind)]);
-			Is.Index(TEXT("parameterX"), One.X);
-			Is.Index(TEXT("parameterY"), One.Y);
-			Is.Index(TEXT("firstChild"), Children.Num(), 0);
-			Is.Index(TEXT("children"), One.Children.Num(), 0);
-			Is.Flag(TEXT("normalized"), One.bNormalized);
-			Is.Flag(TEXT("led"), One.bLed);
-			if (One.bPlane)
-			{
-				Is.Index(TEXT("plane"), Planes.Num());
-				FFields Goes;
-				Goes.Say(TEXT("low"), Pair(One.Low));
-				Goes.Say(TEXT("high"), Pair(One.High));
-				Goes.Flag(TEXT("wrapX"), One.bWrapX);
-				Goes.Flag(TEXT("wrapY"), One.bWrapY);
-				Goes.Index(TEXT("firstTriangle"), Triangles.Num(), 0);
-				Goes.Index(TEXT("triangles"), One.Triangles.Num() / 3, 0);
-				Planes.Add(Goes.As(TEXT("Plane")));
-				Triangles.Append(One.Triangles);
-			}
-			for (const FPurrAnimGraph::FChild& Child : One.Children)
-			{
-				FFields Has;
-				Has.Say(TEXT("motion"), FString::FromInt(Child.Motion));
-				if (!Child.Place.IsZero()) Has.Say(TEXT("position"), Pair(Child.Place));
-				Has.Say(TEXT("timeScale"), Child.Rate, 1);
-				Has.Say(TEXT("cycleOffset"), Child.Start, 0);
-				Has.Index(TEXT("directParameter"), Child.Weight);
-				Children.Add(Has.As(TEXT("Child")));
-			}
-			Motions.Add(Is.As(TEXT("MotionNode")));
+			Is.Say(TEXT("weight"), One.Weight, 1);
 		}
-	};
+		else if (One.Weight != 1) // Its weight is how much of it is on, so what that's times goes to the bones
+		{
+			if (Its.IsEmpty()) Its.Init(1, Bones);
+			for (float& Share : Its) Share *= float(One.Weight);
+		}
+		Is.Text(TEXT("blending"), Blendings[int32(One.Blending)]);
+		Is.Index(TEXT("machine"), One.Machine);
+		if (Its.Num()) Is.Say(TEXT("shares"), Numbers(Its));
+		Is.Index(TEXT("synced"), One.Synced); // It plays its source's own motions
+		Is.Flag(TEXT("quiet"), One.Synced != INDEX_NONE);
+		Is.Index(TEXT("weightParameter"), One.WeightParameter);
+		Is.Index(TEXT("steps"), One.Steps, 3);
+		Is.Flag(TEXT("jumps"), One.bJumps);
+		Is.Flag(TEXT("startsOver"), One.bStartsOver);
+		Is.Flag(TEXT("ticks"), One.bTicks);
+		Is.Index(TEXT("hides"), One.Hides);
+		return Is.Object();
+	}
+
+	// One that blends others
+	FString Blend(const FPurrAnimGraph::FMotion& One)
+	{
+		const TCHAR* const Blends[] = { TEXT("Clip"), TEXT("Blend1D"), TEXT("Triangles2D"), TEXT("Direct") };
+		FFields Is;
+		Is.Text(TEXT("kind"), Blends[int32(One.Kind)]);
+		Is.Index(TEXT("parameterX"), One.X);
+		Is.Index(TEXT("parameterY"), One.Y);
+		Is.Flag(TEXT("normalized"), One.bNormalized);
+		Is.Flag(TEXT("led"), One.bLed);
+		if (One.bPlane)
+		{
+			FFields Goes;
+			Goes.Say(TEXT("low"), Pair(One.Low));
+			Goes.Say(TEXT("high"), Pair(One.High));
+			Goes.Flag(TEXT("wrapX"), One.bWrapX);
+			Goes.Flag(TEXT("wrapY"), One.bWrapY);
+			Goes.Say(TEXT("triangles"), Numbers(One.Triangles));
+			Is.Say(TEXT("plane"), Goes.Object());
+		}
+		TArray<FString> Children;
+		for (const FPurrAnimGraph::FChild& Child : One.Children)
+		{
+			FFields Has;
+			Has.Index(TEXT("motion"), Child.Motion, 0);
+			Has.Say(TEXT("position"), Pair(Child.Place));
+			Has.Say(TEXT("timeScale"), Child.Rate, 1);
+			Has.Say(TEXT("cycleOffset"), Child.Start, 0);
+			Has.Index(TEXT("directParameter"), Child.Weight);
+			Children.Add(Has.Object());
+		}
+		Is.List(TEXT("children"), Children);
+		return Is.Object();
+	}
 
 	// Epic's skeletons' limbs, spine and head, by the numbers the package has a humanoid's by (Unity's HumanBodyBones)
 	TArray<int32> HumanOf(const FPurrAnimGraph& Graph)
@@ -735,42 +638,56 @@ namespace
 FString FPurrAnimBake::Controller(const FPlayed& Its)
 {
 	const FPurrAnimGraph& Graph = Its.Graph;
-	FLists Lists;
 	FFields Out;
-	const auto Named = [](const TCHAR* Field, const auto& All, FFields& To)
-	{
-		TArray<FString> Names;
-		for (const auto& One : All) Names.Add(Quoted(One.Name));
-		To.List(Field, Names);
-	};
+	Out.Text(TEXT("name"), Its.Name);
+	Out.Text(TEXT("called"), Its.Blueprint->GetName());
 
 	TArray<FString> Parameters;
 	for (const FParameter& One : Graph.Parameters)
 	{
 		FFields Is;
-		Is.Say(TEXT("kind"), FString(TEXT("Animator.ParameterKind.")) + Kinds[int32(One.Kind)]);
+		Is.Text(TEXT("name"), One.Name);
+		Is.Text(TEXT("kind"), Kinds[int32(One.Kind)]);
 		Is.Say(TEXT("value"), One.Value, 0);
-		if (!One.Name.IsEmpty()) Is.Say(TEXT("hash"), Hashed(One.Name));
-		Parameters.Add(Is.As(TEXT("Parameter")));
+		Parameters.Add(Is.Object());
 	}
 	Out.List(TEXT("parameters"), Parameters);
-	Named(TEXT("parameterNames"), Graph.Parameters, Out);
 
-	TArray<FString> Paths, Tags;
-	TArray<int32> Plays; // Each state's motion
-	for (const FPurrAnimGraph::FState& One : Graph.States)
+	TArray<FString> Machines;
+	for (const FPurrAnimGraph::FMachine& One : Graph.Machines)
 	{
 		FFields Is;
-		Is.Say(TEXT("machine"), FString::FromInt(One.Machine));
+		Is.Index(TEXT("parent"), One.Parent);
+		Is.Index(TEXT("defaultState"), One.Default);
+		Is.List(TEXT("entries"), Ways(One.Entries));
+		Is.Flag(TEXT("startsOver"), One.bStartsOver);
+		Is.Flag(TEXT("waits"), One.bWaits);
+		Machines.Add(Is.Object());
+	}
+	Out.List(TEXT("machines"), Machines);
+
+	TArray<FString> Layers;
+	for (const FPurrAnimGraph::FLayer& One : Graph.Layers)
+	{
+		Layers.Add(Layer(One, Graph.Bones.Num()));
+	}
+	Out.List(TEXT("layers"), Layers);
+
+	TArray<FString> States;
+	for (int32 i = 0; i < Graph.States.Num(); i++)
+	{
+		const FPurrAnimGraph::FState& One = Graph.States[i];
+		FFields Is;
+		Is.Text(TEXT("name"), One.Name);
+		Is.Text(TEXT("path"), One.Path);
+		Is.Index(TEXT("machine"), One.Machine, 0);
 		Is.Index(TEXT("motion"), One.Motion);
 		Is.Say(TEXT("speed"), One.Speed, 1);
 		Is.Index(TEXT("speedParameter"), One.SpeedParameter);
 		Is.Say(TEXT("cycleOffset"), One.Start, 0);
 		Is.Index(TEXT("timeParameter"), One.TimeParameter);
 		Is.Say(TEXT("timeScale"), One.TimeScale, 1);
-		Lists.Ways(One.Out, Is, TEXT("firstTransition"), TEXT("transitions"));
-		Is.Say(TEXT("hash"), Hashed(One.Name));
-		Is.Say(TEXT("pathHash"), Hashed(One.Path));
+		Is.List(TEXT("transitions"), Ways(One.Out));
 		Is.Index(TEXT("added"), One.Added);
 		Is.Flag(TEXT("addedOnMesh"), One.bAddedOnMesh);
 		Is.Flag(TEXT("startsOver"), One.bStartsOver);
@@ -779,105 +696,83 @@ FString FPurrAnimBake::Controller(const FPlayed& Its)
 		{
 			const TCHAR* const Leads[] = { TEXT("ByWeight"), TEXT("Always"), TEXT("Never"), TEXT("Alone") };
 			Is.Index(TEXT("group"), One.Group);
-			Is.Say(TEXT("leads"), FString(TEXT("Animator.Leads.")) + Leads[int32(One.Leads)]);
+			Is.Text(TEXT("leads"), Leads[int32(One.Leads)]);
 			Is.Flag(TEXT("joinsLate"), One.bJoinsLate);
 		}
-		Lists.States.Add(Is.As(TEXT("State")));
-		Paths.Add(Quoted(One.Path));
-		Tags.Add(TEXT("\"\""));
-		Plays.Add(One.Motion);
-		Lines.AddUnique(FString::Printf(TEXT("state\t%s\t%s"), *Hashed(One.Name), *One.Name));
+		// The notifies it sends as it's entered and left
+		for (const bool bEntered : { true, false })
+		{
+			TArray<FString> Sends;
+			for (const FPurrAnimGraph::FNotify& Notify : Graph.Notifies)
+			{
+				FHeard* Sent = Notify.State == i && Notify.bEntered == bEntered ? Hears(Notify.Name) : nullptr;
+				if (Sent)
+				{
+					Sent->bSent = true;
+					Sends.Add(Quoted(Notify.Name.ToString()));
+				}
+			}
+			Is.List(bEntered ? TEXT("entered") : TEXT("left"), Sends);
+		}
+		States.Add(Is.Object());
+		Lines.AddUnique(FString::Printf(TEXT("state\t%d\t%s"), Purr::NameHash(One.Name), *One.Name));
 	}
-	for (const FPurrAnimGraph::FMachine& One : Graph.Machines)
-	{
-		FFields Is;
-		Is.Index(TEXT("parent"), One.Parent);
-		Is.Index(TEXT("defaultState"), One.Default);
-		Lists.Ways(One.Entries, Is, TEXT("firstEntry"), TEXT("entries"));
-		Is.Flag(TEXT("startsOver"), One.bStartsOver);
-		Is.Flag(TEXT("waits"), One.bWaits);
-		Lists.Machines.Add(Is.As(TEXT("Machine")));
-	}
-	bool bSynced = false;
-	for (const FPurrAnimGraph::FLayer& One : Graph.Layers)
-	{
-		Lists.Layer(One, Graph.Bones.Num());
-		bSynced |= One.Synced != INDEX_NONE;
-	}
+	Out.List(TEXT("states"), States);
+
+	TArray<FString> Motions;
 	for (const FPurrAnimGraph::FMotion& One : Graph.Motions)
 	{
 		if (One.Kind != FPurrAnimGraph::EMotion::Clip)
 		{
-			Lists.Blend(One);
+			Motions.Add(Blend(One));
 			continue;
 		}
 		FFields Is;
-		Is.Say(TEXT("clip"), TEXT("Animator.Clip.") + Clip(Its, Graph.Clips[One.Clip]));
-		if (One.Marks.Num())
+		Is.Text(TEXT("clip"), Clip(Its, Graph.Clips[One.Clip]));
+		TArray<FString> Marks;
+		for (const FVector2D& At : One.Marks)
 		{
-			Is.Index(TEXT("firstMark"), Lists.Marks.Num());
-			Is.Index(TEXT("marks"), One.Marks.Num() - 1);
-			for (const FVector2D& At : One.Marks)
-			{
-				FFields Mark;
-				Mark.Say(TEXT("time"), At.X, 0);
-				Mark.Say(TEXT("own"), At.Y, 0);
-				Lists.Marks.Add(Mark.As(TEXT("Mark")));
-			}
+			FFields Mark;
+			Mark.Say(TEXT("time"), At.X, 0);
+			Mark.Say(TEXT("own"), At.Y, 0);
+			Marks.Add(Mark.Object());
 		}
-		Lists.Motions.Add(Is.As(TEXT("MotionNode")));
+		Is.List(TEXT("marks"), Marks);
+		Motions.Add(Is.Object());
 	}
+	Out.List(TEXT("motions"), Motions);
+	TArray<FString> Eases;
 	for (const TArray<float>& One : Graph.Eases)
 	{
-		Lists.Eases.Append(One);
+		Eases.Add(Numbers(One));
 	}
-	Out.List(TEXT("layers"), Lists.Layers);
-	Named(TEXT("layerNames"), Graph.Layers, Out);
-	Out.List(TEXT("machines"), Lists.Machines);
-	Out.List(TEXT("states"), Lists.States);
-	Named(TEXT("stateNames"), Graph.States, Out);
-	Out.List(TEXT("statePaths"), Paths);
-	Out.List(TEXT("stateTags"), Tags);
-	Out.List(TEXT("transitions"), Lists.Transitions);
-	Out.List(TEXT("conditions"), Lists.Conditions);
-	Out.List(TEXT("motions"), Lists.Motions);
-	Out.List(TEXT("children"), Lists.Children);
-	Out.List(TEXT("planes"), Lists.Planes);
-	Out.List(TEXT("marks"), Lists.Marks);
+	Out.List(TEXT("eases"), Eases);
 	Out.Index(TEXT("groups"), Graph.Groups, 0);
-	Out.Flag(TEXT("goesOn"), true);
-	if (Lists.Triangles.Num()) Out.Say(TEXT("triangles"), Ints(Lists.Triangles));
-	if (Lists.Eases.Num()) Out.Say(TEXT("eases"), Floats(Lists.Eases));
-	if (bSynced) Out.Say(TEXT("syncedMotions"), Ints(Plays)); // Each has its source's own
-	if (Lists.Shares.Num()) Out.Say(TEXT("shares"), Floats(Lists.Shares));
 
-	TArray<FString> Bones, BoneNames;
-	TArray<int32> BoneHashes;
+	TArray<FString> Bones;
 	for (const FBone& One : Graph.Bones)
 	{
 		const FVector At = One.Rest.GetLocation(), Scale = One.Rest.GetScale3D();
 		const FQuat Rests = One.Rest.GetRotation().GetNormalized();
-		const FString Name = One.Name.IsNone() ? FString() : One.Name.ToString();
 		FFields Is;
+		Is.Text(TEXT("name"), One.Name.IsNone() ? FString() : One.Name.ToString());
 		Is.Index(TEXT("parent"), One.Parent);
-		if (!At.IsZero()) Is.Say(TEXT("position"), Vector(At));
-		if (!Rests.IsIdentity(0)) Is.Say(TEXT("rotation"), Turn(Rests));
-		if (Scale != FVector::OneVector) Is.Say(TEXT("scale"), Vector(Scale));
-		Bones.Add(Is.As(TEXT("Bone")));
-		BoneNames.Add(Quoted(Name));
-		BoneHashes.Add(Name.IsEmpty() ? 0 : Purr::NameHash(Name));
+		if (!At.IsZero()) Is.Say(TEXT("position"), Values({ At.X, At.Y, At.Z }));
+		if (!Rests.IsIdentity(0)) Is.Say(TEXT("rotation"), Values({ Rests.X, Rests.Y, Rests.Z, Rests.W }));
+		if (Scale != FVector::OneVector) Is.Say(TEXT("scale"), Values({ Scale.X, Scale.Y, Scale.Z }));
+		Bones.Add(Is.Object());
 	}
 	Out.List(TEXT("bones"), Bones);
-	Out.List(TEXT("boneNames"), BoneNames);
-	Out.Say(TEXT("boneHashes"), Ints(BoneHashes));
 	const TArray<int32> Human = HumanOf(Graph);
 	if (Human.ContainsByPredicate([](int32 One) { return One != INDEX_NONE; }))
 	{
-		Out.Say(TEXT("human"), Ints(Human));
+		Out.Say(TEXT("human"), Numbers(Human));
 	}
-	Out.Flag(TEXT("tellsClips"), true);
-	Out.Flag(TEXT("stacked"), true);
-	Out.Say(TEXT("forward"), Vector(FVector::ForwardVector));
+	for (const TCHAR* Has : { TEXT("boneHashes"), TEXT("goesOn"), TEXT("tellsClips"), TEXT("stacked") })
+	{
+		Out.Flag(Has, true);
+	}
+	Out.Say(TEXT("forward"), Values({ 1, 0, 0 }));
 
 	for (const FPurrAnimGraph::FSlot& One : Graph.Slots)
 	{
@@ -894,21 +789,14 @@ FString FPurrAnimBake::Controller(const FPlayed& Its)
 			Lines.Add(Line + (bWhole ? FString() : FString::Join(Parts, TEXT(","))));
 		}
 	}
-	for (const FPurrAnimGraph::FNotify& One : Graph.Notifies)
-	{
-		if (FHeard* Sent = Hears(One.Name))
-		{
-			Sent->bSent = true;
-			Changes.Add(FString::Printf(TEXT("        if (a.controller == Animator.Controller.%s && c.state == %d && %sc.entered) this.Send(%s { });\n"), *Its.Name, One.State, One.bEntered ? TEXT("") : TEXT("!"), *Sent->Event));
-		}
-	}
-	return Out.Data(TEXT("Controller"), Its.Name);
+	return Out.Object();
 }
 
-// Gives the match its notifies, as events its Actors send
-FString FPurrAnimBake::Notifies()
+// The notifies that are events its Actors send, for purr to send as an animator passes one, into Sent. And Purr for those
+// that nothing sends
+FString FPurrAnimBake::Notifies(TArray<FString>& Sent)
 {
-	FString Fired, Elsewhere;
+	FString Elsewhere;
 	for (const TPair<FName, FHeard>& One : Heard)
 	{
 		if (!One.Value.bSent)
@@ -917,8 +805,8 @@ FString FPurrAnimBake::Notifies()
 			const FString* Plays = Hear(Playing);
 			if (Plays)
 			{
-				Errors.Add(FString::Printf(TEXT("%s:1: warning: PUE0018: %s hears %s, and nothing sends it: no simulated code does, and nothing that its Purr Animator plays has a notify of that name, nor a state an Entered or Left State Event. Add a notify named %s where it's to happen, or send it with Send(%s{ ... })."),
-					*One.Value.At, **Plays, *One.Key.ToString(), *One.Key.ToString(), *One.Value.Event));
+				Errors.Add(FPurrSaid::Of(One.Value.At, TEXT("PUE0018"), FString::Printf(TEXT("%s hears %s, and nothing sends it: no simulated code does, and nothing that its Purr Animator plays has a notify of that name, nor a state an Entered or Left State Event. Add a notify named %s where it's to happen, or send it with Send(%s{ ... })."),
+					**Plays, *One.Key.ToString(), *One.Key.ToString(), *One.Value.Event), false));
 			}
 			if (One.Value.By.Num() && (Plays || !Hear(Here))) // Another level's Actors hear it, or that was said. Never called, so purrc says nothing of it
 			{
@@ -926,32 +814,44 @@ FString FPurrAnimBake::Notifies()
 			}
 			continue;
 		}
-		TArray<FString> Has;
-		if (!One.Value.Float.IsEmpty()) Has.Add(One.Value.Float + TEXT(" = f.floatParameter"));
-		if (!One.Value.Int.IsEmpty()) Has.Add(One.Value.Int + TEXT(" = f.intParameter"));
-		if (!One.Value.Text.IsEmpty()) Has.Add(One.Value.Text + TEXT(" = f.clip.eventStrings[f.index]"));
-		Fired += FString::Printf(TEXT("        if (f.kind == %s) this.Send(%s { %s });\n"), *Hashed(One.Key.ToString()), *One.Value.Event, *FString::Join(Has, TEXT(", ")));
+		FFields Is;
+		Is.Text(TEXT("function"), One.Key.ToString());
+		Is.Text(TEXT("type"), One.Value.Event);
+		Is.Text(TEXT("float"), One.Value.Float);
+		Is.Text(TEXT("int"), One.Value.Int);
+		Is.Text(TEXT("string"), One.Value.Text);
+		Sent.Add(Is.Object());
 	}
-	if (Fired.IsEmpty() && Changes.IsEmpty())
+	return Elsewhere;
+}
+
+// What code asks animators for, each of its classes' and, by "*", any's. Where each is said is a line of the file's map, as
+// a line more above it makes nothing again
+FString FPurrAnimBake::Uses(FString& Map) const
+{
+	TArray<FString> Out;
+	for (const FAsk& Ask : Asks)
 	{
-		return Elsewhere;
+		FString Path, Line;
+		if (!(Ask.Kind == TEXT("parameter") || Ask.Kind == TEXT("state") || Ask.Kind == TEXT("layer") || Ask.Kind == TEXT("bone")) || !Ask.At.Split(TEXT(":"), &Path, &Line, ESearchCase::CaseSensitive, ESearchDir::FromEnd))
+		{
+			continue;
+		}
+		FFields Is;
+		Is.Text(TEXT("class"), Ask.Class == TEXT("*") ? FString() : Ask.Class);
+		Is.Text(TEXT("kind"), Ask.Kind);
+		Is.Text(TEXT("name"), Ask.Name);
+		if (Ask.Kind == TEXT("parameter")) Is.Text(TEXT("type"), Ask.Type);
+		else if (!Ask.Type.IsEmpty()) Is.Say(TEXT("layer"), Ask.Type);
+		Is.Index(TEXT("at"), Out.Num() + 1);
+		Out.Add(Is.Object());
+		Map += FString::Printf(TEXT("%d\t%s\t%s\t1\n"), Out.Num(), *Path, *Line);
 	}
-	return Elsewhere + TEXT("[After(Animator.AnimatorStages.Step)]\nsystem PurrNotifies(Animator.Animated a)\n{\n")
-		+ (Fired.IsEmpty() ? FString() : TEXT("    foreach (var f in a.fired)\n    {\n") + Fired + TEXT("    }\n"))
-		+ (Changes.IsEmpty() ? FString() : TEXT("    foreach (var c in a.changes)\n    {\n") + FString::Join(Changes, TEXT("")) + TEXT("    }\n")) + TEXT("}\n");
+	return TEXT("[\n") + FString::Join(Out, TEXT(",\n")) + TEXT("\n]");
 }
 
 FString FPurrAnimBake::Text()
 {
-	for (const FAsk& Ask : Asks) // FAnimatorStateInfo::IsName's, which says no Actor
-	{
-		FString Why;
-		if (Ask.Class == TEXT("*") && Ask.Kind == TEXT("state") && All.Num() && !All.ContainsByPredicate([&](const TUniquePtr<FPlayed>& One) { return !Lacks(Ask, One->Graph, Why); }))
-		{
-			bGood = false;
-			Errors.Add(FString::Printf(TEXT("%s:1: error: PUE0018: no Animation Blueprint of the match has this state. In %s: the code %s."), *Ask.At, *All.Last()->Blueprint->GetName(), *Why));
-		}
-	}
 	TArray<FString> Written;
 	for (int32 i = 0; i < All.Num() && bGood; i++)
 	{
@@ -968,10 +868,20 @@ FString FPurrAnimBake::Text()
 	// The same level is the same text, so nothing is built again for it
 	Written.Sort();
 	Lines.Sort();
-	Changes.Sort();
 	Heard.KeySort(FNameLexicalLess());
 	Clips.KeySort([](const FString& A, const FString& B) { return A < B; });
-	TArray<FString> Out;
-	Clips.GenerateValueArray(Out);
-	return FString::Join(Out, TEXT("")) + FString::Join(Written, TEXT("")) + Notifies();
+	Players.Sort();
+	TArray<FString> Played, Sent;
+	Clips.GenerateValueArray(Played);
+	const FString Elsewhere = Notifies(Sent);
+	if (Written.Num()) // purr makes the controllers' rows of it, and holds what code asks for to them
+	{
+		FString Map;
+		const auto Rows = [](const TArray<FString>& Each) { return TEXT("[\n") + FString::Join(Each, TEXT(",\n")) + TEXT("\n]"); };
+		const FString Whole = TEXT("{ \"purrbake\": 1, \"host\": \"unreal\", \"animators\": {\n\"foldsCase\": true,\n\"clips\": ") + Rows(Played) + TEXT(",\n\"controllers\": ") + Rows(Written)
+			+ TEXT(",\n\"clipEvents\": ") + Rows(Sent) + TEXT(",\n\"players\": ") + Rows(Players) + TEXT(",\n\"uses\": ") + Uses(Map) + TEXT("\n} }\n");
+		Files.Add(TEXT("animators.purrbake"), Utf8(Whole));
+		Files.Add(TEXT("animators.purrbake.map"), Utf8(Map));
+	}
+	return Elsewhere;
 }

@@ -45,7 +45,7 @@ public:
 
 	/** The most players in a match. Network traffic grows with the square of it. Players need builds with the same value to play together. */
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "1", ClampMax = "65536", UIMin = "1", UIMax = "64"))
-	int32 MaxPlayers = 4;
+	int32 MaxPlayers = 16;
 
 	/** When the host leaves, another player's machine takes the match over. It can only restore what that player could see, so leave it off in a game that hides state from players. */
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (EditCondition = "HostingMode == EPurrHostingMode::PlayerHosted"))

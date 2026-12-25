@@ -68,6 +68,10 @@ there, gives the type's zero, and a write past the end does nothing.
 
 Unreal's does the same until something is removed. `KeySort` puts a map in the order you want.
 
+**What is in a collection isn't blended between ticks.** A frame sees its latest tick, so a position kept in a list moves in
+steps on screen. Make each thing that moves [a simulated object of its own](views.md#motion-between-ticks-is-drawn-for-you),
+and it's drawn smoothly with no code of yours.
+
 **Sorting** is stable: equal elements keep their order. Text is sorted ordinally, by each character's number in
 Unicode, the same on every machine: every capital comes before every small letter, so `"Banana"` comes before
 `"apple"`.

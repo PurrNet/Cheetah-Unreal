@@ -10,7 +10,8 @@ class SVerticalBox;
 
 /**
  * Tools > Cheetah Profiler: how long each system and view of the match that plays takes, while Record is on, slowest first.
- * What was read stays while the match is paused, with Record off and once it ended, until another match runs.
+ * The match works the rows out (purr/profile_window.h). What was read stays while the match is paused, with Record off and
+ * once it ended, until another match runs.
  */
 class SPurrProfiler : public SCompoundWidget
 {
@@ -24,28 +25,22 @@ public:
 	virtual ~SPurrProfiler() override;
 
 	/** What a tick took in each quarter second kept, in milliseconds, the newest last. */
-	const TArray<float>& GetBars() const { return Bars; }
+	const TArray<double>& GetBars() const { return Now().Bars; }
 
 private:
-	/** A row worked out over the span, its words made once a read. */
-	struct FRow
-	{
-		FPurrPlace Place;
-		double Ms = 0; // In a tick, or a frame for a view
-		float Share = 0;
-		FText Name, Words[5];
-	};
 	struct FTable
 	{
-		TArray<FRow> Rows;
+		TArray<FPurrProfileRow> FPurrProfile::* Of; // Its rows
+		TArray<FPurrPlace> Places;                  // Of each
 		TSharedPtr<SVerticalBox> Box;
 		int32 Made = 0; // Its rows' widgets
 	};
 
+	const FPurrProfile& Now() const { return Spans[Span]; }
+	bool Shows() const { return Now().Number != 0; }
 	TSharedRef<SWidget> Head(const FText& Name, const FText& Per) const;
 	TSharedRef<SWidget> Row(const FTable& Table, int32 Index) const;
-	void Fill(FTable& Table, const TArray<FPurrProfileRow>& Now, const TArray<FPurrProfileRow>& Then, double Per);
-	const FPurrProfile* Before() const;
+	void Fill(FTable& Table);
 	void Follow();
 	void Clear();
 	void Show();
@@ -54,15 +49,9 @@ private:
 	FTSTicker::FDelegateHandle Ticker;
 	TWeakObjectPtr<UPurrMatch> Match;
 	FPurrPlaces Places;
-	TArray<TSharedRef<FPurrProfile>> History; // The oldest first
-	TSharedPtr<FPurrProfile> Cleared;         // Where "Since cleared" begins
-	int32 Seconds = 1;                        // The span, 0 for since it was cleared
-	bool bShows = false;                      // There's a span to show
-	double Clock = 0;                         // Seconds the match was measured: a read's At
-	double SeenAt = 0, ReadAt = 0;            // When it last went on (0: it isn't measured), and was last read
-	uint32 TicksRead = 0;                     // As the last read had them, kept or not
-	int32 Still = 0;                          // Reads one after another in which no tick ran
-	FTable Systems, Views;
-	TArray<float> Bars;
-	FText Ticks, Again, Frame, Slowest;
+	FPurrProfile Spans[3]; // The last second, the last five and since it was cleared: each may be asked for once Play ended
+	int32 Span = 0;
+	double AskedAt = 0;
+	FTable Systems{ &FPurrProfile::Systems }, Views{ &FPurrProfile::Views };
+	FText Frame;
 };

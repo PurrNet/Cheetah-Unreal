@@ -13,16 +13,27 @@ extern "C" {
 
 // The table below as it's written by hand: one more whenever that changes. What tools/embed_api.mjs writes of it changes
 // with the embed's own number, so the whole's version has both
-#define PURR_UNREAL_TABLE 26u
+#define PURR_UNREAL_TABLE 28u
 // <embed_api version>
-#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 59u)
+#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 63u)
 // </embed_api>
 
 typedef struct purr_unreal_match purr_unreal_match;
+typedef struct purr_get purr_unreal_get;
+
+// How the fetch of the plugin's own purr stands
+enum {
+    PURR_UNREAL_GET_NONE,    // The release names no purr (a checkout's)
+    PURR_UNREAL_GET_MISSING, // ...or none for this system
+    PURR_UNREAL_GET_IDLE,
+    PURR_UNREAL_GET_FETCHING,
+    PURR_UNREAL_GET_READY,
+    PURR_UNREAL_GET_FAILED,
+};
 
 typedef struct purr_unreal_status {
     uint32_t state, reason, player, ping_ms, verified_tick, predicted_tick, again_ticks, resyncs;
-    uint32_t disconnects; // Matches left, lost or never joined, counted: one more says `reason` and `message` are new
+    uint32_t disconnects; // Matches left, lost or never joined, counted: `disconnected` tells each, `reason` the last one's
     uint8_t server, open, quit, in_match;
     uint8_t consensus; // 1 while a Consensus room opens, 2 in one, whose match has no host among its players
     // The next frame or request starts a match, which `opening` can say more of first: 1 for one of its own, 2 for the one
@@ -31,8 +42,9 @@ typedef struct purr_unreal_status {
     uint16_t match; // The match this machine is in or last was, counted: another once one is started, joined or taken over
     char room[256];    // "" for none
     char message[256]; // Why the last match ended, where something was said
-    uint32_t delay_ticks, purr_pad;     // Ticks this machine's input waits before it's used
-    uint64_t sent_bytes, received_bytes; // Over networks so far
+    uint32_t delay_ticks;                       // Ticks this machine's input waits before it's used
+    uint32_t sent_rate, received_rate, again_rate; // Bytes, bytes and ticks run again a second, of this match
+    uint32_t ahead_ticks;                       // Ticks this machine has run past the last confirmed one
 } purr_unreal_status;
 
 typedef struct purr_unreal_entity {
@@ -43,14 +55,9 @@ typedef struct purr_unreal_entity {
 
 #define PURR_UNREAL_NONE 0xFFFFFFFFu
 
-typedef enum purr_unreal_log_kind {
-    PURR_UNREAL_LOG_GAME = 0,    // The game's own log
-    PURR_UNREAL_LOG_WARNING = 1, // Something another machine did
-    PURR_UNREAL_LOG_ERROR = 2,   // Something went wrong
-    PURR_UNREAL_LOG_NOTE = 3,    // A build came in. Never for the Output Log (AGENTS.md)
-    PURR_UNREAL_LOG_OVER = 4,    // ...and the match began again in it, for what the text says. Neither
-} purr_unreal_log_kind;
-typedef void (*purr_unreal_said)(void *user, purr_unreal_log_kind kind, const char *text, uint32_t size);
+// How the Output Log shows a line: purr/embed.h's purr_embed_weight. A quiet one isn't shown there
+typedef enum purr_unreal_weight { PURR_UNREAL_LINE, PURR_UNREAL_WARNING, PURR_UNREAL_ERROR, PURR_UNREAL_QUIET } purr_unreal_weight;
+typedef void (*purr_unreal_said)(void *user, purr_unreal_weight weight, const char *text, uint32_t size);
 
 // What the player's devices said this frame, in the engine's terms. Positions are pixels of the screen `frame` is told
 // of, from its top left, y down
@@ -71,6 +78,9 @@ typedef struct purr_unreal_input {
     purr_unreal_touch touches[PURR_UNREAL_TOUCHES]; // By finger
     uint32_t text_count;  // Characters typed this frame, as the keyboard's layout prints them, for views
     uint32_t text[32];    // As Unicode code points; Enter, Backspace and the like are keys, not text
+    // Which of the keys and buttons above went down since the last frame, let go again by now or not
+    uint8_t keys_pressed[16];
+    uint32_t mouse_pressed, gamepad_pressed;
 } purr_unreal_input;
 
 // Every entity that has a component, as the last frame showed them: `count` rows and, where it has fields, the values side
@@ -127,7 +137,7 @@ typedef struct purr_unreal_values { // Until the next `values` or `lost`. Not al
 // An event of the match this machine heard since the last frame
 typedef struct purr_unreal_event {
     uint32_t type; // As `type` names it
-    uint8_t verified, purr_pad[3]; // Heard twice: as predicted, and once the server confirmed it
+    uint8_t verified, again, purr_pad[2]; // Heard twice: as predicted, and once the server confirmed it. `again`: `later` said so
     uint64_t birth, lineage;       // Whom it was sent to, zeros for the whole match
     const uint8_t *value;
     uint32_t size;
@@ -166,16 +176,29 @@ typedef struct purr_unreal_travel {
     uint8_t playing, other_build, background, followed;
     uint64_t hash, expected, got;
     char why[128], refused[128];
-    uint32_t fields_reset, entities_dropped, tasks_dropped, purr_pad;
+    uint32_t fields_reset, entities_dropped, tasks_dropped;
+    uint32_t can; // PURR_UNREAL_CAN_*, or-ed: what would do something now
 } purr_unreal_travel;
+enum {
+    PURR_UNREAL_CAN_PAUSE = 1, PURR_UNREAL_CAN_BACK = 2, PURR_UNREAL_CAN_STEP = 4, PURR_UNREAL_CAN_CONTINUE = 8, PURR_UNREAL_CAN_SAVE = 16,
+    PURR_UNREAL_CAN_OPEN = 32,
+};
+
+// What `words` says: purr/embed.h's purr_embed_words_kind
+typedef enum purr_unreal_words { PURR_UNREAL_WORDS_SESSION, PURR_UNREAL_WORDS_TRAVEL, PURR_UNREAL_WORDS_TRAVEL_NOTE } purr_unreal_words;
+
+// What came of saving or loading a match: purr/embed.h's purr_embed_checkpoint, laid out as that is
+typedef struct purr_unreal_checkpoint {
+    uint32_t tick, fields_reset, entities_dropped, tasks_dropped;
+    uint8_t converted, reopen, purr_pad[2];
+    char lost[256], said[512];
+} purr_unreal_checkpoint;
 
 typedef enum purr_unreal_ask {
     PURR_UNREAL_OPEN, PURR_UNREAL_CLOSE, PURR_UNREAL_JOIN, PURR_UNREAL_LEAVE, PURR_UNREAL_CONNECT,
     PURR_UNREAL_KICK, PURR_UNREAL_KICK_ALL, PURR_UNREAL_BAN, PURR_UNREAL_UNBAN, PURR_UNREAL_END, // Of the match this machine runs
     PURR_UNREAL_START, // One of this machine's own, as the first was
 } purr_unreal_ask;
-
-typedef bool (*purr_unreal_file)(void *user, const char *name, const uint8_t *data, uint64_t size);
 
 typedef struct purr_unreal_api {
     uint32_t version; // PURR_UNREAL_VERSION
@@ -196,11 +219,18 @@ typedef struct purr_unreal_api {
     // What the game's own Session calls do. `text`: a room's code to join, or an address to connect to (`<address>/0` has
     // a dedicated server make a match, `<address>/<id>` joins one). Who's kicked or banned reads
     // it. `number`: the port to open on or connect to, 0 for the default, or the player to kick, ban or let in again. False
-    // where it can't be asked. Whether it worked comes later, in the status
+    // where it does nothing, which `refused` and `log` say. Whether it worked comes later, in the status
     bool (*request)(purr_unreal_match *match, purr_unreal_ask ask, const char *text, uint32_t number);
     const char *(*last_error)(const purr_unreal_match *match);
     void (*status)(const purr_unreal_match *match, purr_unreal_status *out);
     void (*log)(purr_unreal_match *match, purr_unreal_said said, void *user);
+    // Why the last `request`, `command`, `opening`, `set_input`, `local` or `change` did nothing, "" where it was taken:
+    // purr/embed.h's purr_embed_refused. Until the next of those
+    const char *(*refused)(const purr_unreal_match *match);
+    // The next match this machine left, was sent out of or failed to join, the first first: why, in EPurrDisconnectReason's
+    // number, and what was said with it. NULL for no more. Until the next
+    const char *(*disconnected)(purr_unreal_match *match, uint32_t *reason);
+    const char *(*words)(purr_unreal_match *match, purr_unreal_words kind); // "" for nothing to say. Until the next
     // The players in the match the last frame showed, by number, the lowest first: how many, and the first `room` of them
     uint32_t (*players)(purr_unreal_match *match, uint32_t *numbers, uint32_t room);
 
@@ -237,11 +267,16 @@ typedef struct purr_unreal_api {
     void (*again)(purr_unreal_match *match, uint32_t slot);
     void (*values)(purr_unreal_match *match, uint32_t type, purr_unreal_values *out);
     uint32_t (*lost)(purr_unreal_match *match, uint32_t type, const uint32_t **slots); // How many. Until the next, too
+    // A singleton's value, by its type. False where the match has none of it
+    bool (*singleton)(purr_unreal_match *match, uint32_t type, const uint8_t **out, uint32_t *size);
     // A text's UTF-8, or a list's items, which the 4 bytes at `handle` name. False where they name none
     bool (*bytes)(const purr_unreal_match *match, const uint8_t *handle, const uint8_t **out, uint32_t *size);
 
     // The next of the events the last frame brought, in the order they were heard. False after the last
     bool (*event)(purr_unreal_match *match, purr_unreal_event *out);
+    // Where what shows an entity isn't there yet, as its level is loading (`came` says it, and nothing holds it), the last
+    // event `event` gave is one of the next frame's, too: for that entity alone. False where it isn't waited for
+    bool (*later)(purr_unreal_match *match, uint64_t birth, uint64_t lineage);
     // Sends a command to an entity, with a value for each thing it takes, in order. False, and `why` says what's wrong
     bool (*command)(purr_unreal_match *match, const char *name, uint64_t birth, uint64_t lineage, const purr_unreal_value *values,
                     uint32_t count, char *why, uint32_t capacity);
@@ -260,6 +295,7 @@ typedef struct purr_unreal_api {
 
     // purr/embed.h's calls that take and give plain values, passed on as they are: what each does is said there
     // <embed_api fields>
+    void (*player_camera)(purr_unreal_match *match, double x, double y, double z, double pitch, double yaw, double roll, float field_of_view, float aspect, float near_clip, float far_clip, float half_height, bool orthographic);
     void (*keep)(purr_unreal_match *match, float seconds);
     bool (*pause)(purr_unreal_match *match, bool paused);
     bool (*step)(purr_unreal_match *match);
@@ -267,6 +303,7 @@ typedef struct purr_unreal_api {
     bool (*go_on)(purr_unreal_match *match);
     void (*replay_end)(purr_unreal_match *match);
     void (*profile)(purr_unreal_match *match, bool on);
+    void (*profile_clear)(purr_unreal_match *match);
     void (*desync_check)(purr_unreal_match *match, bool on);
     void (*correction_smoothing)(purr_unreal_match *match, float scale);
     void (*consensus_registers)(purr_unreal_match *match, bool registers);
@@ -279,19 +316,20 @@ typedef struct purr_unreal_api {
     const uint8_t *(*recording)(purr_unreal_match *match, uint32_t *size);
     bool (*replay)(purr_unreal_match *match, const uint8_t *data, uint32_t size);
     // The match saved, on the machine that runs its server, its bytes until the next call, and a match begun again from
-    // those. NULL or false where it can't be. `said` has why, or what was saved or loaded and what of it was dropped
-    const uint8_t *(*checkpoint_save)(purr_unreal_match *match, uint32_t *size, char *said, uint32_t capacity);
-    bool (*checkpoint_load)(purr_unreal_match *match, const uint8_t *data, uint32_t size, char *said, uint32_t capacity);
+    // those. NULL or false where it can't be. `out` has why, or what was saved or loaded and what of it was dropped
+    const uint8_t *(*checkpoint_save)(purr_unreal_match *match, uint32_t *size, purr_unreal_checkpoint *out);
+    bool (*checkpoint_load)(purr_unreal_match *match, const uint8_t *data, uint32_t size, purr_unreal_checkpoint *out);
     // Changes a field of the match, on the machine that runs its server: its bytes, then its text or list
     bool (*change)(purr_unreal_match *match, uint32_t type, uint32_t offset, uint64_t birth, uint64_t lineage, const void *value, uint32_t size);
 
-    // Where the match's time goes, as purr/embed.h has it: timed while it's on, off at first. The bytes are laid out as
-    // purr_embed_profile_of says, hold until the next call, and are NULL before the first frame
-    const uint8_t *(*profile_of)(purr_unreal_match *match, uint32_t *size);
+    // Where the match's time went in the last `seconds`, or since profile_clear for 0: what the editor's Profiler window
+    // shows. The bytes are laid out as purr_embed_profile_window says, hold until the next call, and are NULL while
+    // there's nothing to say
+    const uint8_t *(*profile_window)(purr_unreal_match *match, float seconds, uint32_t *size);
 
     // Who may join, where the game has a check of its own, as purr/embed.h has it ("Who the players are"): on, both are
     // asked for after each frame. A proof's bytes hold until the next call. An answer with no account turns the player
-    // away with `message`
+    // away with `message`. A NULL message is a check that's broken, for which there are words already
     void (*authenticates)(purr_unreal_match *match, bool on);
     void (*prove)(purr_unreal_match *match, const void *proof, uint32_t size);
     void (*prove_failed)(purr_unreal_match *match, const char *message);
@@ -305,24 +343,25 @@ typedef struct purr_unreal_api {
     bool (*consensus_unregistered)(purr_unreal_match *match, uint8_t simulation[32], uint32_t *players);
     void (*consensus_registered)(purr_unreal_match *match, const char *why);
 
-    // Edits in every editor of a match, its host's or in a Consensus room every player's, for a match an editor plays (notes/shared-play.md): on as `machine`'s,
-    // with what its person answered before, and off by NULL. `share_next` tells a purr_share_event at a time, 0 for none,
-    // its bytes until the next call, and `share_say` answers with a purr_share_word: purr/share.h says what each is.
-    // `builds_from`: the folder that newer builds are taken from, NULL for the one the match was opened with
-    void (*share)(purr_unreal_match *match, const char *machine, uint32_t answer);
-    uint32_t (*share_next)(purr_unreal_match *match, const uint8_t **bytes, uint32_t *size);
-    bool (*share_say)(purr_unreal_match *match, uint32_t word, const void *bytes, uint32_t size);
-    void (*builds_from)(purr_unreal_match *match, const char *folder);
+    // Edits shared with everyone in a match an editor plays (notes/shared-play.md), between the match and `purr edits`:
+    // the next line it has for it, NULL for none, until the next call, and one of the tool's answers, false for a line
+    // that isn't a match's (purr/embed.h, purr_embed_edits_next)
+    const char *(*edits_next)(purr_unreal_match *match);
+    bool (*edits_take)(purr_unreal_match *match, const char *line);
 
-    // What fetching purr needs (unreal/Purr/Source/PurrEditor), with no match: a SHA-256, and a zip's files, each given
-    // whole to `each` (a false of its own stops). Nothing is given where any file's name would land outside the folder
-    // it's unpacked in. False, and `why` says what's wrong
+    // The purr the plugin's release names, fetched on a thread of its own, with no match (platform/editor/get_purr.h):
+    // `release` is purr.json's text and `wait_ms` 0 but in a test. A stop keeps what came.
+    // `get_read` gives a purr_unreal_get_phase, how far it is, and what to do where there's something to; `get_other` what
+    // to say of a purr the developer named that isn't the plugin's version, or (`answer` NULL) isn't there
+    purr_unreal_get *(*get_open)(const char *release, const char *version, uint32_t wait_ms);
+    void (*get_close)(purr_unreal_get *get);
+    void (*get_begin)(purr_unreal_get *get);
+    void (*get_stop)(purr_unreal_get *get);
+    uint32_t (*get_read)(purr_unreal_get *get, uint64_t *got, uint64_t *bytes, char *words, uint32_t capacity);
+    const char *(*get_folder)(const purr_unreal_get *get);
+    const char *(*get_command)(const purr_unreal_get *get);
+    void (*get_other)(const purr_unreal_get *get, const char *variable, const char *purr, const char *answer, char *out, uint32_t capacity);
     void (*sha256)(const void *data, uint64_t size, uint8_t out[32]);
-    bool (*unpack)(const uint8_t *zip, uint64_t size, purr_unreal_file each, void *user, char *why, uint32_t capacity);
-    // `theirs` with what `mine` changed of `base` in it, by line, given whole to `each` under the name "merged". False:
-    // both changed the same lines, where it has mine.
-    bool (*merge)(const uint8_t *base, uint64_t base_size, const uint8_t *mine, uint64_t mine_size, const uint8_t *theirs,
-                  uint64_t theirs_size, purr_unreal_file each, void *user);
     // Null when the host was built without development tools. Borrow the answer until the next call.
     const char *(*console)(purr_unreal_match *match, const char *line, uint32_t mode);
 } purr_unreal_api;

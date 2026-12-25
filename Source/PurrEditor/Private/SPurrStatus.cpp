@@ -32,16 +32,6 @@ namespace
 		return TAttribute<EVisibility>::CreateLambda([When] { return When() ? EVisibility::Visible : EVisibility::Collapsed; });
 	}
 
-	FText Describe(const FPurrStatus& Is)
-	{
-		return Is.Consensus == 1 ? LOCTEXT("Opening", "Opening a Consensus room...")
-			: Is.State == EPurrSessionState::Connecting ? LOCTEXT("Connecting", "Connecting...")
-			: Is.State == EPurrSessionState::Offline ? LOCTEXT("Offline", "Offline")
-			: Is.Consensus == 2 ? FText::Format(LOCTEXT("InRoom", "In a Consensus room as player {0}, {1} ms"), Is.Player, Is.PingMs)
-			: !Is.bServer ? FText::Format(LOCTEXT("JoinedAs", "Joined as player {0}, {1} ms"), Is.Player, Is.PingMs)
-			: Is.bOpen ? LOCTEXT("Hosting", "Hosting") : LOCTEXT("Alone", "Playing alone");
-	}
-
 	/** The matches that play in this editor, one for each player Play has in it. */
 	TArray<TWeakObjectPtr<UPurrMatch>> Playing()
 	{
@@ -138,17 +128,13 @@ namespace
 			{
 				return;
 			}
-			const FPurrStatus Was = MoveTemp(Is);
 			Is = On->ReadStatus();
-			const bool bSame = RatesAt > 0 && Was.Match == Is.Match; // The counts are a match's: another's first read has none before it
-			const auto Rate = [&](uint64 Then, uint64 Of) { return bSame && Of > Then ? double(Of - Then) / (Now - RatesAt) : 0.0; };
-			const double Up = Rate(Was.Sent, Is.Sent) / 1024, Down = Rate(Was.Received, Is.Received) / 1024, Again = Rate(Was.Again, Is.Again);
-			ReadAt = RatesAt = Now;
-			Said = Describe(Is);
+			ReadAt = Now;
+			Said = FText::FromString(On->Words(EPurrWords::Session));
 			if (Plays())
 			{
 				ReadPlayers(*On);
-				ReadNumbers(Up, Down, Again);
+				ReadNumbers();
 			}
 		}
 
@@ -222,7 +208,7 @@ namespace
 			}
 		}
 
-		void ReadNumbers(double Up, double Down, double Again)
+		void ReadNumbers()
 		{
 			const bool bGuest = !Is.bServer;
 			int32 Row = 0;
@@ -247,15 +233,15 @@ namespace
 			}
 			if (bGuest || Is.bOpen)
 			{
-				Number(LOCTEXT("Upload", "Upload"), LOCTEXT("UploadTip", "Sent a second."), FString::Printf(TEXT("%.1f KB/s"), Up));
-				Number(LOCTEXT("Download", "Download"), LOCTEXT("DownloadTip", "Received a second."), FString::Printf(TEXT("%.1f KB/s"), Down));
+				Number(LOCTEXT("Upload", "Upload"), LOCTEXT("UploadTip", "Sent a second."), FString::Printf(TEXT("%.1f KB/s"), Is.SentRate / 1024.0));
+				Number(LOCTEXT("Download", "Download"), LOCTEXT("DownloadTip", "Received a second."), FString::Printf(TEXT("%.1f KB/s"), Is.ReceivedRate / 1024.0));
 			}
 			Number(LOCTEXT("Tick", "Tick"), LOCTEXT("TickTip", "The match's latest tick on this machine."), FString::FromInt(Is.Tick));
 			if (bGuest)
 			{
-				Number(LOCTEXT("Ahead", "Ticks Ahead"), LOCTEXT("AheadTip", "Ticks this machine has run past the last confirmed one."), FString::FromInt(FMath::Max(Is.Tick - Is.Confirmed, 0)));
+				Number(LOCTEXT("Ahead", "Ticks Ahead"), LOCTEXT("AheadTip", "Ticks this machine has run past the last confirmed one."), FString::FromInt(Is.AheadTicks));
 				Number(LOCTEXT("Delay", "Input Delay"), LOCTEXT("DelayTip", "Ticks this machine's input waits before it is used."), FString::FromInt(Is.DelayTicks));
-				Number(LOCTEXT("Again", "Resimulated"), LOCTEXT("AgainTip", "Ticks run again a second, after one went otherwise than guessed."), FString::Printf(TEXT("%.0f ticks/s"), Again));
+				Number(LOCTEXT("Again", "Resimulated"), LOCTEXT("AgainTip", "Ticks run again a second, after one went otherwise than guessed."), FString::Printf(TEXT("%u ticks/s"), Is.AgainRate));
 				Number(LOCTEXT("Desyncs", "Desyncs"), LOCTEXT("DesyncsTip", "Times the world was sent again because it came out differently here. It should stay 0."), FString::Printf(TEXT("%u"), Is.Desyncs));
 			}
 			Number(LOCTEXT("Actors", "Simulated Actors"), LOCTEXT("ActorsTip", "Actors that show an entity of the match."), FString::FromInt(Actors));
@@ -272,7 +258,7 @@ namespace
 
 		TWeakObjectPtr<UPurrMatch> Match;
 		FPurrStatus Is;
-		double ReadAt = 0, RatesAt = 0;
+		double ReadAt = 0;
 		FText Said;
 		FString Typed;
 		TSharedPtr<SVerticalBox> PlayersBox, NumbersBox;
@@ -309,7 +295,7 @@ void SPurrStatusButton::Read()
 {
 	const TArray<TWeakObjectPtr<UPurrMatch>> Matches = Playing();
 	SetVisibility(Matches.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible);
-	Said = Matches.IsEmpty() ? FText() : Describe(Matches[0]->ReadStatus());
+	Said = Matches.IsEmpty() ? FText() : FText::FromString(Matches[0]->Words(EPurrWords::Session));
 }
 
 SPurrStatusButton::~SPurrStatusButton()

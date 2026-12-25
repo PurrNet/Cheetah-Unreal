@@ -26,14 +26,14 @@ const UK2Node_MatchViewCall* UK2Node_MatchViewCall::Of(const UEdGraphNode* Event
 }
 
 // A struct of values: its text or its containers are an event's to carry
-static bool TakesStruct(const UScriptStruct* Struct)
+static bool TakesValues(const UScriptStruct* Struct)
 {
 	if (Purr::IsMath(Struct)) return true;
 	if (!Struct) return false;
 	for (TFieldIterator<FProperty> It(Struct); It; ++It)
 	{
 		const FStructProperty* Inner = CastField<FStructProperty>(*It);
-		if (Inner ? !TakesStruct(Inner->Struct) : !Purr::IsSent(**It) || It->IsA<FStrProperty>() || It->IsA<FNameProperty>() || It->IsA<FArrayProperty>()) return false;
+		if (Inner ? !TakesValues(Inner->Struct) : !Purr::IsSent(**It) || It->IsA<FStrProperty>() || It->IsA<FNameProperty>() || It->IsA<FArrayProperty>()) return false;
 	}
 	return true;
 }
@@ -43,7 +43,7 @@ bool UK2Node_MatchViewCall::Takes(const FEdGraphPinType& Type)
 {
 	const FName Kind = Type.PinCategory;
 	const UObject* Of = Type.PinSubCategoryObject.Get();
-	return !Type.IsContainer() && (Kind == S::PC_Struct ? TakesStruct(Cast<UScriptStruct>(Of)) : Kind == S::PC_Object ? Purr::IsSimulated(Cast<UClass>(Of)) || Purr::IsAsset(Cast<UClass>(Of))
+	return !Type.IsContainer() && (Kind == S::PC_Struct ? TakesValues(Cast<UScriptStruct>(Of)) : Kind == S::PC_Object ? Purr::IsSimulated(Cast<UClass>(Of)) || Purr::IsAsset(Cast<UClass>(Of))
 		: Kind == S::PC_Boolean || Kind == S::PC_Int || Kind == S::PC_Int64 || Kind == S::PC_Real || Kind == S::PC_Float || Kind == S::PC_Double
 		|| Kind == S::PC_String || Kind == S::PC_Name || Kind == S::PC_Byte || Kind == S::PC_Enum);
 }

@@ -107,6 +107,51 @@ plays once, such as a sound.
 This only shows and hides. When another object has to feel it (a collider that should stop touching, simulated code that
 should stop), it's the match's to change, in your simulated code.
 
+## Motion between ticks is drawn for you
+
+The match runs a fixed number of ticks a second, and the screen draws more frames than that. Each frame, what you read of
+the match is already blended between its last two ticks, so you never write that smoothing yourself:
+
+| Where the value is | What a frame sees |
+|---|---|
+| A simulated object's position, rotation and scale | Blended. After a wrong prediction, position and rotation also ease to the right place |
+| A field with a decimal number, a vector of them, a rotation or a color | Blended |
+| Such a field inside a struct that is itself a field | Blended |
+| A whole number or a vector of them, a bool, an enum or text | The latest tick's value |
+| **Anything in a list, an array, a map or a set**, decimal numbers and vectors too | The latest tick's value |
+
+A collection isn't blended because its items come and go: item 3 may be another thing than item 3 of the tick before.
+Something that moves and is kept in one is therefore drawn in steps, 30 times a second at 30 ticks.
+
+**Make each thing that moves a simulated object of its own.** Thrown crates are the usual case. Instead of one list with
+every crate's position, spawn a crate for each:
+
+```cpp
+UCLASS()
+class AThrownCrate : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY() FVector Velocity = FVector::ZeroVector;
+
+	SIMULATE() void Fly()
+	{
+		Velocity += FVector(0, 0, -981) * Match::DeltaTime();
+		AddActorWorldOffset(Velocity * Match::DeltaTime());  // every frame draws it between two ticks
+	}
+};
+```
+
+[Spawn](spawning.md) one when it's thrown, and visit them all with `Match::FindAll<T>()`. A crate that lies still costs little to
+keep. A body of the match's [physics](physics.md) is blended the same way.
+
+- **Keep a position in decimal numbers.** One kept as whole millimeters or whole degrees is shown in steps. The match
+  gives every machine the same decimal results, so there's no need to round for that.
+- **Keep an angle as a rotation**, or [mark the field](#smooth-corrections-on-a-model-you-place-yourself). A plain number
+  going from 359 to 1 is blended through 180.
+- **A jump on purpose**, like a teleport or a round starting over, is blended too. `TeleportTo(Location, Rotation)` shows the new place at once.
+- **Collections stay right for what doesn't move**: scores, an inventory, which walls are broken.
+
 ## Smooth corrections on a model you place yourself
 
 The simulation already smooths prediction errors on the position and rotation of simulated transforms and physics

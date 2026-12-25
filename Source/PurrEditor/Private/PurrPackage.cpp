@@ -15,6 +15,7 @@
 #include "PurrMatch.h"
 #include "PurrModule.h"
 #include "PurrSettings.h"
+#include "PurrTargets.g.h"
 #include "UObject/ICookInfo.h"
 #include "UObject/Package.h"
 
@@ -47,48 +48,6 @@ namespace
 		return Levels;
 	}
 
-	// The newest of a name that purr numbers: game-3.dll
-	FString Newest(const FString& Folder, const TCHAR* Start, const FString& End)
-	{
-		TArray<FString> Names;
-		IFileManager::Get().FindFiles(Names, *(Folder / FString(Start) + TEXT("*") + End), true, false);
-		FString Best;
-		int32 Most = 0;
-		for (const FString& Name : Names)
-		{
-			const FString Number = Name.Mid(FCString::Strlen(Start)).LeftChop(End.Len());
-			if (Number.IsNumeric() && FCString::Atoi(*Number) > Most)
-			{
-				Most = FCString::Atoi(*Number);
-				Best = Name;
-			}
-		}
-		return Best;
-	}
-
-	bool Stage(const FString& Built, const FString& To, const FString& End)
-	{
-		TArray<FString> Names;
-		IFileManager& Files = IFileManager::Get();
-		Files.FindFiles(Names, *(Built / TEXT("*") + End), true, false); // Its own, and any a package's C brought
-		Names.RemoveAll([](const FString& Name) { return Name.StartsWith(TEXT("game-")); });
-		Names.Append({ Newest(Built, TEXT("game-"), End), TEXT("game.fields") });
-		const FString Pack = Newest(Built, TEXT("pack-"), FString());
-		if (!Pack.IsEmpty())
-		{
-			Names.Add(Pack);
-		}
-		for (const FString& Name : Names)
-		{
-			if (Name.IsEmpty() || Files.Copy(*(To / Name), *(Built / Name)) != COPY_OK)
-			{
-				UE_LOG(LogPurr, Error, TEXT("Can't copy %s into %s. Check that the disk has room, and package the game again."), *(Built / Name), *To);
-				return false;
-			}
-		}
-		return FFileHelper::SaveStringToFile(TEXT("Loaded where it is, as no build replaces it.\n"), *(To / TEXT("exported")));
-	}
-
 	// The packaged game's Consensus rooms take its match once the project has it. A warning, not a failed package: the game
 	// may open no room at all
 	void Register(const FString& Name, const FString& Work, const FString& System)
@@ -104,15 +63,15 @@ namespace
 			UE_LOG(LogPurr, Warning, TEXT("The match of %s has no PurrNet project, so Open and Join will be refused in this packaged game: rooms without one work in the editor only. Set Project Settings > Plugins > PurrNet Cheetah > Project Key to a free project's public key from purrnet.dev and package again. If the game doesn't use Consensus, set Hosting Mode there to Player Hosted."), *Name);
 			return;
 		}
-		FPurrReplayOffer Offer;
-		FString Why = FPurrConsensus::RegisterPackaged(Project, Work / TEXT("Built"), System, Offer);
-		if (!Why.IsEmpty())
+		bool bRegistered = false;
+		const FString Why = FPurrConsensus::RegisterPackaged(Project, Work / TEXT("Built"), Work / TEXT("Source"), System, bRegistered);
+		if (!bRegistered)
 		{
 			UE_LOG(LogPurr, Warning, TEXT("The match of %s isn't registered for Consensus, so Open will be refused in this packaged game. %s If the game doesn't use Consensus, set Project Settings > Plugins > PurrNet Cheetah > Hosting Mode to Player Hosted."), *Name, *Why);
 		}
-		else if (!Offer.Token.IsEmpty() && !(Why = FPurrConsensus::SendReplay(Offer, Work / TEXT("Source"), Work / TEXT("replay.prw"))).IsEmpty())
+		else if (!Why.IsEmpty())
 		{
-			UE_LOG(LogPurr, Warning, TEXT("Consensus matches of %s can be played, but not watched on purrnet.dev yet: %s Package the game again to send the replay file."), *Name, *Why);
+			UE_LOG(LogPurr, Warning, TEXT("The match of %s: %s"), *Name, *Why);
 		}
 	}
 
@@ -129,7 +88,7 @@ namespace
 		return Without.IsEmpty();
 	}
 
-	void Package(const FString& Name, const TArray<FString>& Levels, const FString& System, const FString& How, const FString& End)
+	void Package(const FString& Name, const TArray<FString>& Levels, const FString& System, const FString& How)
 	{
 		UPackage* Held = FindPackage(nullptr, *Name);
 		const UWorld* Was = Held ? UWorld::FindWorldInPackage(Held) : nullptr;
@@ -146,12 +105,20 @@ namespace
 		if (FPurrBuild::IsWanted(Level.World()))
 		{
 			const FString Key = UPurrMatch::StagedName(Name), Work = FPaths::ProjectIntermediateDir() / TEXT("PurrPackage") / System / Key;
-			if (FPurrBuild::Build(Level.World(), Work / TEXT("Source"), Work / TEXT("Blueprints"), Work / TEXT("Built"), How))
+			// purr puts there what the game brings of the build, and this what the plugin reads of it
+			const FString Built = Work / TEXT("Built"), Staged = FPaths::ConvertRelativePathToFull(UPurrMatch::StagedFolder() / Key);
+			if (FPurrBuild::Build(Level.World(), Work / TEXT("Source"), Work / TEXT("Blueprints"), Built, How + FString::Printf(TEXT(" --staged \"%s\""), *Staged)))
 			{
-				if (HasLevels(Name, Work / TEXT("Built"), Levels) && Stage(Work / TEXT("Built"), UPurrMatch::StagedFolder() / Key, End))
+				if (!HasLevels(Name, Built, Levels))
 				{
-					Register(Name, Work, System);
+					return;
 				}
+				if (IFileManager::Get().Copy(*(Staged / TEXT("game.fields")), *(Built / TEXT("game.fields"))) != COPY_OK)
+				{
+					UE_LOG(LogPurr, Error, TEXT("Can't copy %s into %s. Check that the disk has room, and package the game again."), *(Built / TEXT("game.fields")), *Staged);
+					return;
+				}
+				Register(Name, Work, System);
 			}
 			else
 			{
@@ -187,8 +154,8 @@ namespace
 		CollectGarbage(IsRunningCommandlet() ? RF_NoFlags : GARBAGE_COLLECTION_KEEPFLAGS);
 		for (const ITargetPlatform* Platform : Platforms)
 		{
-			const FString System = Platform->IniPlatformName(), Here = FPlatformProperties::IniPlatformName();
-			const bool bLinux = System == TEXT("Linux");
+			const FString System = Platform->IniPlatformName();
+			const FPurrTarget* Target = FPurrTarget::Find(FPurrTarget::SystemOf(System));
 			const TArray<FString> Levels = LevelsOf(Cook, Platform);
 			for (const FString& Level : Levels)
 			{
@@ -196,13 +163,23 @@ namespace
 				{
 					continue;
 				}
-				if (System != Here && !bLinux)
+				if (!Target || !Target->IsBuiltHere())
 				{
-					UE_LOG(LogPurr, Error, TEXT("The match of %s can't be built for %s here. Package for it on %s, or for Windows or Linux."), *Level, *System, *System);
+					const auto Names = [](TFunctionRef<bool(const FPurrTarget&)> Is)
+					{
+						TArray<FString> All;
+						for (const FPurrTarget& One : FPurrTarget::All())
+						{
+							if (Is(One)) All.Add(One.Name);
+						}
+						return FString::Join(All, TEXT(" or "));
+					};
+					UE_LOG(LogPurr, Error, TEXT("The match of %s can't be built for %s here. %sHere a game is packaged for %s."), *Level, *System,
+						Target ? *FString::Printf(TEXT("Package it for that on %s. "), *Names([Target](const FPurrTarget& One) { return Target->From.Contains(One.System); })) : TEXT("The plugin has no match for it yet. "),
+						*Names([](const FPurrTarget& One) { return One.IsBuiltHere(); }));
 					return;
 				}
-				Package(Level, Levels, System,FString(TEXT(" --release")) + (bLinux && System != Here ? TEXT(" --linux") : TEXT("")),
-					System == TEXT("Windows") ? TEXT(".dll") : System == TEXT("Mac") ? TEXT(".dylib") : TEXT(".so"));
+				Package(Level, Levels, System, FString(TEXT(" --release")) + (Target->System == FPurrTarget::Here() ? FString() : TEXT(" ") + Target->Flag));
 			}
 		}
 	}

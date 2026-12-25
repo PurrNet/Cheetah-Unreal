@@ -10,9 +10,9 @@
 class FPurrServerAuth
 {
 public:
-	/** Takes away what an older build left beside the server. False where one still runs, which the Output Log says. */
-	static bool Clear(const FString& Program);
-
-	/** Puts it there, where the project names one. In the editor a package is made as the editor goes on. A commandlet waits for it. */
+	/**
+	 * Puts it there, where the project names one: purr took an older build's away as it built the server. A package of this
+	 * system's is then started as the server will. In the editor it's made as the editor goes on. A commandlet waits for it.
+	 */
 	static bool Place(const FString& Program, bool bPackaged, bool bLinux);
 };

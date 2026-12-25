@@ -3,6 +3,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "PurrGiven.h"
 #include "PurrMatch.h"
 #include "PurrModule.h"
 #include "UObject/UnrealType.h"
@@ -50,6 +51,27 @@ DEFINE_FUNCTION(UPurrMatchNodes::execCopyMatchField)
 		if (!Why.IsEmpty())
 		{
 			UE_LOG(LogPurr, Error, TEXT("Copy Match Field in %s gave nothing: %s. Refresh the node (right-click it), and compile the Blueprint."), *GetNameSafe(WorldContextObject), *Why);
+		}
+	}
+	P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UPurrMatchNodes::execCopyMatchResult)
+{
+	P_GET_OBJECT(UObject, WorldContextObject);
+	Stack.MostRecentProperty = nullptr;
+	Stack.MostRecentPropertyAddress = nullptr;
+	Stack.StepCompiledIn<FStructProperty>(nullptr);
+	const FStructProperty* Type = CastField<FStructProperty>(Stack.MostRecentProperty);
+	void* Into = Stack.MostRecentPropertyAddress;
+	P_FINISH;
+	P_NATIVE_BEGIN;
+	if (const UPurrMatch* Match = Type && Into ? Purr::RunningMatch(WorldContextObject) : nullptr)
+	{
+		FString Why;
+		if (!Match->CopyResult(*Type->Struct, Into, Why) && !Why.IsEmpty())
+		{
+			UE_LOG(LogPurr, Error, TEXT("Get Match Result in %s gave nothing: %s. Set it from a simulated event with the Set Match Result node of the same structure, or read the one the match sets."), *GetNameSafe(WorldContextObject), *Why);
 		}
 	}
 	P_NATIVE_END;

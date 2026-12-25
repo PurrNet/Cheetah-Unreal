@@ -113,11 +113,49 @@ leaving, bodies touching.
 | `ON(Spawned)` | Then, once every `EarlySpawned` of what was made with it has run |
 | `ON(Destroyed)` | The Actor is destroyed |
 | `ON(Shown, Local)`, `ON(Hidden, Local)` | This machine starts showing it (made, or there as it joined) / stops without its destruction (a rollback took it back) |
-| `ON(PlayerJoined)`, `ON(PlayerLeft)` | A player (`FPlayerID Player`) joined or left |
+| `ON(PlayerJoined)`, `ON(PlayerLeft)` | A player (`FPlayerID Player`) joined or left. A join's method may take a second parameter, `bool bRejoined`: whether they [were here before](#a-player-who-comes-back) |
 | `ON(Touched)`, `ON(Parted)`, `ON(Hit)` | Bodies start touching, stop, meet fast (see [Physics](physics.md)) |
 
 Unreal's own `BeginPlay`, `EndPlay` and `Tick` stay Unreal's, on this machine. So are `NotifyHit` and
 `OnComponentBeginOverlap`, which come of Unreal's own physics: the match's bodies are heard by `ON(Hit)` and `ON(Touched)`.
+
+### A player who comes back
+
+A player who left, or whose connection was lost, joins again when they come back. `bRejoined`, the second parameter of an `ON(PlayerJoined)` method, says so:
+
+- **True**: this player was in this match before. After a [checkpoint](saved.md#who-comes-back-to-a-saved-match) is loaded,
+  it's true for every player number the saved match had seen.
+- **False**: someone new, also where a full match gave them the number of a player who left long ago. Start over what
+  you keep for each player, such as a score.
+- **False** as a scene opens and its objects hear the players already in the match: nobody left.
+
+Whether they still have a body is another question, since your game may have removed it as they left. Look for it:
+
+```cpp
+UCLASS()
+class ALobby : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere) TSubclassOf<AHero> HeroClass;
+	UPROPERTY() TMap<FPlayerID, int32> Scores;
+
+	ON(PlayerJoined) void Join(FPlayerID Player, bool bRejoined)
+	{
+		if (!bRejoined) Scores.Add(Player, 0);                   // someone new
+		for (AHero* Body : Match::FindAll<AHero>())
+		{
+			if (Body->OwnerId == Player) return;                 // they still have their body
+		}
+
+		AHero* Made = Match::Spawn(HeroClass, GetActorLocation());
+		Made->GiveOwnership(Player);
+	}
+};
+```
+
+A player is known by the run of the game they joined with. One who closes the game and starts it again comes back as
+someone new, unless your game [checks who joins](who-joins.md): the same account is the same player.
 
 ## On this machine
 

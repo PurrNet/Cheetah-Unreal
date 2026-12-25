@@ -43,8 +43,8 @@ the scene that was loaded:
 - **What the old scene had goes with it**, including the objects spawned in it, such as the players' bodies. Their
   `Destroyed` handlers run.
 - **Every player joins again.** The new scene's objects hear `PlayerJoined` once for each player in the match, in
-  player order, at the start of the next tick. So the spawner that gave each player a body when they joined gives
-  them one in the new scene, and nothing else needs writing. An object that isn't in the new scene, such as one kept
+  player order, at the start of the next tick, with `bRejoined`, the second parameter of an `ON(PlayerJoined)` method, false, since nobody left. So the spawner that gave
+  each player a body when they joined gives them one in the new scene, and nothing else needs writing. An object that isn't in the new scene, such as one kept
   across loads, isn't told again.
 - **The match goes on.** Its players, their connections, its time, its random numbers and the statics of your classes
   stay as they were. A static that should start over is set back by the code that starts the level.

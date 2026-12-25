@@ -127,10 +127,11 @@ bool FPurrGiven::Give(const purr_unreal_api& Api, purr_unreal_match* Match)
 	char Why[1024] = "";
 	const purr_unreal_input_set Is = Api.set_input(Match, TCHAR_TO_UTF8(*Name), All.GetData(), uint32(All.Num()), Why, sizeof Why);
 	bWaits = Is == PURR_UNREAL_INPUT_LATER;
-	Build = Api.build(Match);
 	if (Is == PURR_UNREAL_INPUT_REFUSED)
 	{
-		return Refuse(UTF8_TO_TCHAR(Why));
+		FString Its = UTF8_TO_TCHAR(Why);
+		Its.RemoveFromEnd(TEXT("."));
+		return Refuse(Its);
 	}
 	Said.Reset();
 	return true;
@@ -138,7 +139,7 @@ bool FPurrGiven::Give(const purr_unreal_api& Api, purr_unreal_match* Match)
 
 void FPurrGiven::Renew(const purr_unreal_api& Api, purr_unreal_match* Match)
 {
-	if (!Name.IsEmpty() && (bWaits || Api.build(Match) != Build))
+	if (!Name.IsEmpty() && bWaits)
 	{
 		Give(Api, Match);
 	}
@@ -175,10 +176,15 @@ static const UGameInstance* RunningGame(const UObject* In)
 	return Game;
 }
 
-bool Purr::SetInput(const UScriptStruct& Struct, const void* Value, const UObject* In)
+UPurrMatch* Purr::RunningMatch(const UObject* In)
 {
 	const UGameInstance* Game = RunningGame(In);
-	UPurrMatch* Match = Game ? Game->GetSubsystem<UPurrMatch>() : nullptr;
+	return Game ? Game->GetSubsystem<UPurrMatch>() : nullptr;
+}
+
+bool Purr::SetInput(const UScriptStruct& Struct, const void* Value, const UObject* In)
+{
+	UPurrMatch* Match = RunningMatch(In);
 	if (!Match)
 	{
 		UE_LOG(LogPurr, Error, TEXT("%s was set outside a running game, so no match has it. Call Session::SetInput from the game's own code: an Actor's Tick, a component's, a Player Controller's or a widget's."), *Struct.GetStructCPPName());

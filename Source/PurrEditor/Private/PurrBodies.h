@@ -18,7 +18,7 @@ public:
 	FPurrBodies();
 	~FPurrBodies();
 
-	/** A wheel or a constraint of an Actor's: a child of its Actor's entity in the match, as a prefab has one. */
+	/** A wheel, a constraint or a collision component simulated code names, of an Actor's: a child of its Actor's entity in the match, as a prefab has one. */
 	struct FChild
 	{
 		const USceneComponent* Is = nullptr;
@@ -37,7 +37,11 @@ public:
 	/** Simulated code hears Touched or Parted, so one that stops some kinds of object says what else comes into it. */
 	bool bTouches = false;
 
-	/** Simulated code spawns a class at a scale it gives, which its shapes are sized by (UnrealMadeAt). */
+	/** Whether simulated code traces on a channel that is a kind of object, so one that is Query Only says which kinds it blocks
+	 *  (compiler/unreal/traces.inc, UnrealAnswersTo). */
+	bool bKinds = false;
+
+	/** Simulated code spawns a class at a scale it gives, which its shapes are sized by (Box3D.MadeAt). */
 	bool bScales = false;
 
 	/** The classes whose code gives a body its shape in the match, by UPurrBodyComponent::SetMesh, as Purr::CodeName has them. */
@@ -54,6 +58,10 @@ public:
 
 	/** Simulated code holds Physics Constraints, so each of an Actor's is one of its children (PurrJoints.h). */
 	bool bConstraints = false;
+
+	/** Of the Actor asked for next, the collision components its UPROPERTYs hold that simulated code names: each is one of its
+	 *  children, and is turned off and on by itself (compiler/unreal/colliders.inc). Filled before Of. */
+	TSet<const UPrimitiveComponent*> Named;
 
 	/** Who has the poses an Actor's hit shapes go by, null where the match has none. Each Actor is given to it before Of. */
 	const FPurrAnimBake* Animators = nullptr;
@@ -93,6 +101,8 @@ private:
 		int64 Category = 1, Mask = -1;
 		FString Beside; // Another component there
 		FString Rides;  // ...that says which bone it goes with
+		bool bNamed = false; // Its component is turned off and on by itself
+		int64 Asks = 0; // The kinds of object it blocks where it's Query Only, said where bKinds
 	};
 	/** What an Actor of the level that isn't simulated is to the match, and those a Level Instance holds. */
 	struct FScenery
@@ -100,6 +110,7 @@ private:
 		struct FBody
 		{
 			FString Path; // Its component's
+			FString Name; // ...and its Actor's and its own, as the Outliner has them
 			FTransform At;
 			TArray<FShape> Shapes;
 		};
@@ -122,6 +133,8 @@ private:
 	void Put(const TArray<FShape>& Shapes, TArray<FString>& Out);
 	/** Whether its class is one of those, or a component's of it. */
 	static bool IsOf(const AActor* Actor, const TSet<FString>& Classes);
+	/** Of its components that are Named, each a child, in the order of their names. */
+	void Switches(const AActor* Actor, TArray<FChild>& Out) const;
 	static void Roll(const AActor* Actor, bool bBody, int64 Category, TArray<FChild>& Out);
 
 	/** What each Actor of a World Partition was, by its package, while the editor has it unloaded, and the files of those. */
@@ -134,6 +147,8 @@ private:
 	bool bMaking = false;         // The Actor being written is Make's
 	bool bStill = false;          // The Actor being written has no Purr Body, so it stands where it's put and may be a mesh's triangles
 	mutable bool bPassed = false; // ...and one of its meshes has none the match may have, which was said
+	bool bShaped = false;         // ...and is of Meshes
+	bool bWalks = false;          // ...and has a Purr Character Movement, which walks by the capsule on its entity
 	bool bOpen = false;           // ...and is of Changed: each shape is there and says how it answers, whatever it answers now
 	TUniquePtr<FPreviewScene> Scene;
 	TWeakObjectPtr<AActor> Sample; // The one Make made last

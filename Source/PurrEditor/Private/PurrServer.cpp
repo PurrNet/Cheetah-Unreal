@@ -15,6 +15,7 @@
 #include "PurrModule.h"
 #include "PurrPackage.h"
 #include "PurrSettings.h"
+#include "PurrToolchain.h"
 #include "Settings/PlatformsMenuSettings.h"
 #include "Settings/ProjectPackagingSettings.h"
 #include "Styling/AppStyle.h"
@@ -42,6 +43,8 @@ namespace
 		UE_LOG(LogPurr, Error, TEXT("Can't write %s, by which the server finds %s. Check that the folder can be written, and build the server again."), *File, *Named());
 		return false;
 	}
+
+	const TCHAR* const Here = PLATFORM_LINUX ? TEXT("Linux") : PLATFORM_MAC ? TEXT("Mac") : TEXT("Win64");
 
 	// What the cooker calls a system, and UAT the folder it stages it in
 	const TCHAR* Cooked(const TCHAR* System)
@@ -71,6 +74,20 @@ namespace
 		return Found.Num() ? Folder / Found[0] : FString();
 	}
 
+	// Has purr start what was packaged as the server will. A game that can't check who joins would be found by its first player
+	bool Tried(const FString& Purr, const FString& Program, const FString& Authenticator)
+	{
+		int32 Code = -1;
+		FString Out, Said;
+		if (FPlatformProcess::ExecProcess(*Purr, *FString::Printf(TEXT("server-check \"%s\""), *Program), &Code, &Out, &Said) && Code == 0)
+		{
+			return true;
+		}
+		IFileManager::Get().Delete(*(Program + TEXT(".authenticator"))); // The server doesn't start with a check that can't run
+		UE_LOG(LogPurr, Error, TEXT("%s doesn't run beside the dedicated server:\n%s"), *Authenticator, *(Out + Said).TrimEnd());
+		return false;
+	}
+
 	bool Packaged(const FString& Program, const TCHAR* System, bool bDone)
 	{
 		const FString Folder = Program + TEXT(".auth"), Game = bDone ? GameIn(Folder, System) : FString();
@@ -86,7 +103,21 @@ namespace
 		{
 			IFileManager::Get().DeleteDirectory(*One, false, true);
 		}
-		return Write(Program, FString::Printf(TEXT("./%s\n%s"), *Game.Mid(FPaths::GetPath(Program).Len() + 1), Quiet));
+		if (!Write(Program, FString::Printf(TEXT("./%s\n%s"), *Game.Mid(FPaths::GetPath(Program).Len() + 1), Quiet)))
+		{
+			return false;
+		}
+		if (FCString::Strcmp(System, Here)) // Another system's runs there alone
+		{
+			return true;
+		}
+		const FString Purr = FPurrToolchain::FindPurr();
+		if (IsRunningCommandlet())
+		{
+			return Tried(Purr, Program, Named());
+		}
+		Async(EAsyncExecution::Thread, [Purr, Program, Authenticator = Named()] { Tried(Purr, Program, Authenticator); });
+		return true;
 	}
 
 	// The project packaged with no level but one of Unreal's empty ones: what's left is its code, and what its settings name
@@ -117,21 +148,6 @@ namespace
 	}
 }
 
-bool FPurrServerAuth::Clear(const FString& Program)
-{
-	IFileManager& Files = IFileManager::Get();
-	const FString File = Program + TEXT(".authenticator"), Folder = Program + TEXT(".auth");
-	Files.Delete(*File, false, true, true);
-	Files.DeleteDirectory(*Folder, false, true);
-	const FString Left = Files.FileExists(*File) ? File : Files.DirectoryExists(*Folder) ? Folder : FString();
-	if (Left.IsEmpty())
-	{
-		return true;
-	}
-	UE_LOG(LogPurr, Error, TEXT("Can't remove %s, an older build's. Stop the server that uses it, and build again."), *Left);
-	return false;
-}
-
 bool FPurrServerAuth::Place(const FString& Program, bool bPackaged, bool bLinux)
 {
 	if (GetDefault<UPurrSettings>()->Authenticator.IsNull())
@@ -144,7 +160,7 @@ bool FPurrServerAuth::Place(const FString& Program, bool bPackaged, bool bLinux)
 		return Write(Program, FString::Printf(TEXT("%s\n%s\n%s-NoShaderCompile\n-NoZenAutoLaunch\n-DDC=%s\n"), *FUnrealEdMisc::Get().GetExecutableForCommandlets(),
 			*FPaths::ConvertRelativePathToFull(FPaths::GetProjectFilePath()), Quiet, FApp::IsEngineInstalled() ? TEXT("InstalledNoZenLocalFallback") : TEXT("NoZenLocalFallback")));
 	}
-	const TCHAR* const System = bLinux || PLATFORM_LINUX ? TEXT("Linux") : PLATFORM_MAC ? TEXT("Mac") : TEXT("Win64");
+	const TCHAR* const System = bLinux ? TEXT("Linux") : Here;
 	FString Help;
 	const ITargetPlatform* Platform = GetTargetPlatformManagerRef().FindTargetPlatform(bLinux ? TEXT("Linux") : TEXT("Windows"));
 	if (bLinux && !PLATFORM_LINUX && !(Platform && Platform->IsSdkInstalled(true, Help)))

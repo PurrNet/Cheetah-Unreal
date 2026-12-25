@@ -41,6 +41,9 @@ public:
 	bool CanEdit(const UObject& Of, const FProperty& Property, bool bChanges) const;
 #endif
 
+	/** What the match came to so far, or came to where it's over, over Into. False where it has none: Why, where that isn't what this build's match comes to. */
+	bool CopyResult(const purr_unreal_api& InApi, purr_unreal_match* InMatch, const UScriptStruct& Struct, void* Into, FString& Why);
+
 	ASimulatedActor* Find(const FPurrEntity& Entity) const
 	{
 		const uint32* Slot = SlotOf.Find(Entity);
@@ -116,6 +119,13 @@ private:
 		TWeakObjectPtr<ASimulatedActor> Car;
 		uint64 Which = 0;
 	};
+	struct FTrackedSwitch // A collision component simulated code turns off and on, an entity of its own too (notes/unreal/collision-enabled.md)
+	{
+		TWeakObjectPtr<ASimulatedActor> Car;
+		uint64 Which = 0;
+		int32 Enabled = -1; // ECollisionEnabled, as the match has it
+		bool Show() const;  // False where its Actor hasn't it yet
+	};
 	struct FWheelStep // A value of a row, and where Purr::FWheelState has it
 	{
 		uint32 From, To, Size;
@@ -132,17 +142,19 @@ private:
 	// Purr Bodies and Purr Wheels in Details (PurrInspect.cpp)
 	bool GiveBody(const UPurrBodyComponent& Body, const FPurrEntity& Entity, const FProperty& Property, FGive To, FString& Why);
 	bool GiveWheel(UPurrWheelComponent& Wheel, const FProperty& Property, FGive To, FString& Why);
-	static bool Took(bool bTaken, FString& Why);
+	bool Took(bool bTaken, FString& Why) const;
 
 	void Learn(const purr_unreal_api& Api, purr_unreal_match* Match);
 	void LearnTags(FClass& Class, TConstArrayView<FString> Lines) const;
 	void LearnWheels();
+	void LearnSwitches();
 	static void ReadWheel(Purr::FWheelState& To, const uint8* From, const TArray<FWheelStep>& Steps);
 	static void Point(const TArray<FLate>& At);
 	const FTrackedWheel* WheelOf(const FPurrEntity& Entity) const;
 	void Replaced(const TMap<UObject*, UObject*>& By);
 	void LearnCommands(TConstArrayView<FString> Lines) const;
 	bool IsIdle(const UClass* Class);
+	int32 ShownBy(const ASimulatedActor* Actor) const;
 	void Quiet(ASimulatedActor* Actor);
 	TArray<FStep> StepsOf(const UStruct* Type, uint32 Id) const;
 	bool Write(const FProperty* Property, const void* From, uint8* To, uint32 Size, uint32 ElementSize, TArray<TArray<uint8>>& Entries, uint32 KeySize = 0);
@@ -170,6 +182,7 @@ private:
 	TArray<FHeard> Handlers;                   // As the build lists them, a base's first
 	TArray<FShown> ViewCalls;
 	TMap<const UScriptStruct*, TArray<FStep>> Structs;
+	FString Result;                            // The struct that says what the match came to, empty where none does
 	TMap<FString, FString> Owned;              // Our types that are a package's in the match, and "Type.Property": by its names
 	TSet<FString> Idle;                        // The C++ classes that have no Tick
 	TMap<const UClass*, bool> Idles;           // IsIdle, of those asked
@@ -194,6 +207,10 @@ private:
 	TMap<FPurrEntity, FTrackedWheel> Coming;     // Of this frame, those whose Actors haven't their components yet
 	uint32 WheelType = PURR_UNREAL_NONE, MarkType = PURR_UNREAL_NONE; // Box3D.Wheel, and which of its Actor's it is
 	uint32 WhichAt = 0;
+	TArray<FTrackedSwitch> Switches;             // By slot, for a slot that's one's
+	uint32 SwitchClass = 0;                      // Which of those followed they are
+	uint32 SwitchType = PURR_UNREAL_NONE;        // None where the code turns none, or Unreal's collision is off here
+	purr_unreal_field SwitchWhich = {}, SwitchEnabled = {};
 	TArray<FWheelStep> WheelSteps, MarkSteps;
 	TArray<FLate>* Late = nullptr;               // Where Copy says them, of what stays where it is
 	bool bHides = false;         // Simulated code hides something, so a level's Actor with no entity may have one yet

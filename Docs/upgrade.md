@@ -27,11 +27,13 @@ The editor fetches its `purr` as it opens and shows how far it is in the status 
 
 ## Another purr
 
-A `purr` you built yourself, or a cache of your own on a build server, is named here. It must match the package's
-version.
+A `purr` you built yourself, or a cache of your own on a build server, is named here. It must be the version of the
+package, or a development build of it: another one is refused, with both versions.
 
-**Editor Preferences > Plugins > PurrNet Cheetah > Purr Path**, or the `PURR` environment variable. `PURR_TOOLCHAINS`
-names the folder the editor keeps its downloads in.
+On a build server, or for one run, name it in the `PURR_COMMAND` environment variable. That comes before the project's own
+setting. `PURR_TOOLCHAINS` names the folder downloads are kept in.
+
+The setting is **Editor Preferences > Plugins > PurrNet Cheetah > Purr Path**.
 
 ## What purr writes
 
@@ -43,8 +45,8 @@ everything again.
 
 Close the editor, delete `Plugins/Purr`, and extract the new version in its place. Extracted over the old one, files the
 new version no longer has stay behind, and Unreal compiles them too. Open the project and let Unreal rebuild the
-modules: the editor fetches the new version's `purr`. (If you set Purr Path or `PURR`, update it to the matching version
-or clear it so the plugin uses its own.)
+modules: the editor fetches the new version's `purr`. (If you set Purr Path or `PURR_COMMAND`, update it to the matching
+version or clear it so the plugin uses its own.)
 
 Where you installed the plugin from **Tools > PurrNet > PurrNet Packages**, press **Update** there instead, and restart
 Unreal when it asks.

@@ -36,19 +36,12 @@ void UCheetahStatisticsComponent::Look()
 	const UPurrMatch* On = GetWorld()->GetGameInstance() ? GetWorld()->GetGameInstance()->GetSubsystem<UPurrMatch>() : nullptr;
 	const FPurrStatus Is = On && On->IsRunning() ? On->ReadStatus() : FPurrStatus();
 	const bool bOn = Is.State == EPurrSessionState::Connected;
-	const double Now = FPlatformTime::Seconds();
-	// The counts are a match's: the first look at another has none before it to compare with
-	const auto Rate = [&](uint64 Before, uint64 Count) { return bOn && LookedAt > 0 && Is.Match == Match && Count > Before ? float((Count - Before) / (Now - LookedAt)) : 0.0f; };
-	Upload = Rate(Sent, Is.Sent) / 1024;
-	Download = Rate(Received, Is.Received) / 1024;
-	Resimulated = Rate(Again, Is.Again);
+	Upload = bOn ? Is.SentRate / 1024.0f : 0;
+	Download = bOn ? Is.ReceivedRate / 1024.0f : 0;
+	Resimulated = bOn ? float(Is.AgainRate) : 0;
 	Ping = bOn && !Is.bServer ? Is.PingMs : 0;
 	Desyncs = bOn ? int32(Is.Desyncs) : 0;
-	Sent = Is.Sent;
-	Received = Is.Received;
-	Again = Is.Again;
-	Match = Is.Match;
-	LookedAt = Now;
+	LookedAt = FPlatformTime::Seconds();
 
 	TArray<FString> Lines;
 	if (bOn && Placement != ECheetahPlacement::None && (GIsEditor ? bInEditor : bInBuilds))

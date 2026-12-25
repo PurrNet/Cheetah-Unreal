@@ -92,6 +92,11 @@ public:
 
 	ON(PlayerJoined) void Join(FPlayerID Player)
 	{
+		for (AMover* Theirs : Match::FindAll<AMover>())
+		{
+			if (Theirs->OwnerId == Player) return; // They came back, and still have it
+		}
+
 		AMover* Mover = Match::Spawn(PlayerClass, FVector(0, Joined * 200, 50));
 		// Set any initial fields here, before giving ownership
 		Mover->GiveOwnership(Player); // Their input steers it

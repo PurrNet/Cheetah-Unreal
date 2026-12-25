@@ -122,8 +122,10 @@ public:
 A joint holds two bodies to each other, or a body to the world: a weld, a hinge, a slider, a ball joint, a spring, a
 rope. Its anchors are where the scene has them as the game starts, and its angles count from there, and it says
 whether the two bodies it joins touch each other. A joint can **break** past
-a force or a torque: the step it breaks in holds, the next holds nothing, and the joined body hears it, on every
-machine, in the tick it breaks.
+a force or a torque: the step it breaks in holds, the next holds nothing, and it is heard, on every machine, in the
+tick it breaks.
+
+Both bodies it joined hear it, each with the other, and with the force and torque it was itself held by.
 
 ```cpp
 UCLASS()
@@ -151,7 +153,7 @@ code spawns too. An end left empty is held to the world. What its limits leave f
 | nothing | a weld |
 | one Angular Limit | a hinge |
 | one Linear Limit | a slider |
-| all three Angular Limits | a ball joint, its swings a round cone |
+| all three Angular Limits | a ball joint, its swings a round cone of 90 degrees at most |
 | everything | none: the two only pass through each other |
 
 **Disable Collision** and the **Linear** and **Angular Breakable** thresholds go with it. `ON(ConstraintBroken)` is heard
@@ -284,6 +286,57 @@ first 16 of them.
 `Body->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore)`, `SetCollisionResponseToAllChannels` and
 `SetCollisionObjectType` change it as the match runs, for every collision component of the Actor. The responses are
 `ECR_Block`, `ECR_Overlap` and `ECR_Ignore`. A component set to **Query Only** never stops a body, whatever it answers.
+
+## A collider turned off
+
+**`SetCollisionEnabled`**, of any collision component your class has in a `UPROPERTY`: a box, a sphere, a capsule or a
+mesh. `NoCollision` and nothing meets it and no trace finds it; `QueryAndPhysics` and it's back. `QueryOnly` stops
+nothing and is still found and overlapped; `PhysicsOnly` stops bodies and is found by nothing. It changes in the step of
+the tick that sets it, and each component has a switch of its own.
+
+```cpp
+#include "Components/BoxComponent.h"
+
+UCLASS()
+class AVault : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UBoxComponent> Door;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Grate;
+	UPROPERTY() bool bLocked = true;
+
+	SIMULATE() void Watch()
+	{
+		Door->SetCollisionEnabled(bLocked ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+	}
+};
+
+UCLASS()
+class AAlarm : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere) TObjectPtr<AVault> Vault;
+	UPROPERTY() bool bRings = false;
+
+	SIMULATE() void Listen()
+	{
+		if (bRings && Vault && !Vault->Grate->IsCollisionEnabled())
+			Vault->Grate->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);   // another Actor's
+	}
+};
+```
+
+In a Blueprint: drag the component into **Simulated Tick**'s graph and use its **Set Collision Enabled**, **Get Collision
+Enabled**, **Is Collision Enabled**, **Is Query Collision Enabled** and **Is Physics Collision Enabled** nodes.
+
+The Actor's components show the match's setting on every machine. A component that is off, or Query Only, weighs nothing
+while another of the Actor's is solid: its center of mass and how it turns are those of the solid ones. Set the Purr
+Body's **Mass** if the Actor should keep its mass. For the whole Actor at once, write `SetActorEnableCollision(false)`.
+
+A component your code names is kept apart, which costs a little at every tick. One no code names costs nothing more. What
+a component meets stays the Actor's: `Body->SetCollisionResponseToChannel`.
 
 ## Touches
 

@@ -43,14 +43,19 @@ namespace
 		std::atomic<bool> bOver = false;
 	};
 
-	void Answer(uint64 Player, const FString& Account, const FString& Message)
+	void Say(const FString& Line)
 	{
-		const FTCHARToUTF8 Text(Account.IsEmpty() ? *Message : *Account);
-		const FString Line = FString::Printf(TEXT("purr-auth %s %llu %s\n"), Account.IsEmpty() ? TEXT("deny") : TEXT("accept"), Player,
-			*FBase64::Encode(reinterpret_cast<const uint8*>(Text.Get()), uint32(Text.Length())));
-		const FTCHARToUTF8 Out(*Line);
+		const FTCHARToUTF8 Out(*(Line + TEXT("\n")));
 		fwrite(Out.Get(), 1, Out.Length(), stdout); // Whole, as Unreal's log is written there too
 		fflush(stdout);
+	}
+
+	void Answer(uint64 Player, const FString& Account, const FString* Message)
+	{
+		const bool bIn = !Account.IsEmpty();
+		const FTCHARToUTF8 Text(bIn ? *Account : Message ? **Message : TEXT(""));
+		Say(FString::Printf(TEXT("purr-auth %s %llu %s"), bIn ? TEXT("accept") : Message ? TEXT("deny") : TEXT("fail"), Player,
+			*FBase64::Encode(reinterpret_cast<const uint8*>(Text.Get()), uint32(Text.Length()))));
 	}
 }
 
@@ -83,6 +88,7 @@ int32 UPurrAuthenticatorCommandlet::Main(const FString&)
 		return 1;
 	}
 	FServerLines& Asked = *new FServerLines; // Reads until the program is over
+	Say(TEXT("purr-auth ready"));
 	for (double Last = FPlatformTime::Seconds(); !Asked.bOver && !IsEngineExitRequested();)
 	{
 		FString Line;

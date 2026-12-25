@@ -3,26 +3,29 @@
 #include "PurrMatch.h"
 #include "PurrModule.h"
 
-// What a player reads where the check itself is at fault, as in the other engines
-static const TCHAR* const Broke = TEXT("The host couldn't check this player. Try again.");
-
 void UMatchAuthenticator::GetClientPayload_Implementation()
 {
 	UE_LOG(LogPurr, Error, TEXT("%s has no GetClientPayload, so this machine can't join. Override it, and call SendPayload in it."), *GetClass()->GetName());
-	FailPayload(TEXT("This game can't say who its player is."));
+	if (UPurrMatch* Of = Match())
+	{
+		Of->Prove(nullptr, nullptr);
+	}
 }
 
 void UMatchAuthenticator::ValidateClientPayload_Implementation(const FString& Payload, FJoiningPlayer Player)
 {
 	UE_LOG(LogPurr, Error, TEXT("%s has no ValidateClientPayload, so nobody can join. Override it, and call Accept or Deny in it."), *GetClass()->GetName());
-	Deny(Player, Broke);
+	if (UPurrMatch* Of = Match())
+	{
+		Of->Answer(Player.Id, FString(), nullptr);
+	}
 }
 
 void UMatchAuthenticator::SendPayload(const FString& Payload)
 {
 	if (UPurrMatch* Of = Match())
 	{
-		Of->Prove(&Payload, FString());
+		Of->Prove(&Payload, nullptr);
 	}
 }
 
@@ -30,7 +33,7 @@ void UMatchAuthenticator::FailPayload(const FString& Message)
 {
 	if (UPurrMatch* Of = Match())
 	{
-		Of->Prove(nullptr, Message);
+		Of->Prove(nullptr, &Message);
 	}
 }
 
@@ -39,11 +42,10 @@ void UMatchAuthenticator::Accept(FJoiningPlayer Player, const FString& Account)
 	if (Account.IsEmpty())
 	{
 		UE_LOG(LogPurr, Error, TEXT("%s: Accept needs the player's account, like a Steam ID. If the check found no one, call Deny with why."), *GetClass()->GetName());
-		Deny(Player, Broke);
 	}
-	else if (UPurrMatch* Of = Match())
+	if (UPurrMatch* Of = Match())
 	{
-		Of->Answer(Player.Id, Account, FString());
+		Of->Answer(Player.Id, Account, nullptr);
 	}
 }
 
@@ -51,7 +53,7 @@ void UMatchAuthenticator::Deny(FJoiningPlayer Player, const FString& Message)
 {
 	if (UPurrMatch* Of = Match())
 	{
-		Of->Answer(Player.Id, FString(), Message);
+		Of->Answer(Player.Id, FString(), &Message);
 	}
 }
 

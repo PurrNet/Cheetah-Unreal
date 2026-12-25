@@ -1,13 +1,10 @@
 #include "PurrReload.h"
 
 #include "DataTableEditorUtils.h"
-#include "DirectoryWatcherModule.h"
 #include "Editor.h"
-#include "IDirectoryWatcher.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "Misc/Paths.h"
-#include "Modules/ModuleManager.h"
 #include "PurrBuild.h"
 #include "PurrBuildRun.h"
 #include "PurrMatch.h"
@@ -44,21 +41,8 @@ void FPurrReload::Begin(const FString& Level)
 	});
 	Tables = MakeUnique<FTables>();
 	Tables->Touch = Touch;
-	Watched = FPurrBuild::SourceFolder();
-	if (IDirectoryWatcher* Watcher = FModuleManager::LoadModuleChecked<FDirectoryWatcherModule>(TEXT("DirectoryWatcher")).Get(); Watcher && FPaths::DirectoryExists(Watched))
-	{
-		Watcher->RegisterDirectoryChangedCallback_Handle(Watched, IDirectoryWatcher::FDirectoryChanged::CreateLambda([Touch](const TArray<FFileChangeData>& Files)
-		{
-			for (const FFileChangeData& File : Files)
-			{
-				const FString End = FPaths::GetExtension(File.Filename);
-				if ((End == TEXT("h") && !File.Filename.EndsWith(TEXT(".purr.h"))) || End == TEXT("cpp") || End == TEXT("purr"))
-				{
-					Touch();
-				}
-			}
-		}), Saved);
-	}
+	Watch.OnChanged = Touch;
+	Watch.Follow(FPurrBuild::Reads);
 	Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FPurrReload::Follow), 0.05f);
 }
 
@@ -75,12 +59,8 @@ void FPurrReload::End()
 	{
 		GEditor->OnBlueprintCompiled().Remove(Compiled);
 	}
-	if (FDirectoryWatcherModule* Module = FModuleManager::GetModulePtr<FDirectoryWatcherModule>(TEXT("DirectoryWatcher")); Module && Saved.IsValid() && Module->Get())
-	{
-		Module->Get()->UnregisterDirectoryChangedCallback_Handle(Watched, Saved);
-	}
+	Watch.End();
 	FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(Edited);
-	Saved.Reset();
 	Compiled.Reset();
 	Edited.Reset();
 }
@@ -91,8 +71,13 @@ void FPurrReload::Done()
 	bStale = !Run->IsBuilt();
 	Run.Reset();
 	Reads.Reset();
+	Watch.Follow(FPurrBuild::Reads); // A package the project now lists has files of its own
 	if (bStale)
 	{
+		if (OnFailed)
+		{
+			OnFailed();
+		}
 		FPurrMessages::Notify(NSLOCTEXT("Purr", "NotReloaded", "The match plays on without your change, which has an error"));
 	}
 	else if (OnBuilt)
@@ -101,9 +86,20 @@ void FPurrReload::Done()
 	}
 }
 
+// Whether there's more to wait for
+bool FPurrReload::Step()
+{
+	const bool bLast = Run->IsLast(), bMore = Run->Step();
+	if (bMore && !bLast && Run->IsLast() && OnBuilding)
+	{
+		OnBuilding();
+	}
+	return bMore;
+}
+
 bool FPurrReload::IsCurrent(const FString& Level)
 {
-	while (Run && Run->Step())
+	while (Run && Step())
 	{
 		FPlatformProcess::Sleep(0.01f);
 	}
@@ -118,7 +114,7 @@ bool FPurrReload::Follow(float)
 {
 	if (Run)
 	{
-		if (!Run->Step())
+		if (!Step())
 		{
 			Done();
 		}

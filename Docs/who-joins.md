@@ -91,12 +91,12 @@ room, if player 3 leaves and a fourth account joins, that account can become pla
 The old cookie no longer identifies that slot.
 
 - On leave, release the player's reservations and remove private inventory and permissions attached to
-  the player number. On join, create a fresh player record. Keep shared progress, like the ferry's
+  the player number. The fourth account's join has `bRejoined`, the second parameter of an `ON(PlayerJoined)` method, false, so create a fresh player record
+  there ([A player who comes back](events.md#a-player-who-comes-back)). Keep shared progress, like the ferry's
   cargo and route, on the match.
 - For progress that belongs to a person across connections, use trusted storage keyed by a verified
-  account. The join event gives the simulation a player number. That number alone cannot tell it
-  whether the same account returned. Neither a shared password nor a token stored in public match
-  state proves ownership.
+  account. The join tells the simulation a player number, and whether its player was in this match before,
+  but not their account. Neither a shared password nor a token stored in public match state proves ownership.
 
 ## When the same account joins twice
 
@@ -182,6 +182,9 @@ my-server.auth/            the program: ship it with the server
 my-server.authenticator    names it
 ```
 
+The build starts your check once and waits until it can answer. One that can't start fails the build and says why, so read
+what only the server's own machine has (a secret, for example) in the check itself, not in your class's constructor.
+
 Environment variables you give the server reach your check. A server built without an authenticator says so and stops,
 unless you start the executable with `--anonymous` to let anyone in.
 
@@ -195,7 +198,8 @@ your class names it in its code or its defaults. A Shipping build logs nothing, 
 
 For a Linux server built on Windows, your Unreal needs to package for Linux: Epic's
 [cross-compile toolchain](https://dev.epicgames.com/documentation/en-us/unreal-engine/linux-development-requirements-for-unreal-engine)
-and Linux in the launcher's options for your engine. Without them the server is built with a warning, and you can give it a
+and Linux in the launcher's options for your engine. The build can't start a Linux program on Windows, so start that server once
+before you ship it. Without them the server is built with a warning, and you can give it a
 program of your own that makes the same check, in any language:
 
 ```
@@ -203,8 +207,9 @@ my-server --port 7777 --authenticator "node check.mjs"
 ```
 
 The server starts it and writes a line to its standard input for each player that joins, `check <id> <the payload in base64>`.
-The program answers with a line on its standard output: `purr-auth accept <id> <the account in base64>`, or
-`purr-auth deny <id> <what the player reads, in base64>`. Anything else it prints is in the server's log.
+The program answers with a line on its standard output: `purr-auth accept <id> <the account in base64>`,
+`purr-auth deny <id> <what the player reads, in base64>`, or `purr-auth fail <id> ` when the check itself broke: the player
+reads that the server couldn't check them. Anything else it prints is in the server's log.
 
 ## Show why a join failed
 

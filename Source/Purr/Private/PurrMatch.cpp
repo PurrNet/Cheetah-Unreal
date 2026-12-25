@@ -22,6 +22,7 @@
 #include "PurrInput.h"
 #include "PurrMirror.h"
 #include "PurrModule.h"
+#include "PurrResult.h"
 #include "PurrSettings.h"
 #include "PurrStarts.h"
 #include "PurrWheel.h"
@@ -36,17 +37,34 @@ namespace
 		return *FPurrModule::Native(Why); // A match runs, so it was loaded
 	}
 
-	void Hear(void* Of, purr_unreal_log_kind Kind, const char* Text, uint32_t Size)
+	void Hear(void*, purr_unreal_weight Weight, const char* Text, uint32_t Size)
 	{
 		const FString Line = FString::ConstructFromPtrSize(reinterpret_cast<const UTF8CHAR*>(Text), int32(Size));
-		switch (Kind)
+		switch (Weight)
 		{
-		case PURR_UNREAL_LOG_ERROR: UE_LOG(LogPurr, Error, TEXT("%s"), *Line); break;
-		case PURR_UNREAL_LOG_WARNING: UE_LOG(LogPurr, Warning, TEXT("%s"), *Line); break;
-		case PURR_UNREAL_LOG_GAME: UE_LOG(LogPurr, Log, TEXT("%s"), *Line); break;
-		// The Output Log is for what needs fixing
-		case PURR_UNREAL_LOG_NOTE: if (UPurrMatch::Edits) UPurrMatch::Edits->TookIn(*static_cast<UPurrMatch*>(Of), FString()); break;
-		case PURR_UNREAL_LOG_OVER: if (UPurrMatch::Edits) UPurrMatch::Edits->TookIn(*static_cast<UPurrMatch*>(Of), Line); break;
+		case PURR_UNREAL_ERROR: UE_LOG(LogPurr, Error, TEXT("%s"), *Line); break;
+		case PURR_UNREAL_WARNING: UE_LOG(LogPurr, Warning, TEXT("%s"), *Line); break;
+		case PURR_UNREAL_LINE: UE_LOG(LogPurr, Log, TEXT("%s"), *Line); break;
+		case PURR_UNREAL_QUIET: break; // The Output Log is for what needs fixing
+		}
+	}
+
+	/** What a developer calls a request by. */
+	const TCHAR* Called(int32 What)
+	{
+		switch (What)
+		{
+		case PURR_UNREAL_OPEN: return TEXT("Open");
+		case PURR_UNREAL_CLOSE: return TEXT("Close");
+		case PURR_UNREAL_JOIN: return TEXT("Join");
+		case PURR_UNREAL_CONNECT: return TEXT("ConnectTo");
+		case PURR_UNREAL_KICK: return TEXT("KickPlayer");
+		case PURR_UNREAL_KICK_ALL: return TEXT("KickAll");
+		case PURR_UNREAL_BAN: return TEXT("BanPlayer");
+		case PURR_UNREAL_UNBAN: return TEXT("UnbanPlayer");
+		case PURR_UNREAL_END: return TEXT("EndMatch");
+		case PURR_UNREAL_START: return TEXT("Start");
+		default: return TEXT("Leave");
 		}
 	}
 }
@@ -59,7 +77,7 @@ bool UPurrMatch::Start(const FString& Folder)
 		: FPlatformProperties::RequiresCookedData() && Here ? StagedFolder() / StagedName(Here->GetOutermost()->GetName()) : FPaths::GetPath(LevelFile()));
 	if (Match && Place == MatchFolder && StatusNow().disconnects && GetState() == EPurrSessionState::Offline)
 	{
-		return Ask(PURR_UNREAL_START, FString(), 0); // It left one, or couldn't join it
+		return Ask(PURR_UNREAL_START); // It left one, or couldn't join it
 	}
 	if (Match)
 	{
@@ -93,8 +111,8 @@ bool UPurrMatch::Start(const FString& Folder)
 	}
 	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
 	bProfiling = false;
-	ProfiledFrames = 0;
-	ProfiledFrameMs = ProfiledShowMs = 0;
+	ProfiledFrames.Reset();
+	ProfiledNext = 0;
 	Mirror = MakeShared<FPurrMirror>(World, Place);
 	MatchFolder = Place;
 	StartedIn = World;
@@ -105,7 +123,6 @@ bool UPurrMatch::Start(const FString& Folder)
 	ReadLevels();
 	bLevelSeen = bStartHeld = false;
 	Opening.Reset();
-	Disconnects = StatusNow().disconnects;
 	Registering.Reset();
 	// With no project there is nothing to register: any run of the editor's program has rooms, -game as well
 	Native().consensus_registers(Match, bool(Register) || (WITH_EDITOR && GetDefault<UPurrSettings>()->ProjectKey.TrimStartAndEnd().IsEmpty()));
@@ -121,10 +138,7 @@ bool UPurrMatch::Start(const FString& Folder)
 		MakeAuthenticator();
 		Native().authenticates(Match, true);
 	}
-	if (Edits)
-	{
-		Edits->Began(*this, Place);
-	}
+	bEdits = Edits && Edits->Began(*this, Place);
 	return true;
 }
 
@@ -173,28 +187,16 @@ TFunction<bool(const FString&)> UPurrMatch::BuildLevel;
 TFunction<void(UPurrMatch&)> UPurrMatch::Starting;
 IPurrEdits* UPurrMatch::Edits = nullptr;
 
-void UPurrMatch::ShareEdits(const FString& Machine, bool bAccepts)
+bool UPurrMatch::EditsTake(const char* Line)
 {
-	Native().share(Match, TCHAR_TO_UTF8(*Machine), bAccepts);
-}
-
-bool UPurrMatch::SayOfEdits(uint32 Word, TConstArrayView<uint8> Bytes)
-{
-	return Native().share_say(Match, Word, Bytes.GetData(), uint32(Bytes.Num()));
-}
-
-void UPurrMatch::TakeBuildsFrom(const FString& Folder)
-{
-	Native().builds_from(Match, Folder.IsEmpty() ? nullptr : TCHAR_TO_UTF8(*Folder));
+	return Native().edits_take(Match, Line);
 }
 
 void UPurrMatch::FollowEdits()
 {
-	const uint8* Bytes = nullptr;
-	uint32 Size = 0;
-	while (const uint32 Event = Edits && Match ? Native().share_next(Match, &Bytes, &Size) : 0)
+	while (const char* Line = bEdits && Edits && Match ? Native().edits_next(Match) : nullptr)
 	{
-		Edits->Told(*this, Event, TArray<uint8>(Bytes, int32(Size))); // Its answer may bring the next, which these go with
+		Edits->Told(*this, Line);
 	}
 }
 TFunction<void(const FString&, const FString&, int32, TFunction<void(const FString&)>)> UPurrMatch::Register;
@@ -265,7 +267,7 @@ void UPurrMatch::Authenticate()
 		}
 		else
 		{
-			Prove(nullptr, TEXT("This game can't say who its player is."));
+			Prove(nullptr, nullptr);
 		}
 	}
 	uint64_t Id = 0;
@@ -279,12 +281,12 @@ void UPurrMatch::Authenticate()
 		}
 		else
 		{
-			Answer(Id, FString(), TEXT("The host couldn't check this player. Try again."));
+			Answer(Id, FString(), nullptr);
 		}
 	}
 }
 
-void UPurrMatch::Prove(const FString* Payload, const FString& Message)
+void UPurrMatch::Prove(const FString* Payload, const FString* Message)
 {
 	if (!Match) // A dedicated server's check, which has no player of its own to prove
 	{
@@ -297,11 +299,11 @@ void UPurrMatch::Prove(const FString* Payload, const FString& Message)
 	}
 	else
 	{
-		Native().prove_failed(Match, TCHAR_TO_UTF8(*Message));
+		Native().prove_failed(Match, Message ? TCHAR_TO_UTF8(**Message) : nullptr);
 	}
 }
 
-void UPurrMatch::Answer(uint64 Player, const FString& Account, const FString& Message)
+void UPurrMatch::Answer(uint64 Player, const FString& Account, const FString* Message)
 {
 	if (Checks)
 	{
@@ -309,7 +311,7 @@ void UPurrMatch::Answer(uint64 Player, const FString& Account, const FString& Me
 		return;
 	}
 	const FTCHARToUTF8 Bytes(*Account, Account.Len());
-	Native().check_answer(Match, Player, Account.IsEmpty() ? nullptr : Bytes.Get(), uint32(Bytes.Length()), TCHAR_TO_UTF8(*Message));
+	Native().check_answer(Match, Player, Account.IsEmpty() ? nullptr : Bytes.Get(), uint32(Bytes.Length()), Message ? TCHAR_TO_UTF8(**Message) : nullptr);
 }
 
 void UPurrMatch::SetCorrectionSmoothing(float Smoothing)
@@ -372,7 +374,11 @@ bool UPurrMatch::ConsoleShortcuts(const APlayerController* Player, purr_unreal_i
 	for (const int32 Index : TArray<int32>(BoundKeys)) // A copy, as a command may stop the match
 	{
 		const int32 Bit = First + Index;
-		if (First >= 0 && Bit < 128) Devices.keys[Bit / 8] &= uint8(~(1u << (Bit % 8)));
+		if (First >= 0 && Bit < 128)
+		{
+			Devices.keys[Bit / 8] &= uint8(~(1u << (Bit % 8)));
+			Devices.keys_pressed[Bit / 8] &= uint8(~(1u << (Bit % 8)));
+		}
 		if (!Keyboard->WasJustPressed(Keys[Index])) continue;
 		const FString Key = FString::Printf(TEXT("F%d"), Index + 1);
 		const char* Reply = Api.console(Match, TCHAR_TO_UTF8(*Key), 8);
@@ -461,10 +467,11 @@ void UPurrMatch::Stop()
 #endif
 	if (Match)
 	{
-		if (Edits)
+		if (bEdits && Edits)
 		{
 			Edits->Ended(*this);
 		}
+		bEdits = false;
 		Native().close(Match);
 		Given.Reset(); // It may point at that match's Actors
 	}
@@ -676,8 +683,7 @@ void UPurrMatch::WaitEarly(float DeltaSeconds)
 	Early->Waited = IsTravelling() ? 0.0f : Early->Waited + FMath::Min(DeltaSeconds, 0.25f);
 	if (Early->Waited > Seconds)
 	{
-		UE_LOG(LogPurr, Warning, TEXT("%s is waiting for a match, and this level runs none. Open a level that has simulated Actors with Open Level, or call Leave to stop waiting."),
-			Early->What == PURR_UNREAL_OPEN ? TEXT("Open") : Early->What == PURR_UNREAL_JOIN ? TEXT("Join") : TEXT("ConnectTo"));
+		UE_LOG(LogPurr, Warning, TEXT("%s is waiting for a match, and this level runs none. Open a level that has simulated Actors with Open Level, or call Leave to stop waiting."), Called(Early->What));
 	}
 }
 
@@ -690,7 +696,7 @@ void UPurrMatch::SayOpening(const purr_unreal_api& Api)
 		char Why[512] = "";
 		if (!Api.opening(Match, Name, &Value, 1, Why, sizeof Why))
 		{
-			UE_LOG(LogPurr, Error, TEXT("The new match can't begin in this level, and begins in the one it was built from: %s."), UTF8_TO_TCHAR(Why));
+			UE_LOG(LogPurr, Error, TEXT("The new match can't begin in this level, and begins in the one it was built from: %s"), UTF8_TO_TCHAR(Why));
 		}
 	};
 	bStartHeld = false;
@@ -735,7 +741,7 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	if (!Client || !Client->ViewportConsole || !Client->ViewportConsole->ConsoleActive())
 #endif
 	{
-		Input->Read(Api, Player, Devices);
+		Input->Read(Player, Devices);
 #if !UE_BUILD_SHIPPING
 		if (!BoundKeys.IsEmpty() && !ConsoleShortcuts(Player, Devices)) return; // Another match's frames are the next ones
 #endif
@@ -744,6 +750,10 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	if (Given)
 	{
 		Given->Renew(Api, Match);
+	}
+	if (Results)
+	{
+		Results->Check();
 	}
 	++ViewFrame;
 	if (bStartHeld)
@@ -818,9 +828,10 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	}
 	if (bTimed)
 	{
-		ProfiledFrames++;
-		ProfiledFrameMs += (Shows - Began) * 1000;
-		ProfiledShowMs += (FPlatformTime::Seconds() - Shows) * 1000;
+		constexpr int32 Kept = 256;
+		ProfiledFrames.SetNumZeroed(FMath::Min(ProfiledFrames.Num() + 1, Kept));
+		ProfiledFrames[ProfiledNext] = FVector2D(Shows - Began, FPlatformTime::Seconds() - Shows) * 1000;
+		ProfiledNext = (ProfiledNext + 1) % Kept;
 	}
 
 	if (Match)
@@ -830,12 +841,11 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	}
 
 	// Last, as a handler may stop the match or ask for another
-	const purr_unreal_status Status = StatusNow();
-	bStartHeld = Match && Status.start_held;
-	if (Status.disconnects != Disconnects)
+	bStartHeld = Match && StatusNow().start_held;
+	uint32_t Reason = 0;
+	while (const char* Message = Match ? Api.disconnected(Match, &Reason) : nullptr)
 	{
-		Disconnects = Status.disconnects;
-		OnDisconnected.Broadcast(EPurrDisconnectReason(Status.reason), UTF8_TO_TCHAR(Status.message));
+		OnDisconnected.Broadcast(EPurrDisconnectReason(Reason), UTF8_TO_TCHAR(Message));
 	}
 	if (Match && bChecksJoins)
 	{
@@ -961,47 +971,87 @@ void UPurrMatch::FollowStreams(const purr_unreal_api& Api)
 float UPurrMatch::KeepSeconds = 0;
 bool UPurrMatch::bProfiled = false;
 
-// purr/embed.h lays it out, by purr_embed_profile_of
-bool UPurrMatch::ReadProfile(FPurrProfile& Out) const
+// purr/embed.h lays it out, by purr_embed_profile_window
+bool UPurrMatch::ReadProfile(float Seconds, FPurrProfile& Out) const
 {
-	uint32 Size = 0;
-	const uint8* Bytes = Match && ProfiledFrames ? Native().profile_of(Match, &Size) : nullptr;
+	uint32 Size = 0, Version = 0, Number = 0, State = 0, Count = 0;
+	const uint8* Bytes = Match ? Native().profile_window(Match, Seconds, &Size) : nullptr;
 	if (!Bytes)
 	{
 		return false;
 	}
 	FMemoryReaderView Ar(TConstArrayView<uint8>(Bytes, int32(Size)));
-	uint32 Version = 0, Systems = 0, Views = 0;
-	Out = FPurrProfile();
-	Ar << Version << Out.Ticks << Out.SystemsMs << Out.AfterMs << Systems << Views;
-	const auto Text = [&Ar, Bytes](FString& To)
+	Ar << Version << Number;
+	if (Version != 1 || Number == Out.Number)
 	{
-		uint16 Count = 0;
-		Ar << Count;
+		return false;
+	}
+	const auto Text = [&Ar, Bytes]
+	{
+		uint16 Letters = 0;
+		Ar << Letters;
 		const int64 At = Ar.Tell();
-		if (Ar.IsError() || At + Count > Ar.TotalSize())
+		if (Ar.IsError() || At + Letters > Ar.TotalSize())
 		{
 			Ar.SetError();
-			return;
+			return FString();
 		}
-		To = FString::ConstructFromPtrSize(reinterpret_cast<const UTF8CHAR*>(Bytes + At), Count);
-		Ar.Seek(At + Count);
+		Ar.Seek(At + Letters);
+		return FString::ConstructFromPtrSize(reinterpret_cast<const UTF8CHAR*>(Bytes + At), Letters);
 	};
-	for (uint32 i = 0; Version == 1 && i < Systems + Views && !Ar.IsError(); i++)
+	Out = FPurrProfile();
+	Out.Number = Number;
+	uint32 Counts[4]; // Ticks, those run again, rollbacks, frames: the sentences have them
+	double Times[5];  // The span's seconds, and what its systems, the rest, the ticks run again and the rollbacks took
+	Ar << State << Counts[0] << Counts[1] << Counts[2] << Counts[3] << Times[0] << Times[1] << Times[2] << Times[3] << Times[4];
+	Out.bPaused = State == 1;
+	Out.Summary = FText::FromString(Text());
+	Out.Cost = FText::FromString(Text());
+	Out.Highest = FText::FromString(Text());
+	Ar << Count;
+	for (uint32 i = 0; i < Count && !Ar.IsError(); i++)
 	{
-		FPurrProfileRow& Row = (i < Systems ? Out.Systems : Out.Views).AddDefaulted_GetRef();
-		uint32 Line = 0, Column = 0;
-		Ar << Row.Revision << Row.Runs << Row.Ms << Row.LastMs << Line << Column;
-		Row.Line = int32(Line);
-		Text(Row.Name);
-		Text(Row.File);
+		Ar << Out.Bars.AddZeroed_GetRef();
 	}
-	Ar << Out.TicksAgain << Out.AgainMs;
-	Out.At = FPlatformTime::Seconds();
-	Out.Frames = ProfiledFrames;
-	Out.FrameMs = ProfiledFrameMs;
-	Out.ShowMs = ProfiledShowMs;
-	return Version == 1 && !Ar.IsError();
+	for (TArray<FPurrProfileRow>* Rows : { &Out.Systems, &Out.Views })
+	{
+		Ar << Count;
+		for (uint32 i = 0; i < Count && !Ar.IsError(); i++)
+		{
+			FPurrProfileRow& Row = Rows->AddDefaulted_GetRef();
+			double Ms = 0; // As its first column says it
+			Ar << Ms << Row.Share << Row.Line << Row.Column;
+			Row.Name = Text();
+			Row.File = Text();
+			for (FText& Column : Row.Columns)
+			{
+				Column = FText::FromString(Text());
+			}
+		}
+	}
+	if (Ar.IsError())
+	{
+		Out = FPurrProfile();
+	}
+	return true;
+}
+
+void UPurrMatch::ClearProfile()
+{
+	if (Match)
+	{
+		Native().profile_clear(Match);
+	}
+}
+
+FVector2D UPurrMatch::ProfiledFrame() const
+{
+	FVector2D All = FVector2D::ZeroVector;
+	for (const FVector2D& One : ProfiledFrames)
+	{
+		All += One;
+	}
+	return All / FMath::Max(ProfiledFrames.Num(), 1);
 }
 
 void UPurrMatch::KeepTicks(float Seconds)
@@ -1034,12 +1084,18 @@ FPurrTravel UPurrMatch::GetTravel() const
 	Out.bBackground = Is.background != 0;
 	Out.OtherBuild = Is.other_build;
 	Out.Followed = Is.followed;
+	Out.Can = uint8(Is.can);
 	Out.Hash = Is.hash;
 	Out.Got = Is.got;
 	Out.Expected = Is.expected;
 	Out.Why = UTF8_TO_TCHAR(Is.why);
 	Out.Refused = UTF8_TO_TCHAR(Is.refused);
 	return Out;
+}
+
+FString UPurrMatch::Words(EPurrWords Of) const
+{
+	return Match ? FString(UTF8_TO_TCHAR(Native().words(Match, purr_unreal_words(Of)))) : FString();
 }
 
 bool UPurrMatch::SetPaused(bool bPaused)
@@ -1086,8 +1142,7 @@ bool UPurrMatch::Replay(const FString& File, FString& Why)
 	{
 		return true;
 	}
-	Why = GetTravel().Refused;
-	Why = Why.IsEmpty() ? FString::Printf(TEXT("Can't replay %s. Choose a .purrrec file saved by this game."), *File) : Why;
+	Why = Words(EPurrWords::TravelNote);
 	return false;
 }
 
@@ -1107,10 +1162,10 @@ bool UPurrMatch::SaveCheckpoint(TArray<uint8>& Bytes, FString& Message)
 	{
 		return false;
 	}
-	char Told[512] = "";
+	purr_unreal_checkpoint Is;
 	uint32 Size = 0;
-	const uint8* Saved = Native().checkpoint_save(Match, &Size, Told, sizeof Told);
-	Message = UTF8_TO_TCHAR(Told);
+	const uint8* Saved = Native().checkpoint_save(Match, &Size, &Is);
+	Message = UTF8_TO_TCHAR(Is.said);
 	if (Saved)
 	{
 		Bytes.Append(Saved, int32(Size));
@@ -1120,14 +1175,21 @@ bool UPurrMatch::SaveCheckpoint(TArray<uint8>& Bytes, FString& Message)
 
 bool UPurrMatch::LoadCheckpoint(const TArray<uint8>& Bytes, FString& Message)
 {
-	Message = Match ? TEXT("The checkpoint is empty.") : TEXT("No match is running.");
-	if (!Match || Bytes.IsEmpty())
+	FString Lost;
+	return LoadCheckpoint(Bytes, Message, Lost);
+}
+
+bool UPurrMatch::LoadCheckpoint(const TArray<uint8>& Bytes, FString& Message, FString& Lost)
+{
+	Message = TEXT("No match is running.");
+	if (!Match)
 	{
 		return false;
 	}
-	char Told[512] = "";
-	const bool bLoaded = Native().checkpoint_load(Match, Bytes.GetData(), uint32(Bytes.Num()), Told, sizeof Told);
-	Message = UTF8_TO_TCHAR(Told);
+	purr_unreal_checkpoint Is;
+	const bool bLoaded = Native().checkpoint_load(Match, Bytes.GetData(), uint32(Bytes.Num()), &Is);
+	Message = UTF8_TO_TCHAR(Is.said);
+	Lost = UTF8_TO_TCHAR(Is.lost);
 	return bLoaded;
 }
 
@@ -1276,6 +1338,22 @@ TArray<FPurrEntity> UPurrMatch::FindAll(const ANSICHAR* Component) const
 	return Found;
 }
 
+bool UPurrMatch::CopyResult(const UScriptStruct& Struct, void* Into, FString& Why) const
+{
+	const FStructOnScope Starts(&Struct);
+	Struct.CopyScriptStruct(Into, Starts.GetStructMemory());
+	return Match && Mirror && Mirror->CopyResult(Native(), Match, Struct, Into, Why);
+}
+
+void* UPurrMatch::Result(const UScriptStruct& Struct)
+{
+	if (!Results)
+	{
+		Results = MakeShared<FPurrResult>();
+	}
+	return Results->Get(this, Struct, ViewFrame);
+}
+
 bool UPurrMatch::SetInput(const UScriptStruct& Struct, const void* Value)
 {
 	if (!Given)
@@ -1289,7 +1367,7 @@ bool UPurrMatch::Command(const FPurrEntity& Entity, const FString& Name, TConstA
 {
 	if (!Match)
 	{
-		Why = TEXT("no match is running");
+		Why = TEXT("no match is running.");
 		return false;
 	}
 	TArray<purr_unreal_value, TInlineAllocator<8>> Values;
@@ -1346,12 +1424,12 @@ FPurrStatus UPurrMatch::ReadStatus() const
 	Out.Player = int32(Now.player);
 	Out.PingMs = int32(Now.ping_ms);
 	Out.Tick = int32(Now.predicted_tick);
-	Out.Confirmed = int32(Now.verified_tick);
+	Out.AheadTicks = int32(Now.ahead_ticks);
 	Out.DelayTicks = int32(Now.delay_ticks);
-	Out.Again = Now.again_ticks;
 	Out.Desyncs = Now.resyncs;
-	Out.Sent = Now.sent_bytes;
-	Out.Received = Now.received_bytes;
+	Out.SentRate = Now.sent_rate;
+	Out.ReceivedRate = Now.received_rate;
+	Out.AgainRate = Now.again_rate;
 	Out.Room = UTF8_TO_TCHAR(Now.room);
 	Out.Message = UTF8_TO_TCHAR(Now.message);
 	if (Match)
@@ -1400,6 +1478,11 @@ bool UPurrMatch::Ask(int32 What, const FString& Text, int32 Number)
 	const bool bStarts = What == PURR_UNREAL_OPEN || What == PURR_UNREAL_JOIN || What == PURR_UNREAL_CONNECT;
 	if (bStarts && (!Match || IsTravelling())) // The match it's of comes with the next level
 	{
+		if (What != PURR_UNREAL_OPEN && Text.IsEmpty()) // Which that match would refuse only then
+		{
+			UE_LOG(LogPurr, Error, TEXT("%s: %s is empty."), Called(What), What == PURR_UNREAL_JOIN ? TEXT("the room's code") : TEXT("the address"));
+			return false;
+		}
 		Early = FAsked{ What, Text, Number };
 		return true;
 	}
@@ -1412,7 +1495,7 @@ bool UPurrMatch::Ask(int32 What, const FString& Text, int32 Number)
 	{
 		if (!bTakesBack)
 		{
-			UE_LOG(LogPurr, Error, TEXT("%s: no match is running. A level with simulated Actors starts one: check IsRunning first."), What == PURR_UNREAL_CLOSE ? TEXT("Close") : TEXT("Leave"));
+			UE_LOG(LogPurr, Error, TEXT("%s: no match is running. A level with simulated Actors starts one: check IsRunning first."), Called(What));
 		}
 		return bTakesBack;
 	}
@@ -1431,103 +1514,52 @@ bool UPurrMatch::Ask(int32 What, const FString& Text, int32 Number)
 
 bool UPurrMatch::Open(int32 Port)
 {
-	if (Port < 0 || Port > 65535)
-	{
-		UE_LOG(LogPurr, Error, TEXT("Open: %d is no port. Give one from 1 to 65535, or 0 for the default."), Port);
-		return false;
-	}
-	if (Match && !IsTravelling() && !IsServer() && GetState() != EPurrSessionState::Offline)
-	{
-		UE_LOG(LogPurr, Warning, TEXT("Open: this machine is in a match already%s, so nothing opens. Call Leave first to open one of its own."),
-			GetRoom().IsEmpty() ? TEXT("") : *FString::Printf(TEXT(", in the room %s"), *GetRoom()));
-		return false;
-	}
 	return Ask(PURR_UNREAL_OPEN, FString(), Port);
 }
 
 bool UPurrMatch::Close()
 {
-	return Ask(PURR_UNREAL_CLOSE, FString(), 0);
+	return Ask(PURR_UNREAL_CLOSE);
 }
 
 bool UPurrMatch::Join(const FString& Code)
 {
-	const FString Trimmed = Code.TrimStartAndEnd();
-	if (Trimmed.IsEmpty())
-	{
-		UE_LOG(LogPurr, Error, TEXT("Join: the room's code is empty. Give the code the host's GetRoom says."));
-		return false;
-	}
-	return Ask(PURR_UNREAL_JOIN, Trimmed, 0);
+	return Ask(PURR_UNREAL_JOIN, Code.TrimStartAndEnd());
 }
 
 bool UPurrMatch::ConnectTo(const FString& Address, int32 Port)
 {
-	const FString Trimmed = Address.TrimStartAndEnd();
-	if (Trimmed.IsEmpty() || Port < 1 || Port > 65535)
-	{
-		UE_LOG(LogPurr, Error, TEXT("ConnectTo: \"%s\" port %d can't be connected to. Give the machine's address, as in \"192.168.1.20\" or \"192.168.1.20/0\" for a dedicated server, and a port from 1 to 65535."), *Trimmed, Port);
-		return false;
-	}
-	return Ask(PURR_UNREAL_CONNECT, Trimmed, Port);
+	return Ask(PURR_UNREAL_CONNECT, Address.TrimStartAndEnd(), Port);
 }
 
 bool UPurrMatch::Leave()
 {
-	return Ask(PURR_UNREAL_LEAVE, FString(), 0);
-}
-
-bool UPurrMatch::AskAsHost(int32 What, const TCHAR* Name, const FString& Text, const FPlayerID* Player)
-{
-	if (!Match)
-	{
-		UE_LOG(LogPurr, Error, TEXT("%s: no match is running. A level with simulated Actors starts one: check IsRunning first."), Name);
-		return false;
-	}
-	const purr_unreal_status Now = StatusNow();
-	if (!Now.server)
-	{
-		UE_LOG(LogPurr, Warning, TEXT("%s: %s, so this does nothing. %s"), Name,
-			Now.consensus ? TEXT("no machine runs a Consensus room's match") : TEXT("another machine runs this match"),
-			Now.consensus ? TEXT("Simulated code can end it with Match::Finish(), and nobody can be sent out of it.") : TEXT("Check IsServer first: only the machine others joined can."));
-		return false;
-	}
-	if (Player && Player->Number <= 0)
-	{
-		UE_LOG(LogPurr, Error, TEXT("%s: the player is nobody. Give one of the match's, as an Actor's OwnerId is where a player owns it."), Name);
-		return false;
-	}
-	if (Player && uint32(Player->Number) == Now.player && What != PURR_UNREAL_UNBAN)
-	{
-		UE_LOG(LogPurr, Warning, TEXT("%s: player %d is this machine's own, who runs the match, so this does nothing. Call EndMatch to end it for everyone."), Name, Player->Number);
-		return false;
-	}
-	return Ask(What, Text, Player ? Player->Number : 0);
+	return Ask(PURR_UNREAL_LEAVE);
 }
 
 bool UPurrMatch::KickPlayer(FPlayerID Player, const FString& Reason)
 {
-	return AskAsHost(PURR_UNREAL_KICK, TEXT("KickPlayer"), Reason, &Player);
+	return Ask(PURR_UNREAL_KICK, Reason, Player.Number);
 }
 
 bool UPurrMatch::KickAll(const FString& Reason)
 {
-	return AskAsHost(PURR_UNREAL_KICK_ALL, TEXT("KickAll"), Reason);
+	return Ask(PURR_UNREAL_KICK_ALL, Reason);
 }
 
 bool UPurrMatch::BanPlayer(FPlayerID Player, const FString& Reason)
 {
-	return AskAsHost(PURR_UNREAL_BAN, TEXT("BanPlayer"), Reason, &Player);
+	return Ask(PURR_UNREAL_BAN, Reason, Player.Number);
 }
 
 bool UPurrMatch::UnbanPlayer(FPlayerID Player)
 {
-	return AskAsHost(PURR_UNREAL_UNBAN, TEXT("UnbanPlayer"), FString(), &Player);
+	return Ask(PURR_UNREAL_UNBAN, FString(), Player.Number);
 }
 
 bool UPurrMatch::EndMatch()
 {
-	return AskAsHost(PURR_UNREAL_END, TEXT("EndMatch"), FString());
+	return Ask(PURR_UNREAL_END);
 }
 
 TStatId UPurrMatch::GetStatId() const

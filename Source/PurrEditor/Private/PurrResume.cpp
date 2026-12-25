@@ -100,17 +100,6 @@ void FPurrResume::Save(UPurrMatch* Match, const FString& Level)
 	}
 }
 
-FString FPurrResume::Losses(const FString& Told)
-{
-	FString Lost;
-	if (!Told.Split(TEXT(", converted to this build; "), nullptr, &Lost))
-	{
-		return FString();
-	}
-	Lost.Split(TEXT(". New session ticks"), &Lost, nullptr);
-	return Lost;
-}
-
 void FPurrResume::GoOn(UPurrMatch& Match, const FString& Level)
 {
 	Said.Reset();
@@ -119,7 +108,7 @@ void FPurrResume::GoOn(UPurrMatch& Match, const FString& Level)
 		Forget();
 		return;
 	}
-	FString Why, With, Told;
+	FString Why, With, Told, Lost;
 	if (FFileHelper::LoadFileToString(Why, *File(TEXT("play.without")), FFileHelper::EHashOptions::None, FILEREAD_Silent))
 	{
 		Afresh(Why);
@@ -136,13 +125,12 @@ void FPurrResume::GoOn(UPurrMatch& Match, const FString& Level)
 	{
 		Afresh(Was == Level ? TEXT("what's placed in the level has changed since.") : *FString::Printf(TEXT("the match saved is of the level %s."), *Was));
 	}
-	else if (!Match.LoadCheckpoint(Bytes, Told))
+	else if (!Match.LoadCheckpoint(Bytes, Told, Lost))
 	{
 		Afresh(Told + TEXT("."));
 	}
 	else
 	{
-		const FString Lost = Losses(Told);
 		Say(TEXT("The match goes on from where Play was stopped") + (Lost.IsEmpty() ? FString() : TEXT(", without what your changed code couldn't keep: ") + Lost));
 	}
 }

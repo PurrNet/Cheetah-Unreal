@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "HAL/PlatformProcess.h"
 #include "PurrBlueprints.h"
+#include "PurrSaid.h"
 #include "UObject/StrongObjectPtr.h"
 
 class FPurrWhole;
@@ -31,20 +32,26 @@ public:
 	FPurrProgram(const FPurrProgram&) = delete;
 	~FPurrProgram(); // Ends it where it runs yet
 
-	bool Start(const FString& Purr, const FString& Words);
-	/** Where copies of the project's own .purr files are: what's wrong in one is said of the file itself. */
-	FString Staged;
+	/** Input is all purr reads from its own, for what mustn't be among its Words, which every program of the machine can read. */
+	bool Start(const FString& Purr, const FString& Words, const FString& Input = FString());
 	bool Runs();
-	/** What it said goes to the Output Log. Whether it did its work. */
+	/** What it said goes to the Output Log and the Message Log. Whether it did its work. */
 	bool End(const FPurrBlueprints& Blueprints);
 	/** ...or to Output. */
 	bool End(FString& Output);
+	int32 ExitCode() const { return Code; }
+	const TArray<FPurrSaid>& Messages() const { return Heard.Messages; }
+	/** What it read of the project, once it ended. */
+	const TArray<FPurrRead>& Reads() const { return Heard.Reads; }
 
 private:
+	void Close();
+
 	FProcHandle Process;
 	void* Read = nullptr;
 	void* Write = nullptr;
 	TArray<uint8> Said;
+	FPurrHeard Heard;
 	int32 Code = 1;
 };
 

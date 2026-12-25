@@ -220,7 +220,7 @@ bool FPurrShownGraphs::On(const UEdGraphNode* Node, FString& Before, FString& Is
 	{
 		return false;
 	}
-	if (IsEngines(Class)) // Named by the variable that has it, which purr knows the type of
+	if (IsEngines(Class) || Class->IsChildOf(UPrimitiveComponent::StaticClass())) // Named by the variable that has it, which purr knows the type of
 	{
 		const UK2Node_VariableGet* Get = Cast<UK2Node_VariableGet>(From->GetOwningNode());
 		if (!Get || !Variable(Get, Before, Is))
@@ -418,6 +418,11 @@ void FPurrShownGraphs::Look(const UEdGraphNode* Node)
 	{
 		Put(Node, Before + Is + Name + TEXT("();"), FString::Printf(TEXT("%s is this machine's, whose own physics doesn't hold what the match's constraint does: %s gives nothing here. In Simulated Tick set a variable to it, and read that here."),
 			*At.Event, *TitleOf(Node)));
+		return;
+	}
+	if (Of == UPrimitiveComponent::StaticClass() && Name == TEXT("SetCollisionEnabled")) // Said only of one the match's graphs turn
+	{
+		Put(Node, Before + Is + TEXT("SetCollisionEnabled(ECollisionEnabled::NoCollision);"), FString::Printf(TEXT("%s is this machine's, and what the match meets of this component is the match's: it does nothing here. %s"), *At.Event, *Ends(TEXT("Do this"))));
 		return;
 	}
 	if (IsEngines(Of))

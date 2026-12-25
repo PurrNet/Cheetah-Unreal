@@ -4,8 +4,9 @@
 
 Simulated code can wait: a mine that arms itself after a moment, a reload, a door that closes three seconds after it
 opened. A wait runs in the match's time, the same on every machine. It is rolled back and replayed with the match,
-and what the code changes after it is checked every tick like the rest. A wait in seconds counts whole ticks; it holds
-while the match is paused and slows with it ([The match clock](time-scale.md)).
+and what the code changes after it is checked every tick like the rest. A wait in seconds counts whole ticks, at least one,
+so a loop with a wait of 0 seconds in it goes round once a tick. It holds while the match is paused and slows with it
+([The match clock](time-scale.md)).
 
 ```cpp
 UCLASS()

@@ -22,9 +22,12 @@ says which `Match::` call to write.
 
 ## Pausing, slow motion and reading the clock
 
-A pause or slow-motion button sends a command so every machine changes the scale on the same tick. Once any simulated
-code in the game writes the scale, the match tracks scaled time, scaled delta, fixed-step time and unscaled clocks; a
-game that never writes the scale pays nothing for it.
+A pause or slow-motion button sends a command so every machine changes the scale on the same tick. Every member of the
+clock reads the same whether or not the game ever changes the scale, and a game that never does pays nothing for it.
+
+**Physics steps are whole.** At half speed the physics step runs every other tick, a full step long. Code that belongs to
+the step, such as a touch handler, reads that full length as the delta. Everything else runs every tick with the scaled
+one, and a helper called from both reads its caller's.
 
 ```cpp
 #pragma once
@@ -91,50 +94,7 @@ Every engine has the same ten members on `Match`, in its own casing.
 In Blueprint they are the nodes under **Cheetah > Match**: **Match Delta Time**, **Match Set Time Scale** and the others.
 `Dt` and `T` are the C++ names alone.
 
-## Finishing a match
-
-When the game reaches its win condition, store the outcome in simulated fields and call
-`Match.Finish()`. This marks the current tick as the last one.
-
-```cpp
-#pragma once
-
-#include "CoreMinimal.h"
-#include "Simulated.h"
-#include "Race.generated.h"
-
-UCLASS()
-class ARace : public ASimulatedActor
-{
-	GENERATED_BODY()
-public:
-	UPROPERTY() FPlayerID LastPlayer;
-	UPROPERTY() FPlayerID Winner;
-	UPROPERTY(EditAnywhere) int32 Remaining = 0;
-	UPROPERTY() int32 Score = 0;
-
-	SIMULATE() void OnTick()
-	{
-		if (Remaining != 1) return;
-		Winner = LastPlayer;
-		Match::Finish();
-		Score++;
-	}
-};
-```
-
-The score still increases and later systems still run. Calling `Finish()` again in that tick
-has no further effect. Your game decides ties and can still change the winner during the tick.
-
-In a hosted game, the server ends the session with disconnect reason `Ended`. This includes the
-hosting player. A guest may never receive the last tick, and a disconnect handler can't rely on
-the match still being readable. For a scoreboard or a rematch, set a round-over flag, stop accepting
-gameplay input and keep the match running while players review the result. Call `Finish()` only
-when you're ready to close the session.
-
-A correction can undo a predicted finish. Keep the finish rule in the simulation, show the
-result from [view code](views.md) and validate a competitive result before granting rewards.
-Games split across shards cannot use `Match.Finish()`.
+To end the match for everyone, see [Finishing a match and its result](match-result.md).
 
 ## A pause menu
 
@@ -215,7 +175,7 @@ pause, compare `Sender` in the command.
 ## Rules and limits
 
 - **Zero cost when unused**: a game whose simulated code never sets the time scale allocates no clock state and runs no
-  fixed-step check. The unscaled clocks read the same as the others there.
+  fixed-step check. The scaled, unscaled and fixed clocks read the same there.
 - **Range `0` to `1`**: negative values, `NaN`, and values above `1` written as constants are refused at build time;
   runtime values below `0`, `NaN`, or above `100` keep the previous scale, and values above `1` are clamped to `1` for
   now (faster than `1` would run more than one fixed physics step per tick).
@@ -230,7 +190,5 @@ pause, compare `Sender` in the command.
 
 - **`co_await Match::Wait(Seconds)`, Delay and timers** count the match's scaled time, so a pause holds them.
   `co_await Match::NextTick()` doesn't wait for it.
-- **A method called from both a tick and `ON(Touched)`** can't read `Match::DeltaTime()` in a match that sets the scale, since the
-  two differ. Pass it from each caller.
 - **Unreal's own time**: animations, particles, sound and `Tick` go on while the match is paused. Read `Match::TimeScale()` in
   a simulated method and keep it in a field if they should follow it.

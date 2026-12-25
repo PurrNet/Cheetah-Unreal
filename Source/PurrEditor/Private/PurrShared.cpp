@@ -1,11 +1,8 @@
 #include "PurrShared.h"
 
-#include "DirectoryWatcherModule.h"
 #include "Editor.h"
-#include "IDirectoryWatcher.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "Modules/ModuleManager.h"
 #include "PurrBuild.h"
 #include "PurrBuildRun.h"
 #include "PurrModule.h"
@@ -35,24 +32,8 @@ void FPurrShared::Begin()
 {
 	End();
 	Changed = FPlatformTime::Seconds(); // They may have been saved with no editor open
-	if (IDirectoryWatcher* Watcher = FModuleManager::LoadModuleChecked<FDirectoryWatcherModule>(TEXT("DirectoryWatcher")).Get())
-	{
-		const auto Watch = [this, Watcher](const FString& Folder, const TCHAR* End, uint32 Flags, FDelegateHandle& Handle)
-		{
-			if (FPaths::DirectoryExists(Folder))
-			{
-				Watcher->RegisterDirectoryChangedCallback_Handle(Folder, IDirectoryWatcher::FDirectoryChanged::CreateLambda([this, End](const TArray<FFileChangeData>& Files)
-				{
-					if (Files.ContainsByPredicate([End](const FFileChangeData& File) { return File.Filename.EndsWith(End); }))
-					{
-						Changed = FPlatformTime::Seconds();
-					}
-				}), Handle, Flags);
-			}
-		};
-		Watch(FPurrBuild::SourceFolder(), TEXT(".purr"), 0, Saved);
-		Watch(ProjectFolder(), PackagesFile, IDirectoryWatcher::IgnoreChangesInSubtree, Listed);
-	}
+	Watch.OnChanged = [this] { Changed = FPlatformTime::Seconds(); };
+	Watch.Follow({ { FPurrBuild::SourceFolder(), { TEXT(".purr") } }, { ProjectFolder() / PackagesFile, {} } }); // Until purr has said what it reads
 	Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FPurrShared::Follow), 0.1f);
 }
 
@@ -61,18 +42,16 @@ void FPurrShared::End()
 	FTSTicker::RemoveTicker(Ticker);
 	Program.Reset();
 	Changed = 0;
-	if (FDirectoryWatcherModule* Module = FModuleManager::GetModulePtr<FDirectoryWatcherModule>(TEXT("DirectoryWatcher")); Module && Module->Get())
-	{
-		if (Saved.IsValid()) Module->Get()->UnregisterDirectoryChangedCallback_Handle(FPurrBuild::SourceFolder(), Saved);
-		if (Listed.IsValid()) Module->Get()->UnregisterDirectoryChangedCallback_Handle(ProjectFolder(), Listed);
-	}
-	Saved.Reset();
-	Listed.Reset();
+	Watch.End();
 }
 
 void FPurrShared::Done()
 {
 	Program->End(FPurrBlueprints());
+	if (Program->Reads().Num())
+	{
+		Watch.Follow(Program->Reads());
+	}
 	Program.Reset();
 }
 

@@ -4,6 +4,14 @@
 #include "Simulated.h"
 #include "purr_unreal.h"
 
+class UPurrMatch;
+
+namespace Purr
+{
+	/** The match of the game this machine's code runs for: In's, or else the one whose world ticks or the only one there is. Null for none. */
+	UPurrMatch* RunningMatch(const UObject* In);
+}
+
 /** Arguments as purr_unreal.h has them, until it goes. */
 struct FPurrParts
 {
@@ -33,7 +41,7 @@ public:
 	bool Set(const UScriptStruct& Struct, const void* Value);
 	/** The last one set to the match, where it hasn't it. False, and it was said why, where the match refuses it. */
 	bool Give(const purr_unreal_api& Api, purr_unreal_match* Match);
-	/** Before each frame: one the match wasn't ready for, or that a build which came in since hasn't. */
+	/** Before each frame: one the match wasn't ready for. The match keeps one it has over another build. */
 	void Renew(const purr_unreal_api& Api, purr_unreal_match* Match);
 	/** Another match is to have it. */
 	void Again();
@@ -49,7 +57,6 @@ private:
 	const UScriptStruct* Of = nullptr; // The struct the names below are of: compared, never read
 	FString Name;                      // As C++ has it, FAim. Empty for none set yet
 	TArray<FHeld> Fields;
-	uint64 Build = 0;                  // The match's when it was given
 	bool bWaits = false;
 	FString Said;                      // The last problem, said once while it lasts
 };

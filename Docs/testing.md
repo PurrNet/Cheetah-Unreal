@@ -148,8 +148,9 @@ Only the saving player is in the new session, but both boats and their owner num
 still in the world. The load sends no `PlayerLeft` for the absent guest. Counting boats
 cannot tell you who is connected.
 
-A new guest can get the old number. If every join spawns a boat, both peers can now see
-three boats with owners 1, 2 and 2. For shared boats that anyone in the same slot may
+A new guest can get the old number, and their join has `bRejoined`, the second parameter of an `ON(PlayerJoined)` method, true whoever they are
+([Who comes back to a saved match](saved.md#who-comes-back-to-a-saved-match)). If every join spawns a boat, both
+peers can now see three boats with owners 1, 2 and 2. For shared boats that anyone in the same slot may
 use, check for that slot's boat before spawning. If the guest gets a different number,
 the old boat stays in the world until your game retires or reassigns it.
 

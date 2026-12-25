@@ -14,7 +14,6 @@
 #include "PurrConsensus.h"
 #include "PurrEdits.h"
 #include "PurrEditorSettings.h"
-#include "PurrHeld.h"
 #include "PurrHints.h"
 #include "PurrMakeSimulated.h"
 #include "PurrMessages.h"
@@ -55,12 +54,14 @@ public:
 		Messages.Begin();
 		UPurrMatch::Register = [](const FString& Project, const FString& Build, int32 Players, TFunction<void(const FString&)> Then)
 		{
-			FPurrConsensus::Register(Project, Build, Players, FString(), FString(), MoveTemp(Then));
+			FPurrConsensus::Register(Project, Build, Players, MoveTemp(Then));
 		};
 		UPurrMatch::BuildLevel = [this](const FString& Level) { return Builds(Level); };
 		UPurrMatch::Starting = [this](UPurrMatch& Match) { Starts(Match); };
 		FEditorDelegates::PrePIEEnded.AddRaw(this, &FPurrEditorModule::Ending);
+		Reload.OnBuilding = [this] { Edits.Building(); };
 		Reload.OnBuilt = [this] { Built(); };
+		Reload.OnFailed = [this] { Edits.Failed(); };
 		UPurrMatch::Edits = IsRunningCommandlet() ? nullptr : &Edits;
 		if (!IsRunningCommandlet())
 		{
@@ -91,6 +92,7 @@ public:
 		UPurrMatch::Starting = nullptr;
 		FEditorDelegates::PrePIEEnded.RemoveAll(this);
 		UPurrMatch::Edits = nullptr;
+		Edits.End();
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);
 		if (FSlateApplication::IsInitialized())
@@ -310,7 +312,12 @@ private:
 	void Built()
 	{
 		Edits.Built(FPaths::ProjectIntermediateDir() / TEXT("PurrSource"), FPaths::GetPath(UPurrMatch::LevelFile()));
-		FPurrHeld::Say();
+		FPurrPlaces Places;
+		Places.Renew();
+		for (const FPurrThreadHint& Hint : Places.Hints)
+		{
+			FPurrMessages::Hint(Hint.Place, Hint.Says);
+		}
 	}
 
 	// While its match may run, what's edited of it is followed
@@ -344,6 +351,7 @@ private:
 	{
 		bPlaying = false;
 		Unfollow();
+		Edits.End();
 	}
 
 	void Unfollow()
@@ -366,7 +374,7 @@ private:
 			Placed.RegisterPlaceableItem(Category, MakeShared<FPlaceableItem>(static_cast<UActorFactory*>(nullptr), FAssetData(APurrPlayerSpawner::StaticClass())));
 		}
 		// Whoever chose a purr of their own needs no other
-		if (!GetDefault<UPurrEditorSettings>()->PurrPath.FilePath.IsEmpty() || !FPlatformMisc::GetEnvironmentVariable(TEXT("PURR")).IsEmpty())
+		if (FPurrToolchain::IsNamed())
 		{
 			return;
 		}

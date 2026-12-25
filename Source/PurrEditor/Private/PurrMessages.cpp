@@ -1,10 +1,10 @@
 #include "PurrMessages.h"
 
+#include "Async/Async.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "Framework/Application/SlateApplication.h"
 #include "IMessageLogListing.h"
-#include "Internationalization/Regex.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Logging/TokenizedMessage.h"
@@ -14,11 +14,13 @@
 #include "Modules/ModuleManager.h"
 #include "PurrModule.h"
 #include "PurrPlaces.h"
+#include "PurrSaid.h"
 #include "SourceCodeNavigation.h"
 
 #define LOCTEXT_NAMESPACE "Purr"
 
 const UEdGraphNode* FPurrMessages::Of = nullptr;
+const FPurrSaid* FPurrMessages::Said = nullptr;
 
 namespace
 {
@@ -110,30 +112,41 @@ void FPurrMessages::Hint(const FPurrPlace& Place, const FString& Says)
 void FPurrMessages::Serialize(const TCHAR* Text, ELogVerbosity::Type Verbosity, const FName& Category)
 {
 	Verbosity = ELogVerbosity::Type(Verbosity & ELogVerbosity::VerbosityMask);
-	const TSharedPtr<IMessageLogListing> Its = Category == LogPurr.GetCategoryName() && Verbosity <= ELogVerbosity::Warning ? Page() : nullptr;
-	if (!Its)
+	if (Category != LogPurr.GetCategoryName() || Verbosity > ELogVerbosity::Warning)
 	{
 		return;
 	}
 	const TSharedRef<FTokenizedMessage> Message = FTokenizedMessage::Create(Verbosity == ELogVerbosity::Warning ? EMessageSeverity::Warning : EMessageSeverity::Error);
 	FString Says = Text;
+	if (!IsInGameThread()) // The page is the editor's own thread's, and so is what a line is of
+	{
+		Message->AddToken(FTextToken::Create(FText::FromString(Says)));
+		AsyncTask(ENamedThreads::GameThread, [Message] { Add(Message); });
+		return;
+	}
 	if (Of)
 	{
 		Message->AddToken(LinkTo(Of));
 		Says.Split(TEXT("': "), nullptr, &Says); // BP_Hero, EventGraph, node 'Destroy Actor': ...
 	}
-	else
+	else if (Said)
 	{
-		// E:/Game/Source/Hero.cpp:12:5: error: PUE0005: ...
-		FRegexMatcher Found(FRegexPattern(TEXT("^((?:[A-Za-z]:)?[^:\\r\\n]+):(\\d+):(\\d+): (?:error|warning): ")), Says);
-		if (Found.FindNext())
+		if (!Said->File.IsEmpty())
 		{
-			Message->AddToken(LinkTo(Found.GetCaptureGroup(1), FCString::Atoi(*Found.GetCaptureGroup(2)), FCString::Atoi(*Found.GetCaptureGroup(3))));
-			Says.RightChopInline(Found.GetMatchEnding());
+			Message->AddToken(LinkTo(Said->File, FMath::Max(Said->Line, 1), Said->Column));
 		}
+		Says = Said->ToString();
 	}
 	Message->AddToken(FTextToken::Create(FText::FromString(Says)));
-	Its->AddMessage(Message, false); // The Output Log has it
+	Add(Message);
+}
+
+void FPurrMessages::Add(const TSharedRef<FTokenizedMessage>& Message)
+{
+	if (const TSharedPtr<IMessageLogListing> Its = Page())
+	{
+		Its->AddMessage(Message, false); // The Output Log has it
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

@@ -99,6 +99,11 @@ public:
 
 	ON(PlayerJoined) void AddPlayer(FPlayerID Player)
 	{
+		for (ATurret* Theirs : Match::FindAll<ATurret>())
+		{
+			if (Theirs->OwnerId == Player) return;       // they came back, and still have it
+		}
+
 		ATurret* Turret = Match::Spawn(TurretClass, GetActorLocation(), FRotator::ZeroRotator);
 		Turret->GiveOwnership(Player);                   // their input turns it
 	}
@@ -357,6 +362,9 @@ void APilot::Fly(const FPilotInput& In)
 
 - **The last value you set is what every tick sends**, until you set another. So set totals (the yaw), not what the
   mouse moved this frame: a tick can cover several frames, or a frame several ticks.
+- **A bool that belongs to a number needs care.** The bool stays true until it's sampled and the number is the last
+  you set, so `place = true` with `slot = 2` in one frame and `slot = 5` in the next sends the tap with slot 5. Send
+  the two together as a [command](commands.md), or change the number only once the tap has been sampled.
 - **During a match, a bool stays true until sampled locally.** A sample belongs to a tick. If your
   player object spawns later, it cannot read that earlier sample. To accept a tap during loading,
   keep it in your local controls until your own player object is ready, then submit it once.
@@ -382,5 +390,7 @@ void APilot::Fly(const FPilotInput& In)
 
 - **A tick, not a frame.** A key going down is true for one tick. A tap between ticks reaches the next local sample.
 - **Whose input.** In your engine, input is this machine's. In simulated code it is the owner's, on every machine.
+- **Losing the focus lets go.** When the game's window loses the focus, every key, mouse button and pad button that is
+  held goes up, and stays up until the player presses it again.
 
 - **One pad a machine.** A second gamepad on one machine isn't read.

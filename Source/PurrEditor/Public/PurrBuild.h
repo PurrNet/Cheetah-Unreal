@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "PurrSaid.h"
 #include "UObject/StrongObjectPtr.h"
 
 class UCurveBase;
@@ -12,7 +13,7 @@ struct FPurrLevelText
 	TArray<FString> Lines;              // For game.fields, after what `purr unreal` wrote: what the plugin's own side of the match reads
 	TSet<FString> Needs;                // The plugin's own components they have
 	TMap<FString, TArray<uint8>> Files; // Beside the Purr, which names them
-	TArray<FString> Errors;             // In the project's code, each by its line
+	TArray<FPurrSaid> Errors;           // Of the project's code or the level, with warnings
 	bool bGood = true;                  // Else it was said why not
 };
 
@@ -39,6 +40,9 @@ public:
 
 	/** The levels a match opens or streams, by what the build wrote of it (Fields), that a packaged game with the levels Cooked would lack. */
 	static TArray<FString> LeftOut(const TArray<FString>& Fields, const TSet<FString>& Cooked);
+
+	/** What the last build read of the project. A change to any makes the match an older one. */
+	static TArray<FPurrRead> Reads;
 
 	/** The folder of the project's C++, read whole. */
 	static FString SourceFolder();

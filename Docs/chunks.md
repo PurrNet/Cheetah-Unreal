@@ -43,6 +43,11 @@ public:
 
 	ON(PlayerJoined) void Join(FPlayerID Player)
 	{
+		for (AExplorer* Theirs : Match::FindAll<AExplorer>())
+		{
+			if (Theirs->OwnerId == Player) return;               // they came back, and still have it
+		}
+
 		AExplorer* One = Match::Spawn<AExplorer>(FVector::ZeroVector);
 		One->GiveOwnership(Player);                              // whose chunks its viewer keeps
 	}

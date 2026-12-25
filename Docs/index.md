@@ -30,6 +30,7 @@ joining. Then read [Simulated scripts](scripts.md).
 | [Effects](effects.md) | Particles and sounds made on each machine once the tick has run |
 | [Simulated classes under other classes](inheritance.md) | Abstract and virtual classes, overrides, finding every one of a base |
 | [The match clock, pausing and slow motion](time-scale.md) | The match's time, and pausing it on every machine |
+| [Finishing a match and its result](match-result.md) | Ending the match for everyone, and who won |
 | [Waiting in the match's time](coroutines.md) | Waits and timers that agree on every machine |
 | [Random numbers](random.md) | Random numbers every machine draws alike |
 | [Cheats and developer tools](dev.md) | Inspect a match and send development commands from the console |

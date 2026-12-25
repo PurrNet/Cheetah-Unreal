@@ -25,6 +25,7 @@
 #include "K2Node_MatchCommand.h"
 #include "K2Node_MatchEvent.h"
 #include "K2Node_CopyMatchField.h"
+#include "K2Node_MatchResult.h"
 #include "K2Node_MatchViewCall.h"
 #include "K2Node_StateMachine.h"
 #include "K2Node_SwitchEnum.h"
@@ -705,6 +706,14 @@ void FPurrGraphWriter::Run(const UEdGraphPin* Exec, const FStops& Stops)
 				{
 					Put(Node, Set + TEXT(".") + Member(Node, CastChecked<UK2Node_SetFieldsInStruct>(Node)->StructType, Pin->PinName.ToString()) + TEXT(" = ") + In(Pin) + TEXT(";"));
 				}
+			}
+		}
+		else if (const UK2Node_MatchResult* Ends = Cast<UK2Node_MatchResult>(Node))
+		{
+			const FString Set = Result(Ends);
+			if (Ends->FindPin(UK2Node_MatchResult::PN_Result))
+			{
+				Put(Node, Set + TEXT(" = ") + In(Node, UK2Node_MatchResult::PN_Result) + TEXT(";"));
 			}
 		}
 		else if (const UK2Node_Timeline* Plays = Cast<UK2Node_Timeline>(Node))

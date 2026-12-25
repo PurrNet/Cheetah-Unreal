@@ -10,6 +10,7 @@ class UEdGraphNode;
 class UEdGraphPin;
 class UK2Node_Event;
 class UTimelineTemplate;
+struct FPurrSaid;
 
 /**
  * The simulated graphs of Blueprints, written as the simulated C++ they mean, for `purr unreal` to read beside the
@@ -32,7 +33,7 @@ public:
 	TConstArrayView<TStrongObjectPtr<const UCurveBase>> NamedCurves() const { return Curves; }
 
 	/** Where what purr said is of a line written here: says it of that line's node, and is true. */
-	bool Say(const FString& Whole) const;
+	bool Say(const FPurrSaid& Said) const;
 	/** The interface's own function that a class's of this name is, null for none. */
 	static const UFunction* FaceEvent(const UClass* Class, FName Name);
 	/** What a Blueprint's function or event of this name overrides, as Name_Implementation: C++'s UFUNCTION(BlueprintNativeEvent), or an interface's. */
@@ -130,6 +131,7 @@ private:
 	TSet<TPair<const UClass*, FName>> Faces; // Of the interfaces, those graphs call
 	TSet<TPair<const UClass*, FName>> Known;
 	TMap<FString, FNodes> Written;    // By file: each line's node
+	FString Place;                    // The folder they're in, whole
 	TSet<const UEdGraphNode*> Machines; // State Machine nodes written, once each
 	TArray<const UEdGraphNode*> InMachines; // ...those whose state's pin is being written now
 	TSet<const UTimelineTemplate*> Timelines; // Those the match has (PurrGraphTimelines.cpp)

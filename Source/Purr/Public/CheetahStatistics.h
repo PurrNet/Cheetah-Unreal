@@ -89,9 +89,6 @@ private:
 
 	int32 Ping = 0, Desyncs = 0;
 	float Upload = 0, Download = 0, Resimulated = 0;
-	uint64 Sent = 0, Received = 0; // As last looked at, in the match numbered Match
-	uint32 Again = 0;
-	uint16 Match = 0;
 	double LookedAt = 0;
 	ECheetahPlacement Drawn = ECheetahPlacement::None; // Where Shown is
 	TSharedPtr<SWidget> Shown;

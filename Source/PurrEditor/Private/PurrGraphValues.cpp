@@ -29,6 +29,7 @@
 #include "K2Node_MatchEvent.h"
 #include "K2Node_Select.h"
 #include "K2Node_Self.h"
+#include "K2Node_MatchResult.h"
 #include "K2Node_SetFieldsInStruct.h"
 #include "K2Node_TemporaryVariable.h"
 #include "K2Node_Timeline.h"
@@ -148,6 +149,10 @@ FString FPurrGraphWriter::TypeName(const FEdGraphPinType& Type)
 		else if (Class && Class->IsChildOf(UPhysicsConstraintComponent::StaticClass()) && Kind == S::PC_Object)
 		{
 			Is = TEXT("UPhysicsConstraintComponent*");
+		}
+		else if (Class && Class->IsChildOf(UPrimitiveComponent::StaticClass()) && Kind == S::PC_Object)
+		{
+			Is = TEXT("UPrimitiveComponent*");
 		}
 	}
 	else if (Kind == S::PC_Interface && IsFace(Cast<UClass>(Of)))
@@ -416,7 +421,8 @@ FString FPurrGraphWriter::Literal(const UEdGraphNode* Node, const FEdGraphPinTyp
 		}
 		if (Type == TEXT("FKey") && FKey(*Said).IsTouch()) return TEXT("EKeys::TouchKeys[ETouchIndex::") + Said + TEXT("]");
 		if (Type == TEXT("FKey")) return TEXT("EKeys::") + (Said.IsEmpty() ? FString(TEXT("None")) : Said);
-		if (!Type.IsEmpty() && (Said.IsEmpty() || Said == TEXT("()"))) return Type + TEXT("()");
+		const bool bNoPlayer = Type == TEXT("FPlayerID") && Said == TEXT("(Number=0)"); // As a pin and a structure made in the editor say it
+		if (!Type.IsEmpty() && (bNoPlayer || Said.IsEmpty() || Said == TEXT("()"))) return Type + TEXT("()");
 	}
 	return Fail(Node, FString::Printf(TEXT("The match can't take what '%s' is set to. It takes numbers, text, vectors, rotators, the project's enums and structs, and simulated Actors and their classes."), *Called));
 }
@@ -509,6 +515,7 @@ FString FPurrGraphWriter::Out(const UEdGraphPin* Pin)
 		return Copy ? Use(*Copy, Of) : In(Of);
 	}
 	if (Cast<UK2Node_Self>(Node)) return TEXT("this");
+	if (const UK2Node_MatchResult* Ends = Cast<UK2Node_MatchResult>(Node)) return Result(Ends);
 	if (const UClass* Of = Cast<UClass>(Pin->PinType.PinSubCategoryObject.Get()); Of && Of->IsChildOf(UTimelineComponent::StaticClass()))
 	{
 		return Fail(Node, TEXT("The match plays a Timeline by the nodes that name it: wire this straight to the Target of one, like Play or Get Playback Position."));
@@ -880,6 +887,10 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 		const UClass* Class = Pin && Pin->LinkedTo.IsEmpty() ? Cast<UClass>(Pin->DefaultObject) : nullptr;
 		const UClass* const Ours[] = { UPurrBodyComponent::StaticClass(), UPurrAnimatorComponent::StaticClass(), UPurrWheelComponent::StaticClass(), UPhysicsConstraintComponent::StaticClass() };
 		const UClass* const* Is = !Class ? nullptr : Algo::FindByPredicate(Ours, [Class, &Ours](const UClass* One) { return Class == One || (One != Ours[2] && One != Ours[3] && Class->IsChildOf(One)); });
+		if (Class && Class->IsChildOf(UPrimitiveComponent::StaticClass()))
+		{
+			return Fail(Node, FString::Printf(TEXT("The match knows a collision component by its name, not its class. Drag the %s itself from the Components panel into the graph, and wire that."), *Class->GetDisplayNameText().ToString()));
+		}
 		if (!Is && !Purr::IsSimulated(Class))
 		{
 			return Fail(Node, TEXT("Choose a simulated component's class in 'Component Class', or Purr Body, Purr Animator, Purr Wheel or Physics Constraint: the match has no other components."));
@@ -928,6 +939,15 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 		if (Name == TEXT("K2_GetComponentLocation")) return On(Node) + TEXT("GetComponentLocation()");
 		if (Name == TEXT("K2_GetComponentRotation")) return On(Node) + TEXT("GetComponentRotation()");
 		return Fail(Node, TEXT("The match moves a wheel by itself, on its suspension. Read where it is with Get World Location and Get World Rotation, move where it rests with Set Rest Location, and turn it on and off with Set Wheel Enabled."));
+	}
+	if (Of == UPrimitiveComponent::StaticClass()) // One collision component turned off and on (compiler/unreal/colliders.inc)
+	{
+		static const TMap<FName, const TCHAR*> Asks = { { "GetCollisionEnabled", TEXT("GetCollisionEnabled()") }, { "K2_IsCollisionEnabled", TEXT("IsCollisionEnabled()") },
+			{ "K2_IsQueryCollisionEnabled", TEXT("IsQueryCollisionEnabled()") }, { "K2_IsPhysicsCollisionEnabled", TEXT("IsPhysicsCollisionEnabled()") } };
+		if (Name == TEXT("SetCollisionEnabled")) return On(Node) + TEXT("SetCollisionEnabled(") + In(Node, TEXT("NewType")) + TEXT(")");
+		if (const TCHAR* const* Ask = Asks.Find(Name)) return On(Node) + *Ask;
+		return Fail(Node, FString::Printf(TEXT("The match has a component's Set Collision Enabled and Get Collision Enabled, and no %s. What the Actor meets and how it moves is its Purr Body's: use that node of the Body's. What a component shows is this machine's: change it in Event Tick or a Local event."),
+			*Node->GetNodeTitle(ENodeTitleType::ListView).ToString()));
 	}
 	const TCHAR* Sign = bLibrary ? Purr::OperatorOf(Name.ToString()) : nullptr;
 	const TCHAR* Form = bLibrary ? Purr::LibraryForm(Name) : bActor ? Purr::ActorForm(Name) : bPart ? TEXT("GetOwner()")

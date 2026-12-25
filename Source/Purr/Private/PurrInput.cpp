@@ -106,48 +106,44 @@ void FPurrInput::ReadTyped(const APlayerController* Player, purr_unreal_input& O
 
 namespace
 {
-	struct FNamedKey
+	struct FKeyBit
 	{
+		int32 Bit; // purr/devices.h's place
 		FKey Key;
-		const ANSICHAR* Name; // purr/devices.h's
 	};
 
-	const TArray<FNamedKey>& Keys()
+	const TArray<FKeyBit>& Keys()
 	{
-		static const TArray<FNamedKey> Table = {
-			{ EKeys::A, "a" }, { EKeys::B, "b" }, { EKeys::C, "c" }, { EKeys::D, "d" }, { EKeys::E, "e" }, { EKeys::F, "f" },
-			{ EKeys::G, "g" }, { EKeys::H, "h" }, { EKeys::I, "i" }, { EKeys::J, "j" }, { EKeys::K, "k" }, { EKeys::L, "l" },
-			{ EKeys::M, "m" }, { EKeys::N, "n" }, { EKeys::O, "o" }, { EKeys::P, "p" }, { EKeys::Q, "q" }, { EKeys::R, "r" },
-			{ EKeys::S, "s" }, { EKeys::T, "t" }, { EKeys::U, "u" }, { EKeys::V, "v" }, { EKeys::W, "w" }, { EKeys::X, "x" },
-			{ EKeys::Y, "y" }, { EKeys::Z, "z" },
-			{ EKeys::Zero, "digit0" }, { EKeys::One, "digit1" }, { EKeys::Two, "digit2" }, { EKeys::Three, "digit3" },
-			{ EKeys::Four, "digit4" }, { EKeys::Five, "digit5" }, { EKeys::Six, "digit6" }, { EKeys::Seven, "digit7" },
-			{ EKeys::Eight, "digit8" }, { EKeys::Nine, "digit9" },
-			{ EKeys::SpaceBar, "space" }, { EKeys::Enter, "enter" }, { EKeys::Escape, "escape" }, { EKeys::Tab, "tab" },
-			{ EKeys::BackSpace, "backspace" }, { EKeys::Insert, "insert" }, { EKeys::Delete, "delete" }, { EKeys::Home, "home" },
-			{ EKeys::End, "end" }, { EKeys::PageUp, "pageUp" }, { EKeys::PageDown, "pageDown" },
-			{ EKeys::Up, "upArrow" }, { EKeys::Down, "downArrow" }, { EKeys::Left, "leftArrow" }, { EKeys::Right, "rightArrow" },
-			{ EKeys::LeftShift, "leftShift" }, { EKeys::RightShift, "rightShift" }, { EKeys::LeftControl, "leftCtrl" },
-			{ EKeys::RightControl, "rightCtrl" }, { EKeys::LeftAlt, "leftAlt" }, { EKeys::RightAlt, "rightAlt" },
-			{ EKeys::CapsLock, "capsLock" },
-			{ EKeys::F1, "f1" }, { EKeys::F2, "f2" }, { EKeys::F3, "f3" }, { EKeys::F4, "f4" }, { EKeys::F5, "f5" }, { EKeys::F6, "f6" },
-			{ EKeys::F7, "f7" }, { EKeys::F8, "f8" }, { EKeys::F9, "f9" }, { EKeys::F10, "f10" }, { EKeys::F11, "f11" },
-			{ EKeys::F12, "f12" },
-			{ EKeys::Hyphen, "minus" }, { EKeys::Equals, "equals" }, { EKeys::LeftBracket, "leftBracket" },
-			{ EKeys::RightBracket, "rightBracket" }, { EKeys::Backslash, "backslash" }, { EKeys::Semicolon, "semicolon" },
-			{ EKeys::Apostrophe, "quote" }, { EKeys::Comma, "comma" }, { EKeys::Period, "period" }, { EKeys::Slash, "slash" },
-			{ EKeys::Tilde, "backquote" },
-			{ EKeys::NumPadZero, "numpad0" }, { EKeys::NumPadOne, "numpad1" }, { EKeys::NumPadTwo, "numpad2" },
-			{ EKeys::NumPadThree, "numpad3" }, { EKeys::NumPadFour, "numpad4" }, { EKeys::NumPadFive, "numpad5" },
-			{ EKeys::NumPadSix, "numpad6" }, { EKeys::NumPadSeven, "numpad7" }, { EKeys::NumPadEight, "numpad8" },
-			{ EKeys::NumPadNine, "numpad9" }, { EKeys::Add, "numpadPlus" }, { EKeys::Subtract, "numpadMinus" },
-			{ EKeys::Multiply, "numpadMultiply" }, { EKeys::Divide, "numpadDivide" }, { EKeys::Decimal, "numpadPeriod" },
+		static const TArray<FKeyBit> Table = {
+			// <embed_api unrealKeys>
+			{ 0, EKeys::A }, { 1, EKeys::B }, { 2, EKeys::C }, { 3, EKeys::D }, { 4, EKeys::E }, { 5, EKeys::F },
+			{ 6, EKeys::G }, { 7, EKeys::H }, { 8, EKeys::I }, { 9, EKeys::J }, { 10, EKeys::K }, { 11, EKeys::L },
+			{ 12, EKeys::M }, { 13, EKeys::N }, { 14, EKeys::O }, { 15, EKeys::P }, { 16, EKeys::Q }, { 17, EKeys::R },
+			{ 18, EKeys::S }, { 19, EKeys::T }, { 20, EKeys::U }, { 21, EKeys::V }, { 22, EKeys::W }, { 23, EKeys::X },
+			{ 24, EKeys::Y }, { 25, EKeys::Z }, { 26, EKeys::Zero }, { 27, EKeys::One }, { 28, EKeys::Two },
+			{ 29, EKeys::Three }, { 30, EKeys::Four }, { 31, EKeys::Five }, { 32, EKeys::Six }, { 33, EKeys::Seven },
+			{ 34, EKeys::Eight }, { 35, EKeys::Nine }, { 36, EKeys::SpaceBar }, { 37, EKeys::Enter }, { 38, EKeys::Escape },
+			{ 39, EKeys::Tab }, { 40, EKeys::BackSpace }, { 41, EKeys::Insert }, { 42, EKeys::Delete }, { 43, EKeys::Home },
+			{ 44, EKeys::End }, { 45, EKeys::PageUp }, { 46, EKeys::PageDown }, { 47, EKeys::Up }, { 48, EKeys::Down },
+			{ 49, EKeys::Left }, { 50, EKeys::Right }, { 51, EKeys::LeftShift }, { 52, EKeys::RightShift },
+			{ 53, EKeys::LeftControl }, { 54, EKeys::RightControl }, { 55, EKeys::LeftAlt }, { 56, EKeys::RightAlt },
+			{ 57, EKeys::CapsLock }, { 58, EKeys::F1 }, { 59, EKeys::F2 }, { 60, EKeys::F3 }, { 61, EKeys::F4 },
+			{ 62, EKeys::F5 }, { 63, EKeys::F6 }, { 64, EKeys::F7 }, { 65, EKeys::F8 }, { 66, EKeys::F9 },
+			{ 67, EKeys::F10 }, { 68, EKeys::F11 }, { 69, EKeys::F12 }, { 70, EKeys::Hyphen }, { 71, EKeys::Equals },
+			{ 72, EKeys::LeftBracket }, { 73, EKeys::RightBracket }, { 74, EKeys::Backslash }, { 75, EKeys::Semicolon },
+			{ 76, EKeys::Apostrophe }, { 77, EKeys::Comma }, { 78, EKeys::Period }, { 79, EKeys::Slash },
+			{ 80, EKeys::Tilde }, { 81, EKeys::NumPadZero }, { 82, EKeys::NumPadOne }, { 83, EKeys::NumPadTwo },
+			{ 84, EKeys::NumPadThree }, { 85, EKeys::NumPadFour }, { 86, EKeys::NumPadFive }, { 87, EKeys::NumPadSix },
+			{ 88, EKeys::NumPadSeven }, { 89, EKeys::NumPadEight }, { 90, EKeys::NumPadNine }, { 92, EKeys::Add },
+			{ 93, EKeys::Subtract }, { 94, EKeys::Multiply }, { 95, EKeys::Divide }, { 96, EKeys::Decimal },
+			// No numpadEnter: Unreal hears it as Enter, which is keyboard.enter
+			// </embed_api>
 		};
 		return Table;
 	}
 }
 
-void FPurrInput::Read(const purr_unreal_api& Api, const APlayerController* Player, purr_unreal_input& Out)
+void FPurrInput::Read(const APlayerController* Player, purr_unreal_input& Out)
 {
 	FMemory::Memzero(Out);
 	const UPlayerInput* Input = Player ? Player->PlayerInput.Get() : nullptr;
@@ -158,31 +154,27 @@ void FPurrInput::Read(const purr_unreal_api& Api, const APlayerController* Playe
 		return;
 	}
 	ReadTyped(Player, Out);
-	// Pressed and let go within the frame counts as held for it, so no tap is lost
-	auto Held = [Input](const FKey& Key) { return Input->IsPressed(Key) || Input->WasJustPressed(Key); };
-
-	static TArray<int32> Bits;
-	if (Bits.IsEmpty())
+	// Held at any time in the frame, and whether it went down in it: a tap has both, and a key let go and pressed again
+	const auto Take = [Input]<typename Bits>(const FKey& Key, Bits& Held, Bits& Pressed, uint32 Bit)
 	{
-		for (const FNamedKey& Key : Keys())
-		{
-			Bits.Add(Api.key(Key.Name));
-			ensureMsgf(Bits.Last() >= 0, TEXT("purr has no key named %hs"), Key.Name);
-		}
-	}
-	for (int32 i = 0; i < Bits.Num(); i++)
+		const bool bPressed = Input->WasJustPressed(Key);
+		if (bPressed || Input->IsPressed(Key)) Held = Bits(Held | (1u << Bit));
+		if (bPressed) Pressed = Bits(Pressed | (1u << Bit));
+	};
+	for (const FKeyBit& One : Keys())
 	{
-		if (Bits[i] >= 0 && Held(Keys()[i].Key))
-		{
-			Out.keys[Bits[i] / 8] |= uint8(1u << Bits[i] % 8);
-		}
+		Take(One.Key, Out.keys[One.Bit / 8], Out.keys_pressed[One.Bit / 8], One.Bit % 8);
 	}
 
-	const FKey Buttons[] = { EKeys::LeftMouseButton, EKeys::RightMouseButton, EKeys::MiddleMouseButton, EKeys::ThumbMouseButton,
-		EKeys::ThumbMouseButton2 };
+	static const FKey Buttons[] = {
+		// <embed_api unrealMouse>
+		EKeys::LeftMouseButton, EKeys::RightMouseButton, EKeys::MiddleMouseButton, EKeys::ThumbMouseButton,
+		EKeys::ThumbMouseButton2,
+		// </embed_api>
+	};
 	for (int32 i = 0; i < UE_ARRAY_COUNT(Buttons); i++)
 	{
-		Out.mouse_buttons |= Held(Buttons[i]) ? 1u << i : 0u;
+		Take(Buttons[i], Out.mouse_buttons, Out.mouse_pressed, i);
 	}
 	Player->GetMousePosition(Out.mouse_x, Out.mouse_y);
 	Out.wheel_y = Input->GetRawKeyValue(EKeys::MouseWheelAxis);
@@ -192,13 +184,18 @@ void FPurrInput::Read(const purr_unreal_api& Api, const APlayerController* Playe
 	const FViewport* Viewport = Local && Local->ViewportClient ? Local->ViewportClient->Viewport : nullptr;
 	Out.mouse_locked = Viewport && Viewport->HasMouseCapture() && !Player->ShouldShowMouseCursor();
 
-	const FKey Pad[] = { EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Right, EKeys::Gamepad_FaceButton_Left,
-		EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_RightShoulder, EKeys::Gamepad_LeftThumbstick,
-		EKeys::Gamepad_RightThumbstick, EKeys::Gamepad_Special_Right, EKeys::Gamepad_Special_Left, EKeys::Gamepad_DPad_Up,
-		EKeys::Gamepad_DPad_Down, EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right };
+	static const FKey Pad[] = {
+		// <embed_api unrealPad>
+		EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Right, EKeys::Gamepad_FaceButton_Left,
+		EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_RightShoulder,
+		EKeys::Gamepad_LeftThumbstick, EKeys::Gamepad_RightThumbstick, EKeys::Gamepad_Special_Right,
+		EKeys::Gamepad_Special_Left, EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down, EKeys::Gamepad_DPad_Left,
+		EKeys::Gamepad_DPad_Right,
+		// </embed_api>
+	};
 	for (int32 i = 0; i < UE_ARRAY_COUNT(Pad); i++)
 	{
-		Out.gamepad_buttons |= Held(Pad[i]) ? 1u << i : 0u;
+		Take(Pad[i], Out.gamepad_buttons, Out.gamepad_pressed, i);
 	}
 	Out.left_x = Input->GetRawKeyValue(EKeys::Gamepad_LeftX);
 	Out.left_y = Input->GetRawKeyValue(EKeys::Gamepad_LeftY);
@@ -236,11 +233,7 @@ void FPurrInput::Renew(const purr_unreal_api& Api, purr_unreal_match* Match)
 	}
 	Build = Now;
 	purr_unreal_field Field;
-	CameraType = Api.type(Match, "PurrCameraNow");
-	if (CameraType != PURR_UNREAL_NONE && (!Api.field(Match, CameraType, "camera", &Field) || Field.size != sizeof(FSentCamera) || Field.offset))
-	{
-		CameraType = PURR_UNREAL_NONE;
-	}
+	bCamera = Api.type(Match, "PurrCameraNow") != PURR_UNREAL_NONE;
 	ScreenType = Api.type(Match, "UnrealScreen");
 	const TPair<const char*, uint32*> Fields[] = { { "mouse", &Mouse }, { "pointing", &Pointing }, { "size", &Size }, { "control", &Control } };
 	for (const auto& [Name, Place] : Fields)
@@ -256,28 +249,13 @@ void FPurrInput::Renew(const purr_unreal_api& Api, purr_unreal_match* Match)
 	Learn(Api, Match);
 }
 
-// An angle in degrees as a turn's 16777216ths, and the way from another one to it, the shorter
-static int32 TurnOf(double Degrees)
-{
-	return int32(FMath::RoundToInt64(Degrees * (16777216.0 / 360.0)) & 0xFFFFFF);
-}
-
-static int32 WayTo(int32 From, int32 To)
-{
-	return int32((uint32(To) - uint32(From) + 8388608u) & 0xFFFFFF) - 8388608;
-}
-
-static int32 Whole(double Value)
-{
-	return int32(FMath::RoundToInt64(FMath::Clamp(Value, -2.0e9, 2.0e9)));
-}
-
 void FPurrInput::ReadScreen(const purr_unreal_api& Api, purr_unreal_match* Match, const APlayerController* Player, const FVector2D& Screen)
 {
 	Renew(Api, Match);
 	const ULocalPlayer* Local = Player ? Player->GetLocalPlayer() : nullptr;
 	FIntRect Seen(0, 0, int32(Screen.X), int32(Screen.Y)); // What the camera fills, without the bars beside it
-	if (Player && CameraType != PURR_UNREAL_NONE)
+	FRotator Drawn = FRotator::ZeroRotator;
+	if (Player && bCamera)
 	{
 		const bool bOwn = Player->PlayerCameraManager && Player->PlayerCameraManager->GetCameraCacheTime() > 0;
 		FMinimalViewInfo View = bOwn ? Player->PlayerCameraManager->GetCameraCacheView() : FMinimalViewInfo();
@@ -285,10 +263,10 @@ void FPurrInput::ReadScreen(const purr_unreal_api& Api, purr_unreal_match* Match
 		{
 			Player->GetPlayerViewPoint(View.Location, View.Rotation);
 		}
+		Drawn = View.Rotation;
 		// Up and down as the screen shows it, whichever way Unreal fits the camera's own to it
-		double Aspect = Screen.Y > 0 ? Screen.X / Screen.Y : 1;
+		double Aspect = Screen.Y > 0 ? Screen.X / Screen.Y : 1, Up = 0;
 		const bool bFlat = View.ProjectionMode == ECameraProjectionMode::Orthographic;
-		double Up = bFlat ? View.OrthoWidth * 0.5 / Aspect : FMath::Tan(FMath::DegreesToRadians(View.FOV) * 0.5) / Aspect;
 		FSceneViewProjectionData Projection;
 		if (Local && Local->ViewportClient && Local->GetProjectionData(Local->ViewportClient->Viewport, Projection) && Projection.ProjectionMatrix.M[0][0] > 0 && Projection.ProjectionMatrix.M[1][1] > 0)
 		{
@@ -296,19 +274,15 @@ void FPurrInput::ReadScreen(const purr_unreal_api& Api, purr_unreal_match* Match
 			Aspect = Projection.ProjectionMatrix.M[1][1] / Projection.ProjectionMatrix.M[0][0];
 			Seen = Projection.GetConstrainedViewRect();
 		}
-		const double Degrees[] = { -View.Rotation.Pitch, View.Rotation.Yaw, -View.Rotation.Roll };
-		for (int32 i = 0; i < 3; i++)
-		{
-			Camera.Position[i] = Whole(View.Location[i] * 100);
-			Camera.Angles[i] = int32(uint32(Camera.Angles[i]) + uint32(WayTo(Camera.Angles[i], TurnOf(Degrees[i]))));
-		}
-		Camera.FieldOfView = bFlat ? Camera.FieldOfView : Whole(FMath::RadiansToDegrees(2 * FMath::Atan(Up)) * 100);
-		Camera.Aspect = Whole(Aspect * 10000);
-		Camera.Near = Whole((bFlat ? View.OrthoNearClipPlane : View.GetFinalPerspectiveNearClipPlane()) * 10);
-		Camera.Far = Whole((bFlat ? View.OrthoFarClipPlane : 2.0e8) * 10); // One with perspective has none: as far as can be said
-		Camera.Size = bFlat ? Whole(Up * 10) : Camera.Size;
-		Camera.bOrthographic = bFlat;
-		Api.local(Match, CameraType, 0, &Camera, sizeof Camera);
+		// What it isn't drawn with now is the camera's own, as it would be drawn: the tangent of half its view, or half its height
+		const double Wide = Up && !bFlat ? Up : FMath::Tan(FMath::DegreesToRadians(View.FOV) * 0.5) / Aspect;
+		const double High = Up && bFlat ? Up : View.OrthoWidth * 0.5 / Aspect;
+		constexpr double Metres = 0.01; // In a centimeter
+		Api.player_camera(Match, View.Location.X * Metres, View.Location.Y * Metres, View.Location.Z * Metres, -Drawn.Pitch, Drawn.Yaw, -Drawn.Roll,
+			float(FMath::RadiansToDegrees(2 * FMath::Atan(Wide))), float(Aspect),
+			float((bFlat ? View.OrthoNearClipPlane : View.GetFinalPerspectiveNearClipPlane()) * Metres),
+			float((bFlat ? View.OrthoFarClipPlane : 2.0e8) * Metres), // One with perspective has none: as far as can be said
+			float(High * Metres), bFlat);
 	}
 	if (ScreenType == PURR_UNREAL_NONE)
 	{
@@ -348,13 +322,15 @@ void FPurrInput::ReadScreen(const purr_unreal_api& Api, purr_unreal_match* Match
 	}
 	if (Player)
 	{
-		// From the camera's, which most often has the same: nothing is sent then
+		// From the camera's, which most often has the same: nothing is sent then. In 1/16777216 of a turn, as the camera's is
 		const FRotator Turn = Player->GetControlRotation();
-		int32 Off[] = { WayTo(Camera.Angles[0], TurnOf(-Turn.Pitch)), WayTo(Camera.Angles[1], TurnOf(Turn.Yaw)), WayTo(Camera.Angles[2], TurnOf(-Turn.Roll)) };
-		for (int32& One : Off)
+		const auto From = [](double Camera, double Aimed)
 		{
-			One = FMath::Abs(One) <= 1 ? 0 : One; // The camera's went through a rotation, which rounds it
-		}
+			const int32 Way = int32(FMath::RoundToInt64(FRotator::NormalizeAxis(Aimed - Camera) * (16777216.0 / 360.0)));
+			return FMath::Abs(Way) <= 1 ? 0 : Way; // The camera's went through a rotation, which rounds it
+		};
+		const double Level = FMath::Abs(FRotator::NormalizeAxis(Drawn.Roll)) < 0.001 ? 0 : Drawn.Roll; // As the platform sends the camera's
+		const int32 Off[] = { From(-Drawn.Pitch, -Turn.Pitch), From(Drawn.Yaw, Turn.Yaw), From(-Level, -Turn.Roll) };
 		Write(Control, Off);
 	}
 }

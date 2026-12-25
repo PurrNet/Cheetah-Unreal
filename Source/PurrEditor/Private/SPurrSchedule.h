@@ -27,7 +27,6 @@ private:
 
 	FTSTicker::FDelegateHandle Ticker;
 	FPurrPlaces Places;
-	FDateTime Of = FDateTime::MinValue(); // The schedule's file, as it was read
 	TArray<FLine> Lines;
 	int32 Widest = 0; // The longest line's letters: how far there is to scroll
 	TSharedPtr<SListView<FLine>> List;

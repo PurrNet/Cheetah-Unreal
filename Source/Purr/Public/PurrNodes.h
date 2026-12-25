@@ -177,6 +177,15 @@ public:
 	static void CopyMatchField(const UObject* WorldContextObject, UClass* Class, UClass* Component, FName Field, TArray<int32>& Values) { checkNoEntry(); }
 	DECLARE_FUNCTION(execCopyMatchField);
 
+	/** What the Get Match Result node is, once compiled. */
+	UFUNCTION(BlueprintPure, CustomThunk, Category = "Cheetah|Match", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContextObject", CustomStructureParam = "Result"))
+	static void CopyMatchResult(const UObject* WorldContextObject, int32& Result) { checkNoEntry(); }
+	DECLARE_FUNCTION(execCopyMatchResult);
+
+	/** ...and Set Match Result, or a change to what Get Match Result gives, in a graph that isn't simulated. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match", meta = (BlueprintInternalUseOnly = "true"))
+	static void CantSetMatchResult() { Purr::OnlySimulated(TEXT("Set Match Result")); }
+
 	/** Keeps an Actor in the match when Open Level opens another level, this Blueprint's own with nothing wired to it. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match", meta = (DefaultToSelf = "Actor"))
 	static void MatchKeep(ASimulatedActor* Actor) { Match::Keep(Actor); }

@@ -14,9 +14,6 @@ struct PURREDITOR_API FPurrResume
 	static bool HasSaved();
 	static void Forget();
 
-	/** What changed code made a loaded match lose, out of what the loader said of it. Empty for nothing. */
-	static FString Losses(const FString& Told);
-
 	/** What the last Play that found something to say said, with its reason. */
 	static FString Said;
 };

@@ -84,6 +84,11 @@ void ARunner::Leave(FPlayerID Player)
 
 void AGameStart::Join(FPlayerID Player)
 {
+	for (ARunner* Theirs : Match::FindAll<ARunner>())
+	{
+		if (Theirs->OwnerId == Player) return; // They came back, and still have it
+	}
+
 	ARunner* One = Match::Spawn(Runner, GetActorLocation());
 	One->GiveOwnership(Player); // Part of the spawn: it needs no null check
 }

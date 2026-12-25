@@ -116,6 +116,10 @@ void UK2Node_MatchEvent::AllocateDefaultPins()
 	else if (UScriptStruct* Says = IsOfPlayer(Hears) ? FPlayerID::StaticStruct() : Event.Get())
 	{
 		CreatePin(EGPD_Output, S::PC_Struct, Says, IsOfPlayer(Hears) ? FName(TEXT("Player")) : Hears == EMatchHeard::Input ? PN_Input : PN_Event);
+		if (Hears == EMatchHeard::PlayerJoined) // Whether they were in this match before
+		{
+			CreatePin(EGPD_Output, S::PC_Boolean, TEXT("bRejoined"));
+		}
 	}
 	Super::AllocateDefaultPins();
 }

@@ -6,7 +6,8 @@
 
 /**
  * Spawns the Player Class for each player who joins the match, and gives it to them: put one in the level. They appear at
- * its Spawn Points in turn, or at the level's Player Starts where it has none.
+ * its Spawn Points in turn, or at the level's Player Starts where it has none. One who comes back to a body they still
+ * have goes on in it.
  */
 UCLASS(ClassGroup = (Purr), HideCategories = (Collision, Input, HLOD, WorldPartition, LevelInstance, Cooking))
 class PURR_API APurrPlayerSpawner : public ASimulatedActor
@@ -27,12 +28,17 @@ public:
 	bool bDespawnOnLeave = true;
 
 protected:
-	ON(PlayerJoined) void Joined(FPlayerID Player)
+	ON(PlayerJoined) void Joined(FPlayerID Player, bool bRejoined)
 	{
 		if (!PlayerClass) return;
-		// Theirs is there yet where a checkpoint was loaded, which sends no PlayerLeft
 		ASimulatedActor* Last = Players.FindRef(Player);
-		if (bDespawnOnLeave && IsValid(Last)) Last->Destroy();
+		if (IsValid(Last))
+		{
+			if (bRejoined) return; // They still have their body
+			// It was somebody else's, who had their number before them, and isn't theirs to steer
+			if (bDespawnOnLeave) Last->Destroy();
+			else Last->RemoveOwnership();
+		}
 		FTransform At = GetActorTransform();
 		if (SpawnPoints.Num() > 0)
 		{
@@ -46,9 +52,10 @@ protected:
 
 	ON(PlayerLeft) void Left(FPlayerID Player)
 	{
+		if (!bDespawnOnLeave) return; // It is theirs still, should they come back
 		ASimulatedActor* Theirs = Players.FindRef(Player);
 		Players.Remove(Player);
-		if (bDespawnOnLeave && IsValid(Theirs)) Theirs->Destroy();
+		if (IsValid(Theirs)) Theirs->Destroy();
 	}
 
 	UPROPERTY()

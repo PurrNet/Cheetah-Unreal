@@ -23,8 +23,6 @@ public:
 
 private:
 	TSharedRef<SWidget> Button(const FText& Text, const FText& Tip, TFunction<void(UPurrMatch&)> Does, TFunction<bool()> Can);
-	FText Where() const;
-	FText Note() const;
 	void Save(UPurrMatch& Match);
 	void Open(UPurrMatch& Match);
 	void Refresh();
@@ -33,6 +31,7 @@ private:
 	FTSTicker::FDelegateHandle Ticker; // Not its own Tick, which waits for it to be seen
 	TWeakObjectPtr<UPurrMatch> Match;
 	FPurrTravel Is;
+	FText Where, Note;
 	FString Problem; // What was pressed last and couldn't be done
 	int32 Chosen = INDEX_NONE;
 };

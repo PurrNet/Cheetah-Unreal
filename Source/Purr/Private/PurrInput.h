@@ -14,7 +14,7 @@ class FPurrInput
 public:
 	explicit FPurrInput(const FString& InFolder);
 	~FPurrInput();
-	void Read(const purr_unreal_api& Api, const APlayerController* Player, purr_unreal_input& Out);
+	void Read(const APlayerController* Player, purr_unreal_input& Out);
 
 	/** This machine's camera, and what simulated code asks of its screen, given to the match. Before each frame of it. */
 	void ReadScreen(const purr_unreal_api& Api, purr_unreal_match* Match, const APlayerController* Player, const FVector2D& Screen);
@@ -40,17 +40,7 @@ private:
 	void Learn(const purr_unreal_api& Api, purr_unreal_match* Match);
 	const UInputAction* AssetOf(FAction& Action, UWorld* World);
 
-	struct FSentCamera // The Purr's PurrCameraSent, which every input carries (notes/player-camera.md)
-	{
-		int32 Position[3] = {}; // In tenths of a millimeter
-		int32 Angles[3] = {};   // Down, right and left, in 1/16777216 of a turn, unwrapped so a turn past 360 degrees is a small change
-		int32 FieldOfView = 0;  // Up and down, in hundredths of a degree
-		int32 Aspect = 0;       // In 1/10000
-		int32 Near = 0, Far = 0, Size = 0; // In millimeters; half its height, where it has no perspective
-		uint8 bOrthographic = 0, Pad[3] = {};
-	};
-	FSentCamera Camera; // The last there was
-	uint32 CameraType = PURR_UNREAL_NONE;
+	bool bCamera = false; // Whether the match's inputs carry this machine's camera (notes/player-camera.md)
 	uint32 ScreenType = PURR_UNREAL_NONE, Mouse = PURR_UNREAL_NONE, Pointing = PURR_UNREAL_NONE, Size = PURR_UNREAL_NONE, Control = PURR_UNREAL_NONE; // UnrealScreen's fields
 	struct FFinger
 	{

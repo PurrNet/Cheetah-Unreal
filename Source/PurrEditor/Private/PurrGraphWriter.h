@@ -67,6 +67,8 @@ struct FPurrGraphWriter
 	static void ForgetTypes();
 	/** That a graph's node sends or hears one as an event, or has it as the player's input. The node says why it can't. */
 	void Says(const UEdGraphNode* Node, const UScriptStruct* Struct, bool bInput);
+	/** What the match comes to, where it is: Match::Result<FRaceResult>(). */
+	FString Result(const class UK2Node_MatchResult* Node);
 
 	// Interfaces (PurrGraphInterfaces.cpp)
 	static const UClass* FaceOf(const UFunction* Function); // The interface whose function this is, or whose a Blueprint's own is, null for none

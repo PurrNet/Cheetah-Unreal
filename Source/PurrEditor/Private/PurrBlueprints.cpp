@@ -10,7 +10,6 @@
 #include "Engine/DataTable.h"
 #include "EngineUtils.h"
 #include "HAL/FileManager.h"
-#include "Internationalization/Regex.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_MacroInstance.h"
@@ -36,6 +35,7 @@
 #include "PurrMessages.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
+#include "PurrSaid.h"
 #include "Simulated.h"
 #include "SourceCodeNavigation.h"
 #include "UObject/UObjectIterator.h"
@@ -327,46 +327,31 @@ void FPurrBlueprints::Fail(const UEdGraphNode* Node, const FString& Why) const
 		: FString::Printf(TEXT("Its '%s': %s"), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString(), *Why), true);
 }
 
-bool FPurrBlueprints::Say(const FString& Whole) const
+bool FPurrBlueprints::Say(const FPurrSaid& Said) const
 {
-	// E:/Game/Intermediate/PurrBlueprints/BP_Hero_1234.h:12:5: error: PUE0005: ..., or (12,5) from the build after it
-	const FRegexPattern Form(TEXT("^.*PurrBlueprints[/\\\\]([^:(/\\\\]+\\.h)[(:](\\d+)[,:]\\d+\\)?: (error|warning): ([^\\r\\n]*)"));
-	FRegexMatcher Found(Form, Whole);
-	const FNodes* Nodes = Found.FindNext() ? Written.Find(Found.GetCaptureGroup(1)) : nullptr;
-	const int32 Line = Nodes ? FCString::Atoi(*Found.GetCaptureGroup(2)) - 1 : INDEX_NONE;
-	const UEdGraphNode* Node = Nodes && Nodes->IsValidIndex(Line) ? (*Nodes)[Line].Node.Get() : nullptr;
+	const FNodes* Nodes = Said.File.IsEmpty() ? nullptr : Written.Find(FPaths::GetCleanFilename(Said.File));
+	const int32 Line = Said.Line - 1;
+	// The project's C++ may have a file of the name
+	const UEdGraphNode* Node = Nodes && Nodes->IsValidIndex(Line) && FPaths::IsSamePath(FPaths::GetPath(Said.File), Place) ? (*Nodes)[Line].Node.Get() : nullptr;
 	if (!Node)
 	{
 		return false;
 	}
-	FString Why = Found.GetCaptureGroup(4);
-	const bool bError = Found.GetCaptureGroup(3) == TEXT("error");
-	if (!bError && Why.EndsWith(TEXT("is never used")))
+	if (!Said.bError && Said.Text.EndsWith(TEXT("is never used")))
 	{
 		return true; // An output with no wire, which is nothing to mend in a graph
 	}
-	const FString& Own = (*Nodes)[Line].Why;
-	if (bError && !Own.IsEmpty() && Why.RemoveFromStart(TEXT("PUE0006: ")))
+	FPurrSaid Why = Said; // The C++ it was written as says nothing to who drew it
+	if (const FString& Own = (*Nodes)[Line].Why; Said.bError && !Own.IsEmpty() && Said.Code == TEXT("PUE0006"))
 	{
-		SayOf(Node, TEXT("PUE0006: ") + Own, true);
-		return true;
+		Why.Text = Own;
+		Why.Notes.Reset();
 	}
-	TArray<FString> Lines;
-	Whole.ParseIntoArrayLines(Lines);
-	FString Bar, Drawn;
-	if (Why.StartsWith(TEXT("PUE0000: ")) && Lines.IsValidIndex(1) && Lines[1].Split(TEXT("| "), &Bar, &Drawn))
+	else if (Said.Code == TEXT("PUE0000") && !Said.Source.IsEmpty())
 	{
-		Why += LINE_TERMINATOR + Drawn.TrimStartAndEnd(); // The line to report
+		Why.Text += LINE_TERMINATOR + Said.Source.TrimStartAndEnd(); // The line to report
 	}
-	for (FString& More : Lines) // The C++ it was written as says nothing to who drew it
-	{
-		More.TrimStartInline();
-		if (More.RemoveFromStart(TEXT("= note: ")))
-		{
-			Why += LINE_TERMINATOR + More;
-		}
-	}
-	SayOf(Node, Why, bError);
+	SayOf(Node, Why.ToString(), Said.bError);
 	return true;
 }
 
@@ -857,6 +842,10 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 			{
 				Put(FString::Printf(TEXT("	UPROPERTY() UPhysicsConstraintComponent* %s;"), *Purr::CodeName(Node->GetVariableName().ToString())));
 			}
+			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(UPrimitiveComponent::StaticClass())) // In the match where a graph turns its collision off or on
+			{
+				Put(FString::Printf(TEXT("	UPROPERTY() UPrimitiveComponent* %s;"), *Purr::CodeName(Node->GetVariableName().ToString())));
+			}
 			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(USimulatedComponent::StaticClass()))
 			{
 				Put(FString::Printf(TEXT("	UPROPERTY() %s* %s;"), *Purr::CodeName(*Node->ComponentClass), *Purr::CodeName(Node->GetVariableName().ToString())));
@@ -995,6 +984,7 @@ bool FPurrBlueprints::Write(TConstArrayView<UWorld*> Levels, const FString& Fold
 	}
 	MarkOverrides();
 
+	Place = FPaths::ConvertRelativePathToFull(Folder);
 	IFileManager::Get().DeleteDirectory(*Folder, false, true);
 	auto Save = [&](const FString& Text, const FString& Name)
 	{

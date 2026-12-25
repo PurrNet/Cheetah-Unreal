@@ -334,7 +334,7 @@ void Purr::SendNamed(const ASimulatedActor& To, const FString& Name, TConstArray
 {
 	const UGameInstance* Game = To.GetGameInstance();
 	UPurrMatch* Match = Game ? Game->GetSubsystem<UPurrMatch>() : nullptr;
-	FString Why = TEXT("no match is running");
+	FString Why = TEXT("no match is running.");
 	if (Match && Match->IsRunning())
 	{
 		FPurrEntity Entity;
@@ -342,14 +342,14 @@ void Purr::SendNamed(const ASimulatedActor& To, const FString& Name, TConstArray
 		Entity.Lineage = To.Lineage;
 		if (Match->GetActor(Entity) != &To)
 		{
-			Why = TEXT("the match has no such Actor now");
+			Why = TEXT("the match has no such Actor now.");
 		}
 		else if (Match->Command(Entity, Name, Arguments, Why))
 		{
 			return;
 		}
 	}
-	UE_LOG(LogPurr, Error, TEXT("Can't send %s to %s: %s."), *Name, *To.GetActorNameOrLabel(), *Why);
+	UE_LOG(LogPurr, Error, TEXT("Can't send %s to %s: %s"), *Name, *To.GetActorNameOrLabel(), *Why);
 }
 
 // Unreal's own way to tell the Actors of two instances of a level apart: a guid of the Actor and of the instances it's in
