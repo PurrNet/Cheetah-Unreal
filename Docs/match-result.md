@@ -101,5 +101,5 @@ the match goes on.
 - **For a rematch in the same session**, don't finish. Set a flag that the round is over, stop taking gameplay input and
   keep the match running while the players look at the result. Finish when you're ready to close the session.
 - **Before you grant competitive rewards**, check the result yourself. A player who hosts runs the match on their own
-  machine.
+  machine. [Your server can find out](ranked-matches.md) who won a Consensus match.
 - A game split across [shards](settings.md) can't finish a match this way.

@@ -94,6 +94,17 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Capsule Trace By Channel", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", Keywords = "sweep"))
 	static bool MatchCapsuleTrace(FVector Start, FVector End, float Radius, float HalfHeight, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, FHitResult& Hit, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::CapsuleTrace(Hit, Start, End, Radius, HalfHeight, Ignore, Channel); }
 
+	/**
+	 * What an Actor's own collision would stop at, moved from Start to End as it is turned. Nothing moves. Each of its shapes
+	 * meets what it collides with. What it overlaps or touches at Start is passed by.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (DisplayName = "Match Actor Sweep", DefaultToSelf = "Actor", Keywords = "sweep test component trace"))
+	static bool MatchActorSweep(AActor* Actor, FVector Start, FVector End, FHitResult& Hit) { return Match::ActorSweep(Hit, Actor, Start, End); }
+
+	/** Everything it would stop at on the way, nearest first: what two of its shapes meet is there twice. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (DisplayName = "Match Multi Actor Sweep", DefaultToSelf = "Actor", Keywords = "sweep test component trace"))
+	static bool MatchActorSweepMulti(AActor* Actor, FVector Start, FVector End, TArray<FHitResult>& Hits) { return Match::ActorSweepMulti(Hits, Actor, Start, End); }
+
 	/** What overlaps Channel from Start to End, nearest first, up to the first that blocks it, which is last. Return Value is whether something blocked it. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Traces", meta = (AdvancedDisplay = "Past,ActorsToIgnore", DisplayName = "Match Multi Line Trace By Channel", DefaultToSelf = "Ignore", AutoCreateRefTerm = "ActorsToIgnore", Keywords = "raycast"))
 	static bool MatchLineTraceMulti(FVector Start, FVector End, AActor* Ignore, const TArray<AActor*>& ActorsToIgnore, TArray<FHitResult>& Hits, FMatchRewind Past, TEnumAsByte<ECollisionChannel> Channel = ECC_Visibility) { return Match::LineTraceMulti(Hits, Start, End, Ignore, Channel); }

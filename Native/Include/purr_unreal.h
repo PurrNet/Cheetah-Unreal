@@ -37,7 +37,7 @@ typedef struct purr_unreal_status {
     uint8_t server, open, quit, in_match;
     uint8_t consensus; // 1 while a Consensus room opens, 2 in one, whose match has no host among its players
     // The next frame or request starts a match, which `opening` can say more of first: 1 for one of its own, 2 for the one
-    // of the Consensus room that the match this machine runs is being opened in
+    // of the Consensus room that the match this machine runs is being opened in, or left for with a pass
     uint8_t start_held;
     uint16_t match; // The match this machine is in or last was, counted: another once one is started, joined or taken over
     char room[256];    // "" for none

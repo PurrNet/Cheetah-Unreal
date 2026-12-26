@@ -64,6 +64,7 @@ joining. Then read [Simulated scripts](scripts.md).
 | [Where a match is played](network.md) | Rooms on the relay, your own network, dedicated servers, the host leaving |
 | [A game's settings](settings.md) | How fast it ticks, how many play, how clients keep up, host migration |
 | [Playing together with Consensus](consensus.md) | A match with no player server |
+| [Ranked matches your server checks](ranked-matches.md) | A pass for each player, and your own server finding out who won |
 | [Who may join a match](who-joins.md) | Your own check of an account or a password |
 | [When a join is refused](refused-join.md) | The sentence the joiner reads, and what each means you do |
 | [Hiding state from players](visibility.md) | Keeping something from a player so it can't be cheated out |

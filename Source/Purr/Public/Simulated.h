@@ -1182,6 +1182,16 @@ namespace Match
 	}
 
 	/**
+	 * What an Actor's own collision would stop at, moved from Start to End as it is turned, every shape of it at once:
+	 * FHitResult Hit; if (Match::ActorSweep(Hit, this, GetActorLocation(), GetActorLocation() + Motion)) ... Nothing moves.
+	 * Each shape meets what it collides with, by its own responses, so there's no channel to give. Hit's Location is where the
+	 * Actor would be. What it overlaps or touches at Start is passed by, and so is what it only overlaps on the way.
+	 */
+	inline bool ActorSweep(FHitResult& Hit, const AActor* Actor, const FVector& Start, const FVector& End) { return Purr::Outside<bool>(TEXT("Match::ActorSweep")); }
+	/** Everything it would stop at on the way, nearest first: what two of its shapes meet is there twice. */
+	inline bool ActorSweepMulti(TArray<FHitResult>& Hits, const AActor* Actor, const FVector& Start, const FVector& End) { return Purr::Outside<bool>(TEXT("Match::ActorSweepMulti")); }
+
+	/**
 	 * Fills Found with the match's Actors of its class whose collision a ball there meets, one that only overlaps too, and
 	 * says whether there's any: TArray<AHero*> Near; if (Match::SphereOverlapActors(Near, At, 300, this)) ... Each is there
 	 * once, in an order that is the same on every machine and isn't by how near it is. Passes by Ignore.

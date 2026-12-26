@@ -44,6 +44,9 @@ public:
 	/** Simulated code spawns a class at a scale it gives, which its shapes are sized by (Box3D.MadeAt). */
 	bool bScales = false;
 
+	/** ...or gives one of the match another, which every Actor's shapes go by from then on (Box3D.FollowsScale). */
+	bool bResizes = false;
+
 	/** The classes whose code gives a body its shape in the match, by UPurrBodyComponent::SetMesh, as Purr::CodeName has them. */
 	TSet<FString> Meshes;
 
@@ -145,6 +148,7 @@ private:
 	TArray<FString> More;
 	TSet<int32> InLevel, Spawned; // Of More: which the level's Actors have, and which those spawned at a scale do
 	bool bMaking = false;         // The Actor being written is Make's
+	FString Follows;              // What a Part of the Actor being written goes by its scale with
 	bool bStill = false;          // The Actor being written has no Purr Body, so it stands where it's put and may be a mesh's triangles
 	mutable bool bPassed = false; // ...and one of its meshes has none the match may have, which was said
 	bool bShaped = false;         // ...and is of Meshes

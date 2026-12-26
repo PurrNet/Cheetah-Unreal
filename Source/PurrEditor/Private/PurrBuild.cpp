@@ -685,7 +685,7 @@ namespace
 			const FString Scale = Vector(Root ? Root->GetRelativeScale3D() : FVector::OneVector);
 			if (bScales && !Its.Parts.IsEmpty())
 			{
-				Out += FString::Printf(TEXT("Box3D.MadeAt { scale = %s }; "), *Scale); // Its shapes were sized by its root's scale
+				Out += FString::Printf(TEXT("Box3D.MadeAt { scale = %s, unreal = true }; "), *Scale); // Its shapes were sized by its root's scale
 			}
 			Out += FString::Printf(TEXT("Transform { localScale = %s }; "), *Scale);
 			for (const FPurrBodies::FChild& One : Children)
@@ -1116,6 +1116,7 @@ FPurrLevelText FPurrBuild::LevelText(UWorld* Level, const TArray<FString>& Field
 	Bodies.bKinds = Fields.Contains(TEXT("kinds"));
 	Bodies.bConstraints = Fields.Contains(TEXT("constraints"));
 	Writer.bScales = Bodies.bScales = Fields.Contains(TEXT("scales"));
+	Bodies.bResizes = Fields.Contains(TEXT("resizes"));
 	FString Out = TEXT("// Generated from a level's simulated Actors by the Cheetah plugin. Do not edit: edit the level.\n"
 		"component PurrLevelActor { long Which; }\n");
 	// A match can begin in another of its levels (UPurrMatch::SayOpening): this one's Actors aren't in that one

@@ -428,7 +428,7 @@ void FPurrBodies::Put(const TArray<FShape>& Shapes, TArray<FString>& Out)
 			Kept += FString::Printf(TEXT(" its.all.Add(part%d);"), Count++);
 		}
 		Rest += FString::Printf(TEXT("        %sSpawn(Box3D.Part { of = this }, %s, %s%s%s);\n"), *Which, *Text, *Its(Shape), *(Beside.IsEmpty() ? FString() : TEXT(", ") + Beside),
-			*(Shape.Rides.IsEmpty() ? FString() : TEXT(", ") + Shape.Rides));
+			*(Shape.Rides.IsEmpty() ? Follows : TEXT(", ") + Shape.Rides)); // On a bone it goes by that, which goes by its Actor's (animator.inc)
 	}
 	if (First)
 	{
@@ -626,7 +626,14 @@ TArray<FString> FPurrBodies::Of(const AActor* Actor, TArray<FChild>& Children)
 			Said(Is->bLockXTranslation || Across == 0), Said(Is->bLockYTranslation || Across == 1), Said(Is->bLockZTranslation || Across == 2),
 			Said(Is->bLockXRotation || (bIn && Across != 0)), Said(Is->bLockYRotation || (bIn && Across != 1)), Said(Is->bLockZRotation || (bIn && Across != 2))));
 	}
+	if (bResizes)
+	{
+		const FString Scale = Vector(Actor->GetActorScale3D());
+		Out.Add(FString::Printf(TEXT("Box3D.FollowsScale { scale = %s, unreal = true }"), *Scale));
+		Follows = FString::Printf(TEXT(", Box3D.FollowsScale { scale = %s, of = this, unreal = true }"), *Scale);
+	}
 	Put(Found, Out);
+	Follows.Empty();
 	// Its ground made in the match (SetMesh) stops everything until code says otherwise, where no shape of its own is beside it
 	const bool bApart = bShaped && !bWalks && First && !Found.ContainsByPredicate([](const FShape& Shape) { return Shape.Rides.IsEmpty() && !Shape.bNamed; });
 	if ((bOpen && !First) || bApart)
