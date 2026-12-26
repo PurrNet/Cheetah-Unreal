@@ -5,6 +5,15 @@ write ordinary Actors, and mark what the match runs.
 
 You need Unreal Engine 5.8 and its C++ build tools. On Windows, install **Game development with C++** in Visual Studio.
 
+**Docs**: [purrnet.dev/docs/cheetah](https://purrnet.dev/docs/cheetah)
+
+## Install with a coding agent
+
+The steps under Install are clicks in the Unreal editor, which an agent can't do. The same install as file edits and
+commands is at `https://purrnet.dev/api/mcp?engine=unreal`. Read that page before installing.
+
+It needs no account. The address is also an [MCP server](https://purrnet.dev/docs/services/ai-assistants), for searching the docs.
+
 ## Install
 
 1. Close the editor. Next to your `.uproject`, create a `Plugins` folder if needed.

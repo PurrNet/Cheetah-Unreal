@@ -15,7 +15,7 @@ extern "C" {
 // with the embed's own number, so the whole's version has both
 #define PURR_UNREAL_TABLE 28u
 // <embed_api version>
-#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 63u)
+#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 64u)
 // </embed_api>
 
 typedef struct purr_unreal_match purr_unreal_match;

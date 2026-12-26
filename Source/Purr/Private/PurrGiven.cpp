@@ -69,9 +69,8 @@ static bool IsPlain(const Purr::FArgument& Value)
 	return Value.Kind == Purr::FArgument::Plain || (Value.Kind == Purr::FArgument::Struct && !Value.Parts.ContainsByPredicate([](const Purr::FArgument& One) { return !IsPlain(One); }));
 }
 
-bool FPurrGiven::Set(const UScriptStruct& Struct, const void* Value)
+bool FPurrGiven::Set(const UScriptStruct& Struct, const FString& Called, const void* Value)
 {
-	const FString Called = Purr::CodeName(Struct);
 	if (Struct.IsNative() && (!Struct.IsChildOf(FMatchInput::StaticStruct()) || &Struct == FMatchInput::StaticStruct())) // One made in the editor derives from nothing
 	{
 		return Refuse(FString::Printf(TEXT("%s can't be the player's input. Set a USTRUCT of your own that derives from FMatchInput: struct FAim : public FMatchInput"), *Called));

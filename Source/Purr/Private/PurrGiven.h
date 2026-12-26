@@ -33,12 +33,12 @@ private:
 	TArray<TArray<purr_unreal_value>> Held;
 };
 
-/** The player's input that the game's own code sets (Session::SetInput), held for the match: */
+/** One of the player's inputs that the game's own code sets (Session::SetInput), held for the match: */
 class FPurrGiven
 {
 public:
-	/** False, and it was said why, for what no match takes. */
-	bool Set(const UScriptStruct& Struct, const void* Value);
+	/** False, and it was said why, for what no match takes. Called: the struct's name, as C++ has it. */
+	bool Set(const UScriptStruct& Struct, const FString& Called, const void* Value);
 	/** The last one set to the match, where it hasn't it. False, and it was said why, where the match refuses it. */
 	bool Give(const purr_unreal_api& Api, purr_unreal_match* Match);
 	/** Before each frame: one the match wasn't ready for. The match keeps one it has over another build. */

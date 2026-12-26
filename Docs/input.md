@@ -360,6 +360,63 @@ void APilot::Fly(const FPilotInput& In)
 }
 ```
 
+### Several inputs
+
+A game can have as many inputs as it has things to say: how a player moves in one, where they aim in another. Each is set
+on its own, by whichever of your scripts knows it, and setting one leaves the others as they were.
+
+Simulated code takes those it wants, in any order:
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Simulated.h"
+#include "Hover.generated.h"
+
+USTRUCT(BlueprintType)
+struct FMoveInput : public FMatchInput
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadWrite) FVector2D Direction = FVector2D::ZeroVector;
+	UPROPERTY(BlueprintReadWrite, meta = (DontExtrapolate)) bool bJump = false;
+};
+
+USTRUCT(BlueprintType)
+struct FAimInput : public FMatchInput
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadWrite, meta = (Absolute)) float Yaw = 0;
+	UPROPERTY(BlueprintReadWrite, meta = (DontExtrapolate)) bool bFire = false;
+};
+
+UCLASS()
+class AHover : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY() int32 Shots = 0;
+
+	SIMULATE(WithOwner) void Move(const FMoveInput& Move)                      // only how they move
+	{
+		AddActorWorldOffset(FVector(Move.Direction.X, Move.Direction.Y, 0) * 500 * Match::DeltaTime());
+	}
+
+	SIMULATE(WithOwner) void Shoot(const FAimInput& Aim, const FMoveInput& Move) // both
+	{
+		SetActorRotation(FRotator(0, Aim.Yaw, 0));
+		if (Aim.bFire && !Move.bJump) Shots++;
+	}
+};
+```
+
+Each tick sends the inputs simulated code takes, all in one message of about 1 KB at most. One that nothing takes isn't sent.
+
+### What to know
+
 - **The last value you set is what every tick sends**, until you set another. So set totals (the yaw), not what the
   mouse moved this frame: a tick can cover several frames, or a frame several ticks.
 - **A bool that belongs to a number needs care.** The bool stays true until it's sampled and the number is the last
@@ -370,7 +427,7 @@ void APilot::Fly(const FPilotInput& In)
   keep it in your local controls until your own player object is ready, then submit it once.
   Clear the pending tap if you leave. To test startup, log the value on the object's first tick
   as well as the frame when you pressed the button.
-- A game has one input type, of numbers, bools, vectors and enums. Simulated code can still read the devices beside it.
+- An input holds numbers, bools, vectors and enums. Simulated code can still read the devices beside it.
 - **A guest predicts other players' input** from their last samples so their objects move on without waiting.
   A guess keeps each field for 0.15 seconds and then lets it go back to its default, as if they let go. A field that
   says where or which (where they face, a weapon chosen) is marked absolute, and a guess keeps it however long it goes

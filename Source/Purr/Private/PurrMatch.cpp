@@ -22,6 +22,7 @@
 #include "PurrInput.h"
 #include "PurrMirror.h"
 #include "PurrModule.h"
+#include "PurrNames.h"
 #include "PurrResult.h"
 #include "PurrSettings.h"
 #include "PurrStarts.h"
@@ -105,9 +106,9 @@ bool UPurrMatch::Start(const FString& Folder)
 	ConsoleFolder = Place;
 #endif
 	Input = MakeShared<FPurrInput>(Place);
-	if (Given)
+	for (const TPair<FString, TSharedPtr<FPurrGiven>>& One : Given)
 	{
-		Given->Again();
+		One.Value->Again();
 	}
 	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
 	bProfiling = false;
@@ -473,7 +474,7 @@ void UPurrMatch::Stop()
 		}
 		bEdits = false;
 		Native().close(Match);
-		Given.Reset(); // It may point at that match's Actors
+		Given.Reset(); // They may point at that match's Actors
 	}
 	Match = nullptr;
 	Opening.Reset();
@@ -552,7 +553,7 @@ void UPurrMatch::Begin(UWorld* World)
 	{
 		Opening.Reset();
 		Sought.Reset();
-		Given.Reset(); // It may point at the last level's Actors
+		Given.Reset(); // They may point at the last level's Actors
 		Shown.Reset();
 		StreamsLoaded.Reset(); // Unreal let go of them with the last level, as the match did
 		Mirror = MakeShared<FPurrMirror>(World, MatchFolder);
@@ -747,9 +748,9 @@ void UPurrMatch::Advance(float DeltaSeconds)
 #endif
 		Input->ReadActions(Api, Match, Player, GetTickableGameObjectWorld());
 	}
-	if (Given)
+	for (const TPair<FString, TSharedPtr<FPurrGiven>>& One : Given)
 	{
-		Given->Renew(Api, Match);
+		One.Value->Renew(Api, Match);
 	}
 	if (Results)
 	{
@@ -1356,11 +1357,13 @@ void* UPurrMatch::Result(const UScriptStruct& Struct)
 
 bool UPurrMatch::SetInput(const UScriptStruct& Struct, const void* Value)
 {
-	if (!Given)
+	const FString Called = Purr::CodeName(Struct);
+	TSharedPtr<FPurrGiven>& One = Given.FindOrAdd(Called);
+	if (!One)
 	{
-		Given = MakeShared<FPurrGiven>();
+		One = MakeShared<FPurrGiven>();
 	}
-	return Given->Set(Struct, Value) && (!Match || Given->Give(Native(), Match));
+	return One->Set(Struct, Called, Value) && (!Match || One->Give(Native(), Match));
 }
 
 bool UPurrMatch::Command(const FPurrEntity& Entity, const FString& Name, TConstArrayView<Purr::FArgument> Arguments, FString& Why)

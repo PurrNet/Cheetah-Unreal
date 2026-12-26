@@ -524,7 +524,7 @@ private:
 	FAnswers Checks;           // A dedicated server's, in place of a match
 	FString Registering;       // The build the editor was asked to register, until it answers
 	TSharedPtr<FPurrInput> Input;
-	TSharedPtr<FPurrGiven> Given; // The player's input that the game's own code sets, once it has
+	TMap<FString, TSharedPtr<FPurrGiven>> Given; // The player's inputs that the game's own code sets, by their names, once it has
 	TSharedPtr<FPurrMirror> Mirror;
 	TSharedPtr<class FPurrResult> Results; // What the game's own code read of the match's result, once it has
 #if WITH_EDITOR

@@ -24,10 +24,10 @@ namespace
 	TSet<const UField*> InEditor;
 	// ...and the functions that give an enum's names as text, by what each is called
 	TMap<FString, FString> Names;
-	// Of those, the ones sent or heard, and the player's input: the one there is, whoever made it
+	// Of those, the ones sent or heard, and the player's inputs
 	TSet<const UScriptStruct*> Sent;
-	const UScriptStruct* Steers = nullptr;
-	// ...and the match's result, one too
+	TSet<const UScriptStruct*> Steers;
+	// ...and the match's result, the one there is, whoever made it
 	const UScriptStruct* Ends = nullptr;
 
 	FEdGraphPinType PinType(const FProperty& Property)
@@ -67,7 +67,8 @@ void FPurrGraphWriter::ForgetTypes()
 	InEditor.Reset();
 	Names.Reset();
 	Sent.Reset();
-	Steers = Ends = nullptr;
+	Steers.Reset();
+	Ends = nullptr;
 	ForgetFaces();
 }
 
@@ -103,12 +104,10 @@ void FPurrGraphWriter::Says(const UEdGraphNode* Node, const UScriptStruct* Struc
 		return;
 	}
 	const FString Name = Struct->GetName();
-	if (bInput && Steers && Steers != Struct)
+	if (bInput)
 	{
-		Fail(Node, FString::Printf(TEXT("A game has one input, and another graph takes %s. Put the members of %s in it, and take that here."), *Steers->GetName(), *Name));
-		return;
+		Steers.Add(Struct);
 	}
-	Steers = bInput ? Struct : Steers;
 	if (Struct->IsNative())
 	{
 		return; // C++ says what it derives from
@@ -127,7 +126,7 @@ void FPurrGraphWriter::Says(const UEdGraphNode* Node, const UScriptStruct* Struc
 	{
 		Sent.Add(Struct);
 	}
-	if (Steers && Sent.Contains(Steers))
+	if (Steers.Contains(Struct) && Sent.Contains(Struct))
 	{
 		Fail(Node, FString::Printf(TEXT("%s is the player's input, which the match only reads, and an event too. Make a structure for each."), *Name));
 	}
@@ -188,9 +187,9 @@ FString FPurrGraphWriter::Result(const UK2Node_MatchResult* Node)
 	{
 		FString Type;
 		bool bActor = false;
-		if (Struct == Steers || Sent.Contains(Struct))
+		if (Steers.Contains(Struct) || Sent.Contains(Struct))
 		{
-			return Fail(Node, FString::Printf(TEXT("%s is %s too. Make a structure for each."), *Name, Struct == Steers ? TEXT("the player's input") : TEXT("an event")));
+			return Fail(Node, FString::Printf(TEXT("%s is %s too. Make a structure for each."), *Name, Steers.Contains(Struct) ? TEXT("the player's input") : TEXT("an event")));
 		}
 		if (const FString Member = GoesWithMatch(*Struct, bActor); !Member.IsEmpty())
 		{
@@ -253,7 +252,7 @@ FString FPurrGraphWriter::EditorTypes()
 			}
 			const UScriptStruct* Struct = CastChecked<UScriptStruct>(One);
 			const FString Name = Purr::CodeName(*Struct);
-			Out += FString::Printf(TEXT("USTRUCT() struct %s : public %s\n{\n\tGENERATED_BODY()\n"), *Name, Struct == Steers ? TEXT("FMatchInput") : Struct == Ends ? TEXT("FMatchResult")
+			Out += FString::Printf(TEXT("USTRUCT() struct %s : public %s\n{\n\tGENERATED_BODY()\n"), *Name, Steers.Contains(Struct) ? TEXT("FMatchInput") : Struct == Ends ? TEXT("FMatchResult")
 				: Sent.Contains(Struct) ? TEXT("FTableRowBase, public FMatchEvent") : TEXT("FTableRowBase"));
 			const FStructOnScope Its(Struct);
 			for (TFieldIterator<FProperty> It(Struct); It; ++It)

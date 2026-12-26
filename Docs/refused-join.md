@@ -51,6 +51,10 @@ A match also turns a joiner away for reasons that are no fault of the build, eac
 | `Full` | `FULL` | `"full"` | No player's place is left, or a dedicated server has no room |
 | `Closed` | `CLOSED` | `"closed"` | The host closed the match to new players |
 | `Denied` | `DENIED` | `"denied"` | The host didn't accept who this player is: [Who may join a match](who-joins.md) |
+| `Failed` | `FAILED` | `"failed"` | The host's world takes more memory than a match may have on this machine, among other reasons a join can't start |
+
+One world may take half of a machine's memory, and 1 GB at the most in a browser. A bigger one ends the join with a
+message that says so, where the game would run out of memory and crash. The host's match goes on.
 
 ## What the joiner reads
 
