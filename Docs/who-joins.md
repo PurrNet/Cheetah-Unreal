@@ -182,8 +182,9 @@ my-server.auth/            the program: ship it with the server
 my-server.authenticator    names it
 ```
 
-The build starts your check once and waits until it can answer. One that can't start fails the build and says why, so read
-what only the server's own machine has (a secret, for example) in the check itself, not in your class's constructor.
+The build starts your check once and waits until it can answer. One that can't start is a warning that says why: if it only
+needs what the server's own machine has (a secret, for example), it starts there. A server whose check can't start on its own
+machine says why and lets nobody in.
 
 Environment variables you give the server reach your check. A server built without an authenticator says so and stops,
 unless you start the executable with `--anonymous` to let anyone in.

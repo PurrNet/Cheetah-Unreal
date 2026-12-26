@@ -152,6 +152,8 @@ private:
 	static void Point(const TArray<FLate>& At);
 	const FTrackedWheel* WheelOf(const FPurrEntity& Entity) const;
 	void Replaced(const TMap<UObject*, UObject*>& By);
+	void ActorLeft(AActor* Actor);
+	void LetGo();
 	void LearnCommands(TConstArrayView<FString> Lines) const;
 	bool IsIdle(const UClass* Class);
 	int32 ShownBy(const ASimulatedActor* Actor) const;
@@ -176,7 +178,7 @@ private:
 	TWeakObjectPtr<UWorld> World;
 	uint64 Build = 0;                          // What Classes and Structs were learnt of
 	bool bReplaced = false;                    // A Blueprint was compiled or C++ patched since, so its UPROPERTYs are others
-	FDelegateHandle Replacing;
+	FDelegateHandle Replacing, Leaving;
 	TArray<FClass> Classes;                    // A base before what derives from it
 	TArray<TStrongObjectPtr<UClass>> Prefabs;  // The class each of the match's is, null for one that is none's
 	TArray<FHeard> Handlers;                   // As the build lists them, a base's first
@@ -203,6 +205,10 @@ private:
 	TArray<FSlot> Slots;
 	TArray<TWeakObjectPtr<ASimulatedActor>> Stale; // Those the match before this one spawned, which go with the next Update
 	TMap<FPurrEntity, uint32> SlotOf;
+	// What this machine's own code destroyed of what the match shows (a Tick, an effect that takes the Actor with it): the
+	// match still has it, so another Actor is made
+	TMap<FPurrEntity, uint32> Struck;
+	TSet<FPurrEntity> Remade; // Those in the next `came`, whose level doesn't bring them
 	TArray<FTrackedWheel> Wheels;                // By slot too, for a slot that's a wheel's
 	TMap<FPurrEntity, FTrackedWheel> Coming;     // Of this frame, those whose Actors haven't their components yet
 	uint32 WheelType = PURR_UNREAL_NONE, MarkType = PURR_UNREAL_NONE; // Box3D.Wheel, and which of its Actor's it is

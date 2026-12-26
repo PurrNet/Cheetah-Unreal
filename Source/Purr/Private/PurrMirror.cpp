@@ -143,6 +143,7 @@ FPurrMirror::FPurrMirror(UWorld* InWorld, const FString& InFolder)
 #endif
 	if (InWorld)
 	{
+		Leaving = InWorld->AddOnActorDestroyedHandler(FOnActorDestroyed::FDelegate::CreateRaw(this, &FPurrMirror::ActorLeft));
 		for (TActorIterator<ASimulatedActor> Actor(InWorld); Actor; ++Actor)
 		{
 			Level.Add(Purr::LevelActorKey(**Actor), *Actor);
@@ -221,6 +222,10 @@ FPurrMirror::~FPurrMirror()
 	FCoreUObjectDelegates::OnObjectsReplaced.Remove(Replacing);
 #endif
 	FPurrAssets::Learn({});
+	if (const UWorld* Of = World.Get(true))
+	{
+		Of->RemoveOnActorDestroyedHandler(Leaving);
+	}
 	if (UWorld* In = World.Get(); In && bHides && !In->bIsTearingDown)
 	{
 		for (TActorIterator<ASimulatedActor> Actor(In); Actor; ++Actor)
@@ -268,10 +273,40 @@ void FPurrMirror::Again()
 	}
 	Slots.Reset();
 	SlotOf.Reset();
+	Struck.Reset();
 	Wheels.Reset();
 	Switches.Reset();
 	bUnclaimed = true;
 	Build = 0; // The next Update learns the classes and follows them anew
+}
+
+// An Actor is destroyed: one its level takes with it isn't, and the ones the match lets go of show nothing by now
+void FPurrMirror::ActorLeft(AActor* Actor)
+{
+	const ASimulatedActor* One = Cast<ASimulatedActor>(Actor);
+	const FPurrEntity Entity = One ? FPurrEntity{ One->Birth, One->Lineage } : FPurrEntity{};
+	const uint32* Slot = One ? SlotOf.Find(Entity) : nullptr;
+	if (Slot && Slots[*Slot].Actor.Get(true) == One)
+	{
+		Struck.Add(Entity, *Slot);
+	}
+}
+
+void FPurrMirror::LetGo()
+{
+	for (const TPair<FPurrEntity, uint32>& Pair : Struck)
+	{
+		const uint32* Slot = SlotOf.Find(Pair.Key);
+		if (!Slot || *Slot != Pair.Value || Slots[*Slot].Actor.IsValid())
+		{
+			continue; // Unreal compiled its class, and another stands for it already
+		}
+		Slots[*Slot] = {};
+		Api->let_go(Match, *Slot);
+		SlotOf.Remove(Pair.Key);
+		Remade.Add(Pair.Key);
+	}
+	Struck.Reset();
 }
 
 // Unreal makes each Actor of a class it compiled again, and destroys the old one
@@ -1552,6 +1587,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	}
 	Api = &InApi;
 	Match = InMatch;
+	LetGo();
 	if (const uint64 Now = Api->build(Match); Now != Build || bReplaced)
 	{
 		const bool bMade = bReplaced;
@@ -1617,7 +1653,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		{
 			Which = &Streamed->Key; // Its Level Instance is there already, or a World Partition has what that holds as its own
 		}
-		else if (Streamed && (!StreamActors || (Streamed->Value == Purr::Instances && !StreamActors->Contains(Streamed->Key))))
+		else if (Streamed && (!StreamActors || (Streamed->Value == Purr::Instances && !StreamActors->Contains(Streamed->Key) && !Remade.Contains(FPurrEntity{ One.birth, One.lineage }))))
 		{
 			continue; // Its level is on its way, with the Actor that shows it
 		}
@@ -1674,6 +1710,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		SlotOf.Add(FPurrEntity{ One.birth, One.lineage }, Slot);
 		Api->hold(InMatch, Slot);
 	}
+	Remade.Reset();
 	// What's left of the level's the match no longer has, or doesn't show this machine
 	TArray<TWeakObjectPtr<ASimulatedActor>> Gone = MoveTemp(Stale);
 	Stale.Reset();

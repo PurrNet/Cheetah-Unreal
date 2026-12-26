@@ -42,8 +42,8 @@ Send false until your own player object is ready and you see the button up on th
 Then send the button normally. Reset this rule on each spawn. A tap before you enable the
 action is ignored too.
 
-When testing two presses, check that the match read a released tick between them. Submitting a
-release and pressing again before the next sample can look like one continuous hold, even in solo play.
+A button let go and pressed again before the next sample is two presses: the match reads it up for one tick, and down
+in the next. Pressed several times before one sample, it is still one more press.
 
 Keep a kick in input if it only makes sense at the instant of contact. For an action that can wait,
 like a survey ping, send one reliable [command](commands.md) per press from the local controls,
@@ -388,7 +388,8 @@ void APilot::Fly(const FPilotInput& In)
 
 ## Where the simulation differs
 
-- **A tick, not a frame.** A key going down is true for one tick. A tap between ticks reaches the next local sample.
+- **A tick, not a frame.** A key going down is true for one tick. A tap between ticks reaches the next local sample. A key
+  let go and pressed again between two ticks goes up in the first and down in the second.
 - **Whose input.** In your engine, input is this machine's. In simulated code it is the owner's, on every machine.
 - **Losing the focus lets go.** When the game's window loses the focus, every key, mouse button and pad button that is
   held goes up, and stays up until the player presses it again.

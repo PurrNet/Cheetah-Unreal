@@ -76,6 +76,12 @@ reference to it, as an entity you hold is. This machine's code (a HUD, a `Tick`)
 match has: it sends a [command](commands.md) that does. For an explosion or a sound as it goes, hear its destroyed
 event in a method marked `ON(Event, Local)` ([Events](events.md)).
 
+What this machine's code destroys all the same is made again in the next frame, as the match still has it: the last one
+is gone with what your code had put on it.
+
+An Actor you placed in a level is made again from its class. What you set on it in Details and simulated code doesn't
+read (a light's color, say) is the class's again.
+
 `Other->Destroy()` destroys another Actor. What's [attached](#changing-the-parent) to one that's destroyed stays where it
 is, as in Unreal. `SetLifeSpan(3)` and a class's **Initial Life Span** end an Actor in the match's time.
 

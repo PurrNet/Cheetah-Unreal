@@ -74,18 +74,18 @@ namespace
 		return Found.Num() ? Folder / Found[0] : FString();
 	}
 
-	// Has purr start what was packaged as the server will. A game that can't check who joins would be found by its first player
-	bool Tried(const FString& Purr, const FString& Program, const FString& Authenticator)
+	// Has purr start what was packaged as the server will, and warns where it doesn't: it may need what the server's own
+	// machine has alone
+	void Try(const FString& Purr, const FString& Program, const FString& Authenticator)
 	{
 		int32 Code = -1;
 		FString Out, Said;
 		if (FPlatformProcess::ExecProcess(*Purr, *FString::Printf(TEXT("server-check \"%s\""), *Program), &Code, &Out, &Said) && Code == 0)
 		{
-			return true;
+			return;
 		}
-		IFileManager::Get().Delete(*(Program + TEXT(".authenticator"))); // The server doesn't start with a check that can't run
-		UE_LOG(LogPurr, Error, TEXT("%s doesn't run beside the dedicated server:\n%s"), *Authenticator, *(Out + Said).TrimEnd());
-		return false;
+		UE_LOG(LogPurr, Warning, TEXT("%s doesn't start here, beside the dedicated server:\n%s"), *Authenticator,
+			*(Out + Said).Replace(TEXT("purr: error: "), TEXT("")).TrimEnd());
 	}
 
 	bool Packaged(const FString& Program, const TCHAR* System, bool bDone)
@@ -114,9 +114,10 @@ namespace
 		const FString Purr = FPurrToolchain::FindPurr();
 		if (IsRunningCommandlet())
 		{
-			return Tried(Purr, Program, Named());
+			Try(Purr, Program, Named());
+			return true;
 		}
-		Async(EAsyncExecution::Thread, [Purr, Program, Authenticator = Named()] { Tried(Purr, Program, Authenticator); });
+		Async(EAsyncExecution::Thread, [Purr, Program, Authenticator = Named()] { Try(Purr, Program, Authenticator); });
 		return true;
 	}
 

@@ -106,7 +106,8 @@ typedef struct purr_unreal_place {
 // each frame `changes` says who came, who went and what of the others is other than when it was last asked, by slot: a
 // number an entity has from when it comes until it has gone. For one that came, make what shows it and `hold` its slot;
 // until then it's said to have come again each time. `values` then has a class's rows to copy: those that changed, and
-// every one of an entity newly held, which is said whole the next time too. `again` says one whole the next time. `lost`
+// every one of an entity newly held, which is said whole the next time too. `again` says one whole the next time. `let_go`
+// says what showed a held one is gone, and it's said to have come again, with what is under it said whole. `lost`
 // says which slots held have no row of a class any more, and of those said whole which have none.
 typedef struct purr_unreal_class {
     uint32_t type;
@@ -265,6 +266,7 @@ typedef struct purr_unreal_api {
     bool (*changes)(purr_unreal_match *match, purr_unreal_changes *out);
     void (*hold)(purr_unreal_match *match, uint32_t slot);
     void (*again)(purr_unreal_match *match, uint32_t slot);
+    void (*let_go)(purr_unreal_match *match, uint32_t slot);
     void (*values)(purr_unreal_match *match, uint32_t type, purr_unreal_values *out);
     uint32_t (*lost)(purr_unreal_match *match, uint32_t type, const uint32_t **slots); // How many. Until the next, too
     // A singleton's value, by its type. False where the match has none of it
