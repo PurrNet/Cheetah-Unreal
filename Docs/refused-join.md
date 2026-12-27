@@ -4,7 +4,8 @@
 
 Two machines play one match only when their builds of the game are one simulation. When they aren't, the host turns
 the joiner away, and the joiner reads one sentence that names what differs and what to do. The game hears it as a
-disconnect with the reason "wrong build", and its message is that sentence:
+disconnect with the reason "wrong build", and its message is that sentence. So does
+[a join you await](network.md#know-how-a-join-went), in its result.
 
 ```cpp
 #pragma once

@@ -86,6 +86,25 @@ enum class EPurrDisconnectReason : uint8
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPurrDisconnected, EPurrDisconnectReason, Reason, const FString&, Message);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPurrConnected);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPurrRoomChanged, const FString&, Room);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPurrPlayerChanged, FPlayerID, Player);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPurrHostChanged, bool, bServer);
+
+/** How Open, Join or ConnectTo went. */
+struct FPurrSessionResult
+{
+	/** This machine is in the match, or others can join the one it opened. */
+	bool bOk = false;
+	/** Why it failed. Left if another of these calls took its place. */
+	EPurrDisconnectReason Reason = EPurrDisconnectReason::Left;
+	/** Why it failed, in words to show the player. Empty if there is nothing to add. */
+	FString Message;
+	/** The code others join the match with. Empty for a match without one. */
+	FString Room;
+};
+
+DECLARE_DELEGATE_OneParam(FPurrSessionDone, const FPurrSessionResult&);
 
 /** An entity of the match, the same for its whole life. */
 USTRUCT(BlueprintType)
@@ -229,6 +248,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
 	bool ConnectTo(const FString& Address, int32 Port = 7777);
 
+	/**
+	 * The same, and Done has how it went: once others can join the match, or this machine is in it, or why not. Level is for a
+	 * menu: the level the match is played in, as Open Level takes it. The menu stays until this machine is in the match, and then
+	 * the level opens. If it fails, the menu stays. Without Level, it is this level's match, or the next one's that opens.
+	 */
+	void Open(FPurrSessionDone Done, int32 Port = 0);
+	void Open(const FString& Level, FPurrSessionDone Done, int32 Port = 0);
+	void Join(const FString& Code, FPurrSessionDone Done);
+	void Join(const FString& Code, const FString& Level, FPurrSessionDone Done);
+	void ConnectTo(const FString& Address, int32 Port, FPurrSessionDone Done);
+	void ConnectTo(const FString& Address, int32 Port, const FString& Level, FPurrSessionDone Done);
+
 	/** Leaves the match this machine is in, and takes back an Open or a Join that waits for a level. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
 	bool Leave();
@@ -259,6 +290,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
 	EPurrSessionState GetState() const;
+
+	/** Who is in the match, the lowest number first. Nobody in no match. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
+	TArray<FPlayerID> GetPlayers() const;
 
 	/** Round trip to the host in milliseconds. 0 on the host and alone. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
@@ -299,6 +334,26 @@ public:
 	/** This machine left a match, was sent out of it, or failed to join one. */
 	UPROPERTY(BlueprintAssignable, Category = "Cheetah|Session")
 	FPurrDisconnected OnDisconnected;
+
+	/** This machine is in a match, its own or another's. GetPlayers has who is there. */
+	UPROPERTY(BlueprintAssignable, Category = "Cheetah|Session")
+	FPurrConnected OnConnected;
+
+	/** The code others join the match with. Empty once it is closed, or this machine left. */
+	UPROPERTY(BlueprintAssignable, Category = "Cheetah|Session")
+	FPurrRoomChanged OnRoomChanged;
+
+	/** Another player is in the match. Those who were there before this machine are in GetPlayers. */
+	UPROPERTY(BlueprintAssignable, Category = "Cheetah|Session")
+	FPurrPlayerChanged OnPlayerJoined;
+
+	/** Another player left the match. */
+	UPROPERTY(BlueprintAssignable, Category = "Cheetah|Session")
+	FPurrPlayerChanged OnPlayerLeft;
+
+	/** The match went to another host: bServer says if that is this machine. A Consensus room has no host. */
+	UPROPERTY(BlueprintAssignable, Category = "Cheetah|Session")
+	FPurrHostChanged OnHostChanged;
 
 	/** Whether the entity is this machine's player's. */
 	bool IsMine(const FPurrEntity& Entity) const;
@@ -484,17 +539,35 @@ private:
 	void FollowEdits();
 	bool bEdits = false; // Edits follows this match
 	void Begin(UWorld* World);
+	bool StartLevel(const FString& Level, UWorld& World, bool bHas);
 	purr_unreal_status StatusNow() const;
-	bool Ask(int32 What, const FString& Text = FString(), int32 Number = 0);
-	// Open, Join or ConnectTo asked for before the level whose match it is of: the last of them, for that match's start
+	// What is asked of the session, and who hears how that went
 	struct FAsked
 	{
 		int32 What = 0;
 		FString Text;
-		int32 Port = 0;
-		float Waited = 0; // With no level on its way
+		int32 Number = 0;
+		FPurrSessionDone Done = FPurrSessionDone();
+		FString Level = FString(); // Which takes this one's place, once it went well
+		float Waited = 0;          // With no level on its way
 	};
+	bool Ask(const FAsked& Asked);
+	bool Ask(int32 What, const FString& Text = FString(), int32 Number = 0) { return Ask(FAsked{ What, Text, Number }); }
+	TArray<TPair<uint32, FPurrSessionDone>> Awaited; // By their requests' numbers
+	uint32 LastAsk = 0;                              // The last Open's, Join's or ConnectTo's
+	FPurrSessionDone TakeAwaited(uint32 Request);
+	void TellAwaited(const TCHAR* Why);
+	void HearSession(const purr_unreal_api& Api);
+	// Open, Join or ConnectTo asked for before the level whose match it is of: the last of them, for that match's start
 	TOptional<FAsked> Early;
+	bool ForgetEarly();
+	// ...and asked for with that level's name: its match runs under this level, which shows none of it till it's known how
+	// that went. Then the level opens, or this one stays with no match
+	bool AskUnder(FAsked Asked);
+	enum class EUnder : uint8 { None, Asks, Enters };
+	EUnder Under = EUnder::None;
+	uint32 UnderAsk = 0;       // That request's number
+	bool bOtherBuilt = false;  // The editor's build is that level's, not this one's
 	static FAsked TestRoomAsked();
 	void AskByFlags();
 	bool bFlagsAsked = false; // Which they do once, of the first match

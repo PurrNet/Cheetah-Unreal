@@ -51,15 +51,129 @@ public:
 };
 ```
 
-The room is empty until the match is open: show it every frame, not on the line after the call.
+The room is empty until the match is open: show it every frame, not on the line after the call. Or await the call, below.
 
 A C++ widget needs Unreal's UI module: add `PublicDependencyModuleNames.Add("UMG");` to your game module's `Build.cs`.
 
+### Know how a join went
+
+Joining takes a moment, and can fail. To know how it went, await it. The result says whether this machine is in the match,
+and why not in words you can show the player. Opening a match works the same way: it is done once others can join.
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
+#include "Components/TextBlock.h"
+#include "PurrMatch.h"
+#include "JoinWidget.generated.h"
+
+UCLASS()
+class UJoinWidget : public UUserWidget
+{
+	GENERATED_BODY()
+
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UTextBlock> Line;
+
+	UPurrMatch* Match() const { return GetGameInstance()->GetSubsystem<UPurrMatch>(); }
+	void Say(const FString& Text) { Line->SetText(FText::FromString(Text)); }
+
+public:
+	UFUNCTION(BlueprintCallable) void Join(const FString& Code)
+	{
+		Say(TEXT("Joining..."));
+		Match()->Join(Code, FPurrSessionDone::CreateWeakLambda(this, [this](const FPurrSessionResult& Result)
+		{
+			Say(Result.bOk ? FString() : Result.Message);     // "No room with the code K7QF2M is running..."
+		}));
+	}
+
+	UFUNCTION(BlueprintCallable) void Host()
+	{
+		Say(TEXT("Opening a room..."));
+		Match()->Open(FPurrSessionDone::CreateWeakLambda(this, [this](const FPurrSessionResult& Result)
+		{
+			Say(Result.bOk ? TEXT("Room: ") + Result.Room : Result.Message);
+		}));
+	}
+};
+```
+
+| `FPurrSessionResult` | What it says |
+|---|---|
+| `bOk` | True once this machine is in the match, or once others can join the one it opened |
+| `Message` | Why it failed, in words to show the player |
+| `Reason` | Why it failed, [as one of these](who-joins.md#show-why-a-join-failed), for code that acts on it |
+| `Room` | The code others join the match with. Empty for a match without one |
+
+In Blueprint, use the nodes **Join Match**, **Open Match** and **Connect To Match**. They go on from **On Joined** (or **On
+Opened**), with the **Room**, or from **On Failed**, with the **Message** and the **Reason**.
+
+- **The last call wins.** If the player presses **Join** again before the first one is done, the first ends with the
+  reason `Left`.
+- **`ConnectTo` takes a callback too**: `Match()->ConnectTo(Address, 7777, Done)`.
+
+### Show who is in the match
+
+A plain script, such as a menu's, isn't simulated, so it can't hear the match's events. `Session` tells it when someone comes
+or goes, and lists who is there:
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
+#include "Components/TextBlock.h"
+#include "PurrMatch.h"
+#include "PlayerListWidget.generated.h"
+
+UCLASS()
+class UPlayerListWidget : public UUserWidget
+{
+	GENERATED_BODY()
+
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UTextBlock> Line;
+
+	UPurrMatch* Match() const { return GetGameInstance()->GetSubsystem<UPurrMatch>(); }
+
+	virtual void NativeConstruct() override
+	{
+		Super::NativeConstruct();
+		Match()->OnConnected.AddUniqueDynamic(this, &UPlayerListWidget::Count);
+		Match()->OnPlayerJoined.AddUniqueDynamic(this, &UPlayerListWidget::Changed);
+		Match()->OnPlayerLeft.AddUniqueDynamic(this, &UPlayerListWidget::Changed);
+		Count();
+	}
+
+	UFUNCTION() void Changed(FPlayerID Player) { Count(); }
+	UFUNCTION() void Count()
+	{
+		Line->SetText(FText::FromString(FString::Printf(TEXT("%d playing"), Match()->GetPlayers().Num())));
+	}
+};
+```
+
+| On `UPurrMatch` | When |
+|---|---|
+| `OnConnected` | This machine is in a match, one of its own too. Everyone there is in the list already |
+| `OnPlayerJoined` | Another player joined, after this machine |
+| `OnPlayerLeft` | Another player left |
+| `OnRoomChanged` | The room's code came, or is empty as nobody can join any more |
+| `OnHostChanged` | The host left, and another player's machine runs the match: true if it is this one |
+| `OnDisconnected` | This machine left the match, was removed or couldn't join, and [why](who-joins.md#show-why-a-join-failed) |
+| `GetPlayers()` | The players in the match, this machine's too. Empty when it is in none |
+
+In Blueprint, get the **Purr Match** subsystem and use **Bind Event to On Player Joined** and the others.
+
+- **A player is told once the host has them**, so nobody is listed and taken back a moment later.
+- **A Consensus room has no host**, so nothing says that its host changed.
+- **In simulated code**, use the match's own events: [Events](events.md).
+
 In Blueprint they are nodes of the **Purr Match** subsystem: **Open**, **Join**, **Connect To**, **Leave** and **Start**.
 
-These calls work in a menu too, a level with no simulated Actors. `Open` and `Join` wait there for the level your menu opens
-next, whose match starts with its room: call `Match()->Open()`, then `UGameplayStatics::OpenLevel(this, TEXT("Arena"))`. `Leave`
-takes that back.
+These calls work in a menu too, a level with no simulated Actors: give them the level to play
+([A menu before the match](scenes.md#a-menu-before-the-match)).
 
 `GetState()` is `Offline`, `Connecting` or `Connected`, and `IsServer()` says whether this machine runs the match. A guest is
 `Connected` with `IsServer()` false. After `Leave` or a refused join this machine is `Offline`, and the Actors stay where they

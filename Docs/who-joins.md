@@ -214,7 +214,8 @@ reads that the server couldn't check them. Anything else it prints is in the ser
 
 ## Show why a join failed
 
-When a machine leaves a match, is removed from one or can't join one, you can show why:
+When a machine leaves a match, is removed from one or can't join one, you can show why. This hears all of them, whenever they
+happen. For the join you are making, you can also await it: [Know how a join went](network.md#know-how-a-join-went).
 
 ```cpp
 #pragma once

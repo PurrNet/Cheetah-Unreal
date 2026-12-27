@@ -119,6 +119,9 @@ leaving, bodies touching.
 Unreal's own `BeginPlay`, `EndPlay` and `Tick` stay Unreal's, on this machine. So are `NotifyHit` and
 `OnComponentBeginOverlap`, which come of Unreal's own physics: the match's bodies are heard by `ON(Hit)` and `ON(Touched)`.
 
+**A plain script**, such as a menu's, isn't simulated, so none of these reach it. `Session` tells it who joined and left:
+[Show who is in the match](network.md#show-who-is-in-the-match).
+
 ### A player who comes back
 
 A player who left, or whose connection was lost, joins again when they come back. `bRejoined`, the second parameter of an `ON(PlayerJoined)` method, says so:

@@ -17,6 +17,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "PurrBody.h"
 #include "PurrGiven.h"
 #include "PurrInput.h"
@@ -68,6 +69,36 @@ namespace
 		default: return TEXT("Leave");
 		}
 	}
+
+	const TCHAR* const Replaced = TEXT("Another call took its place.");
+
+	FPurrSessionResult Failed(EPurrDisconnectReason Reason, const FString& Message)
+	{
+		return FPurrSessionResult{ false, Reason, Message };
+	}
+
+	FString LevelOf(const UWorld& World)
+	{
+		return UWorld::RemovePIEPrefix(World.GetOutermost()->GetName());
+	}
+
+	/** The level that Open Level would open by this name, by its package's. Empty where the project, or the packaged game, has none. */
+	FString LevelNamed(const FString& Name)
+	{
+		FString Path = Name;
+		if (!FPackageName::IsShortPackageName(Path))
+		{
+			return Path;
+		}
+		if (!FPlatformProperties::RequiresCookedData())
+		{
+			return FPackageName::SearchForPackageOnDisk(Name, &Path) ? Path : FString();
+		}
+		TArray<FString> Staged; // A folder for each level that has a match (StagedName)
+		IFileManager::Get().FindFiles(Staged, *(UPurrMatch::StagedFolder() / TEXT("*")), false, true);
+		const FString* Found = Staged.FindByPredicate([&](const FString& One) { return One.EndsWith(TEXT(".") + Name); });
+		return Found ? TEXT("/") + Found->Replace(TEXT("."), TEXT("/")) : FString();
+	}
 }
 
 bool UPurrMatch::Start(const FString& Folder)
@@ -84,6 +115,10 @@ bool UPurrMatch::Start(const FString& Folder)
 	{
 		UE_LOG(LogPurr, Error, TEXT("The match is already running. Call Stop before starting another."));
 		return false;
+	}
+	if (bOtherBuilt && Folder.IsEmpty() && Here)
+	{
+		return StartLevel(LevelOf(*Here), *GetGameInstance()->GetWorld(), true);
 	}
 	FString Why;
 	const purr_unreal_api* Api = FPurrModule::Native(Why);
@@ -117,7 +152,7 @@ bool UPurrMatch::Start(const FString& Folder)
 	Mirror = MakeShared<FPurrMirror>(World, Place);
 	MatchFolder = Place;
 	StartedIn = World;
-	Levels = { World ? UWorld::RemovePIEPrefix(World->GetOutermost()->GetName()) : FString() };
+	Levels = { World ? LevelOf(*World) : FString() };
 	StreamsLoaded.Reset();
 	LevelNumber = 0;
 	LevelsOf = 0;
@@ -481,6 +516,20 @@ void UPurrMatch::Stop()
 	Authenticator = nullptr;
 	Mirror.Reset();
 	Shown.Reset();
+	Under = EUnder::None;
+	UnderAsk = LastAsk = 0;
+	TellAwaited(TEXT("This machine's game ended first.")); // Last, as they may ask for another
+}
+
+// Everyone who awaits a call is told that it's over
+void UPurrMatch::TellAwaited(const TCHAR* Why)
+{
+	const TArray<TPair<uint32, FPurrSessionDone>> Told = MoveTemp(Awaited);
+	Awaited.Reset();
+	for (const TPair<uint32, FPurrSessionDone>& One : Told)
+	{
+		One.Value.ExecuteIfBound(Failed(EPurrDisconnectReason::Left, Why));
+	}
 }
 
 bool UPurrMatch::bOptimized = false;
@@ -547,10 +596,11 @@ static bool Has(UWorld* World, bool& bMay)
 // A level with simulated Actors plays its match
 void UPurrMatch::Begin(UWorld* World)
 {
-	const FString Level = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
+	const FString Level = LevelOf(*World);
 	// The level the match opened: the match goes on, and shows its Actors here
 	if (Match && !Opening.IsEmpty() && FPackageName::GetShortName(Level).Equals(FPackageName::GetShortName(Opening), ESearchCase::IgnoreCase))
 	{
+		bOtherBuilt = false;
 		Opening.Reset();
 		Sought.Reset();
 		Given.Reset(); // They may point at the last level's Actors
@@ -564,16 +614,26 @@ void UPurrMatch::Begin(UWorld* World)
 	{
 		if (!Early.IsSet() && StatusNow().consensus == 1)
 		{
-			Early.Emplace().What = PURR_UNREAL_OPEN;
+			Early = FAsked{ PURR_UNREAL_OPEN };
+			Early->Done = TakeAwaited(LastAsk);
 		}
 		Stop();
 	}
 	bool bMay = false;
 	const bool bHas = Has(World, bMay);
-	if (!bHas && !bMay)
+	if (bHas || bMay)
 	{
-		return;
+		StartLevel(Level, *World, bHas);
+		AskByFlags();
 	}
+}
+
+// Starts a level's match under World, from its build: a packaged game has one for each level, and the editor builds Play's.
+// False where it has none, which the Output Log explains where the level has simulated Actors (bHas)
+bool UPurrMatch::StartLevel(const FString& Level, UWorld& World, bool bHas)
+{
+	Stop(); // Before a build, which a match that runs would take in
+	bOtherBuilt = false;
 	if (FPlatformProperties::RequiresCookedData())
 	{
 		const FString Place = StagedFolder() / StagedName(Level);
@@ -583,17 +643,13 @@ void UPurrMatch::Begin(UWorld* World)
 			{
 				UE_LOG(LogPurr, Error, TEXT("This game was packaged without the match of the level %s. Package it again, and look for Purr's errors in the cook's log."), *Level);
 			}
-			return;
+			return false;
 		}
-		Stop();
-		Start(Place);
-		AskByFlags();
-		return;
+		return Start(Place);
 	}
-	Stop(); // Before a build, which a match that runs would take in
-	if (BuildLevel && World->IsPlayInEditor() && !BuildLevel(Level))
+	if (BuildLevel && World.IsPlayInEditor() && !BuildLevel(Level))
 	{
-		return;
+		return false;
 	}
 	FString Of;
 	const bool bBuilt = FFileHelper::LoadFileToString(Of, *LevelFile(), FFileHelper::EHashOptions::None, FILEREAD_Silent);
@@ -604,13 +660,14 @@ void UPurrMatch::Begin(UWorld* World)
 			UE_LOG(LogPurr, Error, TEXT("This level, %s, has no match: the editor last built %s. Open this level in the editor, press Play once, and start the game again."),
 				*Level, bBuilt ? *(TEXT("the one of ") + Of) : TEXT("none"));
 		}
-		return;
+		return false;
 	}
-	if (Start(FString()) && Starting && World->IsPlayInEditor())
+	const bool bStarted = Start(FString());
+	if (bStarted && Starting && World.IsPlayInEditor())
 	{
 		Starting(*this);
 	}
-	AskByFlags();
+	return bStarted;
 }
 
 // What the start flags have this game ask as its first match starts, where its own code has asked nothing
@@ -624,7 +681,7 @@ void UPurrMatch::AskByFlags()
 	bFlagsAsked = true;
 	if (!Early.IsSet() && FPurrStarts::Has(Settings->StartServerFlags))
 	{
-		Early.Emplace().What = PURR_UNREAL_OPEN;
+		Early = FAsked{ PURR_UNREAL_OPEN };
 	}
 	else if (!Early.IsSet() && FPurrStarts::Has(Settings->StartClientFlags))
 	{
@@ -649,8 +706,7 @@ bool UPurrMatch::HasTestRoom()
 
 bool UPurrMatch::JoinTestRoom()
 {
-	const FAsked Asked = TestRoomAsked();
-	return Ask(Asked.What, Asked.Text, Asked.Port);
+	return Ask(TestRoomAsked());
 }
 
 void UPurrMatch::Deinitialize()
@@ -661,6 +717,8 @@ void UPurrMatch::Deinitialize()
 	{
 		GEngine->OnTravelFailure().RemoveAll(this);
 	}
+	Awaited.Reset(); // The game is over: nobody who waits is told
+	Early.Reset();
 	Stop();
 	Super::Deinitialize();
 }
@@ -682,7 +740,14 @@ void UPurrMatch::WaitEarly(float DeltaSeconds)
 		return;
 	}
 	Early->Waited = IsTravelling() ? 0.0f : Early->Waited + FMath::Min(DeltaSeconds, 0.25f);
-	if (Early->Waited > Seconds)
+	if (Early->Waited > Seconds && Early->Done.IsBound())
+	{
+		const FAsked Asked = MoveTemp(*Early);
+		Early.Reset();
+		Asked.Done.Execute(Failed(EPurrDisconnectReason::Failed,
+			FString::Printf(TEXT("%s: this level has no simulated Actors, so it has no match. Set Level to the level to play."), Called(Asked.What))));
+	}
+	else if (Early->Waited > Seconds)
 	{
 		UE_LOG(LogPurr, Warning, TEXT("%s is waiting for a match, and this level runs none. Open a level that has simulated Actors with Open Level, or call Leave to stop waiting."), Called(Early->What));
 	}
@@ -720,9 +785,13 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	}
 	if (Early.IsSet() && !IsTravelling()) // With this level's match, before its first frame
 	{
-		const FAsked Asked = *Early;
+		const FAsked Asked = MoveTemp(*Early);
 		Early.Reset();
-		Ask(Asked.What, Asked.Text, Asked.Port);
+		Ask(Asked);
+		if (!Match) // Who asked was told that it can't be, and stopped it
+		{
+			return;
+		}
 	}
 	FVector2D Screen(1280, 720);
 	if (const UGameViewportClient* Viewport = GetGameInstance() ? GetGameInstance()->GetGameViewportClient() : nullptr)
@@ -808,8 +877,8 @@ void UPurrMatch::Advance(float DeltaSeconds)
 		}
 	}
 
-	// While a level opens, its Actors wait for it
-	if (const TSharedPtr<FPurrMirror> Its = Mirror; !FollowLevel(Api)) // What its Actors do may stop the match
+	// While a level opens, its Actors wait for it, as they do under a menu
+	if (const TSharedPtr<FPurrMirror> Its = Mirror; Under != EUnder::Asks && !FollowLevel(Api)) // What its Actors do may stop the match
 	{
 		FollowStreams(Api); // ...and a streamed level's wait for it
 		Its->Update(Api, Match, [this](uint32 Row, FTransform& Place) { return PlaceOfRow(Row, Place); });
@@ -843,21 +912,74 @@ void UPurrMatch::Advance(float DeltaSeconds)
 
 	// Last, as a handler may stop the match or ask for another
 	bStartHeld = Match && StatusNow().start_held;
-	uint32_t Reason = 0;
-	while (const char* Message = Match ? Api.disconnected(Match, &Reason) : nullptr)
-	{
-		OnDisconnected.Broadcast(EPurrDisconnectReason(Reason), UTF8_TO_TCHAR(Message));
-	}
+	HearSession(Api);
 	if (Match && bChecksJoins)
 	{
 		Authenticate();
 	}
 }
 
+// What became of the session since the last frame
+void UPurrMatch::HearSession(const purr_unreal_api& Api)
+{
+	purr_unreal_session Told;
+	while (Match && Api.session_next(Match, &Told))
+	{
+		const EPurrDisconnectReason Reason = EPurrDisconnectReason(Told.number);
+		const FString Text = UTF8_TO_TCHAR(Told.text);
+		switch (Told.kind)
+		{
+		case PURR_UNREAL_CONNECTED: OnConnected.Broadcast(); break;
+		case PURR_UNREAL_DISCONNECTED: OnDisconnected.Broadcast(Reason, Text); break;
+		case PURR_UNREAL_ROOM: OnRoomChanged.Broadcast(Text); break;
+		case PURR_UNREAL_JOINED: OnPlayerJoined.Broadcast(FPlayerID{ int32(Told.number) }); break;
+		case PURR_UNREAL_LEFT: OnPlayerLeft.Broadcast(FPlayerID{ int32(Told.number) }); break;
+		case PURR_UNREAL_HOST: OnHostChanged.Broadcast(Told.number != 0); break;
+		case PURR_UNREAL_ASKED:
+			const FPurrSessionDone Done = TakeAwaited(Told.request);
+			if (Told.request == UnderAsk)
+			{
+				UnderAsk = 0;
+				Under = Told.ok ? EUnder::Enters : EUnder::None;
+				if (!Told.ok)
+				{
+					Stop(); // The menu stays, with no match again
+				}
+			}
+			Done.ExecuteIfBound(FPurrSessionResult{ Told.ok != 0, Reason, Text, UTF8_TO_TCHAR(Told.room) });
+			break;
+		}
+	}
+}
+
+// Who awaits that request, and does so no more
+FPurrSessionDone UPurrMatch::TakeAwaited(uint32 Request)
+{
+	const int32 At = Awaited.IndexOfByPredicate([Request](const TPair<uint32, FPurrSessionDone>& One) { return One.Key == Request; });
+	if (At == INDEX_NONE)
+	{
+		return FPurrSessionDone();
+	}
+	const FPurrSessionDone Done = Awaited[At].Value;
+	Awaited.RemoveAt(At);
+	return Done;
+}
+
 // Opens the level of the scene the match shows, where Unreal has another, and says whether one is on its way. A scene of
 // the match that is a level says which by UnrealLevel, which OpenLevel's lowering adds
 bool UPurrMatch::FollowLevel(const purr_unreal_api& Api)
 {
+	if (Under == EUnder::Enters) // Joined from a menu: the match's level takes its place, which may be another by now
+	{
+		Under = EUnder::None;
+		if (!FollowLevel(Api))
+		{
+			LevelNumber = 0;
+			Opening = Sought = Levels[0];
+			UGameplayStatics::OpenLevel(GetTickableGameObjectWorld(), FName(*Opening));
+		}
+		return true;
+	}
 	if (const uint64 Now = Api.build(Match); Now && Now != LevelsOf)
 	{
 		if (LevelsOf)
@@ -1453,6 +1575,16 @@ FString UPurrMatch::GetRoom() const
 	return UTF8_TO_TCHAR(StatusNow().room);
 }
 
+TArray<FPlayerID> UPurrMatch::GetPlayers() const
+{
+	TArray<FPlayerID> Players;
+	for (uint32 Number = 0; Match && (Number = Native().player_at(Match, uint32(Players.Num()))) != 0; )
+	{
+		Players.Add(FPlayerID{ int32(Number) });
+	}
+	return Players;
+}
+
 EPurrSessionState UPurrMatch::GetState() const
 {
 	return EPurrSessionState(StatusNow().state);
@@ -1476,24 +1608,32 @@ bool UPurrMatch::IsMine(const FPurrEntity& Entity) const
 	return Row != PURR_UNREAL_NONE && Native().entity(Match, Row, &Now) && Now.mine;
 }
 
-bool UPurrMatch::Ask(int32 What, const FString& Text, int32 Number)
+bool UPurrMatch::Ask(const FAsked& Asked)
 {
+	const int32 What = Asked.What;
 	const bool bStarts = What == PURR_UNREAL_OPEN || What == PURR_UNREAL_JOIN || What == PURR_UNREAL_CONNECT;
-	if (bStarts && (!Match || IsTravelling())) // The match it's of comes with the next level
+	const bool bWaits = !Match || IsTravelling(); // The match it's of comes with the next level
+	if (bStarts && What != PURR_UNREAL_OPEN && Asked.Text.IsEmpty() && (bWaits || Asked.Done.IsBound())) // A match would refuse it only then
 	{
-		if (What != PURR_UNREAL_OPEN && Text.IsEmpty()) // Which that match would refuse only then
+		const TCHAR* Why = What == PURR_UNREAL_JOIN ? TEXT("Enter the match's code.") : TEXT("Enter the match's address.");
+		if (!Asked.Done.ExecuteIfBound(Failed(EPurrDisconnectReason::Failed, Why)))
 		{
-			UE_LOG(LogPurr, Error, TEXT("%s: %s is empty."), Called(What), What == PURR_UNREAL_JOIN ? TEXT("the room's code") : TEXT("the address"));
-			return false;
+			UE_LOG(LogPurr, Error, TEXT("%s: %s"), Called(What), Why);
 		}
-		Early = FAsked{ What, Text, Number };
+		return false;
+	}
+	if (bStarts && !Asked.Level.IsEmpty())
+	{
+		return AskUnder(Asked);
+	}
+	if (bStarts && bWaits)
+	{
+		const FAsked One = Asked; // It may be told by who is forgotten
+		ForgetEarly();
+		Early = One;
 		return true;
 	}
-	const bool bTakesBack = What == PURR_UNREAL_LEAVE && Early.IsSet();
-	if (bTakesBack)
-	{
-		Early.Reset();
-	}
+	const bool bTakesBack = What == PURR_UNREAL_LEAVE && ForgetEarly();
 	if (!Match)
 	{
 		if (!bTakesBack)
@@ -1502,17 +1642,93 @@ bool UPurrMatch::Ask(int32 What, const FString& Text, int32 Number)
 		}
 		return bTakesBack;
 	}
-	if (bStarts)
+	const FPurrSessionDone Done = Asked.Done;
+	FPurrSessionDone Forgotten;
+	if (bStarts && Early.IsSet()) // A menu's or the start flags', for a first frame that has this instead
 	{
-		Early.Reset(); // The start flags', for a first frame that has this instead
+		Forgotten = Early->Done;
+		Early.Reset();
 	}
+	ON_SCOPE_EXIT { Forgotten.ExecuteIfBound(Failed(EPurrDisconnectReason::Left, Replaced)); }; // Last, as it may ask for another
 	const purr_unreal_api& Api = Native();
-	const bool bAsked = Api.request(Match, purr_unreal_ask(What), TCHAR_TO_UTF8(*Text), uint32(Number));
+	const uint32 Request = Api.request(Match, purr_unreal_ask(What), TCHAR_TO_UTF8(*Asked.Text), uint32(Asked.Number));
+	const FString Why = Request ? FString() : FString(UTF8_TO_TCHAR(Api.refused(Match)));
 	if (StatusNow().start_held == 2) // The next request would start it as well as the next frame
 	{
 		SayOpening(Api);
 	}
-	return bAsked;
+	if (!Request)
+	{
+		Done.ExecuteIfBound(Failed(EPurrDisconnectReason::Failed, Why)); // The Output Log has it too
+		return false;
+	}
+	if (bStarts)
+	{
+		LastAsk = Request;
+		UnderAsk = Under == EUnder::Asks ? Request : 0; // Of the same match, whichever was asked last
+	}
+	if (Done.IsBound())
+	{
+		Awaited.Emplace(Request, Done);
+	}
+	return true;
+}
+
+// Whoever asked first is told that another call took its place
+bool UPurrMatch::ForgetEarly()
+{
+	if (!Early.IsSet())
+	{
+		return false;
+	}
+	const FPurrSessionDone Done = Early->Done;
+	Early.Reset();
+	Done.ExecuteIfBound(Failed(EPurrDisconnectReason::Left, Replaced));
+	return true;
+}
+
+bool UPurrMatch::AskUnder(FAsked Asked)
+{
+	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	const FString Level = LevelNamed(Asked.Level), Named = MoveTemp(Asked.Level);
+	Asked.Level.Reset();
+	if (World && (IsTravelling() || Level == LevelOf(*World))) // That level is here, or on its way
+	{
+		return Ask(Asked);
+	}
+	FString Why;
+	ForgetEarly();
+	TellAwaited(Replaced);
+	if (Level.IsEmpty() || !World)
+	{
+		Why = FString::Printf(TEXT("There is no level named %s with a match to play."), *Named);
+	}
+	else if (!StartLevel(Level, *World, true))
+	{
+		Why = FString::Printf(TEXT("The match of %s couldn't start. The level needs a simulated Actor. The Output Log has any other error."), *Named);
+	}
+	if (!Why.IsEmpty())
+	{
+		UE_LOG(LogPurr, Error, TEXT("%s: %s"), Called(Asked.What), *Why);
+		Asked.Done.ExecuteIfBound(Failed(EPurrDisconnectReason::Failed, Why));
+		return false;
+	}
+	bOtherBuilt = !FPlatformProperties::RequiresCookedData();
+	bFlagsAsked = true; // The game's own code asks instead
+	Levels[0] = Level;
+	LevelNumber = INDEX_NONE; // Unreal has none of the match's
+	Under = EUnder::Asks;
+	// A match that refuses it at once is over before who asked is told, who may ask another
+	const FPurrSessionDone Done = Asked.Done;
+	Asked.Done.BindLambda([&Why](const FPurrSessionResult& Refused) { Why = Refused.Message; });
+	if (!Ask(Asked))
+	{
+		Stop();
+		Done.ExecuteIfBound(Failed(EPurrDisconnectReason::Failed, Why));
+		return false;
+	}
+	Awaited.Last().Value = Done;
+	return true;
 }
 
 bool UPurrMatch::Open(int32 Port)
@@ -1533,6 +1749,36 @@ bool UPurrMatch::Join(const FString& Code)
 bool UPurrMatch::ConnectTo(const FString& Address, int32 Port)
 {
 	return Ask(PURR_UNREAL_CONNECT, Address.TrimStartAndEnd(), Port);
+}
+
+void UPurrMatch::Open(FPurrSessionDone Done, int32 Port)
+{
+	Ask(FAsked{ PURR_UNREAL_OPEN, FString(), Port, MoveTemp(Done) });
+}
+
+void UPurrMatch::Open(const FString& Level, FPurrSessionDone Done, int32 Port)
+{
+	Ask(FAsked{ PURR_UNREAL_OPEN, FString(), Port, MoveTemp(Done), Level });
+}
+
+void UPurrMatch::Join(const FString& Code, FPurrSessionDone Done)
+{
+	Ask(FAsked{ PURR_UNREAL_JOIN, Code.TrimStartAndEnd(), 0, MoveTemp(Done) });
+}
+
+void UPurrMatch::Join(const FString& Code, const FString& Level, FPurrSessionDone Done)
+{
+	Ask(FAsked{ PURR_UNREAL_JOIN, Code.TrimStartAndEnd(), 0, MoveTemp(Done), Level });
+}
+
+void UPurrMatch::ConnectTo(const FString& Address, int32 Port, FPurrSessionDone Done)
+{
+	Ask(FAsked{ PURR_UNREAL_CONNECT, Address.TrimStartAndEnd(), Port, MoveTemp(Done) });
+}
+
+void UPurrMatch::ConnectTo(const FString& Address, int32 Port, const FString& Level, FPurrSessionDone Done)
+{
+	Ask(FAsked{ PURR_UNREAL_CONNECT, Address.TrimStartAndEnd(), Port, MoveTemp(Done), Level });
 }
 
 bool UPurrMatch::Leave()

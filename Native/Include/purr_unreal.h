@@ -13,9 +13,9 @@ extern "C" {
 
 // The table below as it's written by hand: one more whenever that changes. What tools/embed_api.mjs writes of it changes
 // with the embed's own number, so the whole's version has both
-#define PURR_UNREAL_TABLE 28u
+#define PURR_UNREAL_TABLE 29u
 // <embed_api version>
-#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 64u)
+#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 65u)
 // </embed_api>
 
 typedef struct purr_unreal_match purr_unreal_match;
@@ -33,7 +33,7 @@ enum {
 
 typedef struct purr_unreal_status {
     uint32_t state, reason, player, ping_ms, verified_tick, predicted_tick, again_ticks, resyncs;
-    uint32_t disconnects; // Matches left, lost or never joined, counted: `disconnected` tells each, `reason` the last one's
+    uint32_t disconnects; // Matches left, lost or never joined, counted: `session_next` tells each, `reason` the last one's
     uint8_t server, open, quit, in_match;
     uint8_t consensus; // 1 while a Consensus room opens, 2 in one, whose match has no host among its players
     // The next frame or request starts a match, which `opening` can say more of first: 1 for one of its own, 2 for the one
@@ -201,6 +201,23 @@ typedef enum purr_unreal_ask {
     PURR_UNREAL_START, // One of this machine's own, as the first was
 } purr_unreal_ask;
 
+// What became of this machine's session, as purr/embed.h has each (purr_embed_session_kind)
+typedef enum purr_unreal_session_kind {
+    PURR_UNREAL_CONNECTED = 1, // `number`: this machine's player
+    PURR_UNREAL_DISCONNECTED,  // `number`: why, in EPurrDisconnectReason's, and `text` what was said with it
+    PURR_UNREAL_ROOM,          // `text`: what others join the match by, "" for no more
+    PURR_UNREAL_JOINED,        // `number`: another player
+    PURR_UNREAL_LEFT,
+    PURR_UNREAL_HOST,          // `number`: 1 where this machine runs the match now
+    PURR_UNREAL_ASKED,         // The `request` of that number is over: `ok` and `room`, or why not, as for DISCONNECTED
+} purr_unreal_session_kind;
+
+typedef struct purr_unreal_session {
+    uint32_t kind, number, request;
+    uint8_t ok, purr_pad[3];
+    char room[64], text[256];
+} purr_unreal_session;
+
 typedef struct purr_unreal_api {
     uint32_t version; // PURR_UNREAL_VERSION
 
@@ -219,18 +236,17 @@ typedef struct purr_unreal_api {
     bool (*frame)(purr_unreal_match *match, float seconds, float width, float height, const purr_unreal_input *input);
     // What the game's own Session calls do. `text`: a room's code to join, or an address to connect to (`<address>/0` has
     // a dedicated server make a match, `<address>/<id>` joins one). Who's kicked or banned reads
-    // it. `number`: the port to open on or connect to, 0 for the default, or the player to kick, ban or let in again. False
-    // where it does nothing, which `refused` and `log` say. Whether it worked comes later, in the status
-    bool (*request)(purr_unreal_match *match, purr_unreal_ask ask, const char *text, uint32_t number);
+    // it. `number`: the port to open on or connect to, 0 for the default, or the player to kick, ban or let in again. 0
+    // where it does nothing, which `refused` and `log` say, else the number `session_next` says how it went by
+    uint32_t (*request)(purr_unreal_match *match, purr_unreal_ask ask, const char *text, uint32_t number);
     const char *(*last_error)(const purr_unreal_match *match);
     void (*status)(const purr_unreal_match *match, purr_unreal_status *out);
     void (*log)(purr_unreal_match *match, purr_unreal_said said, void *user);
     // Why the last `request`, `command`, `opening`, `set_input`, `local` or `change` did nothing, "" where it was taken:
     // purr/embed.h's purr_embed_refused. Until the next of those
     const char *(*refused)(const purr_unreal_match *match);
-    // The next match this machine left, was sent out of or failed to join, the first first: why, in EPurrDisconnectReason's
-    // number, and what was said with it. NULL for no more. Until the next
-    const char *(*disconnected)(purr_unreal_match *match, uint32_t *reason);
+    // The next thing that became of the session, in order. False for no more
+    bool (*session_next)(purr_unreal_match *match, purr_unreal_session *out);
     const char *(*words)(purr_unreal_match *match, purr_unreal_words kind); // "" for nothing to say. Until the next
     // The players in the match the last frame showed, by number, the lowest first: how many, and the first `room` of them
     uint32_t (*players)(purr_unreal_match *match, uint32_t *numbers, uint32_t room);
@@ -298,6 +314,7 @@ typedef struct purr_unreal_api {
     // purr/embed.h's calls that take and give plain values, passed on as they are: what each does is said there
     // <embed_api fields>
     void (*player_camera)(purr_unreal_match *match, double x, double y, double z, double pitch, double yaw, double roll, float field_of_view, float aspect, float near_clip, float far_clip, float half_height, bool orthographic);
+    uint32_t (*player_at)(purr_unreal_match *match, uint32_t place);
     void (*keep)(purr_unreal_match *match, float seconds);
     bool (*pause)(purr_unreal_match *match, bool paused);
     bool (*step)(purr_unreal_match *match);

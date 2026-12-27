@@ -136,9 +136,9 @@ Make a **Widget Blueprint** named `WBP_Menu`, with two Buttons, an Editable Text
 from the level's Blueprint (**Create Widget**, **Add to Viewport**, and **Set Show Mouse Cursor** on the Player Controller).
 In its graph, get the game instance's **Purr Match** subsystem:
 
-- **Host**'s On Clicked calls **Open**.
-- **Join**'s On Clicked calls **Join**, with the box's text as its **Code**.
-- **Event Tick** sets the Text to **Get Room**: the room's code, empty until the room is open.
+- **Host**'s On Clicked calls **Open Match**. From its **On Opened**, set the Text to **Room**, the room's code.
+- **Join**'s On Clicked calls **Join Match**, with the box's text as its **Code**.
+- From **On Failed** of both, set the Text to **Message**: why it didn't work.
 
 In C++ they are the same calls, from a widget or any other code of yours:
 
@@ -146,10 +146,11 @@ In C++ they are the same calls, from a widget or any other code of yours:
 UPurrMatch* Match = GetGameInstance()->GetSubsystem<UPurrMatch>(); // #include "PurrMatch.h"
 Match->Open();                                                     // the Host button: opens a room on PurrNet's relay
 Match->Join(Code->GetText().ToString());                           // the Join button: with the code the host's screen shows
-Line->SetText(FText::FromString(Match->GetRoom()));                // each frame
+Line->SetText(FText::FromString(Match->GetRoom()));                // each frame: empty until the room is open
 ```
 
-It isn't simulated code, so it isn't part of the match: it runs on this machine alone.
+To know how a join went in C++ too, give it a callback: [Know how a join went](network.md#know-how-a-join-went). A menu isn't
+simulated code, so it isn't part of the match: it runs on this machine alone.
 
 1. Press Play once, so the match of this level is built. Stop.
 2. Beside the Play button, open the menu and pick **Standalone Game** twice. Two windows open, each playing its own match.

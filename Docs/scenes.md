@@ -8,8 +8,8 @@ simulated objects are the match's, placed as the scene places them, with the val
 - **The level you press Play in** starts the match: its simulated Actors are the match's, and so is its plain collision
   (static meshes, brushes, a Landscape), which needs no class of yours. Press Play in any level that has a simulated Actor.
 - **A packaged game** starts it in the level it opens. A level with no simulated Actor (a menu) starts none: the match
-  starts as the menu opens a level that has some. To play with others from a menu, call `Open()` or `Join(Code)` of
-  `UPurrMatch`, then open the level: the match starts there, in that room (see [Playing over a network](network.md)).
+  starts as the menu opens a level that has some. To play with others, see
+  [A menu before the match](#a-menu-before-the-match).
 - **A level simulated code opens** (`UGameplayStatics::OpenLevel`) is the match's: opened on every machine at one tick, and
   the match goes on ([Restarting, the next level, and scenes beside each other](scene-loads.md)).
 - **What simulated code spawns** (a `TSubclassOf` set in Details) is read too: a Blueprint's values are its Details, and
@@ -18,6 +18,54 @@ simulated objects are the match's, placed as the scene places them, with the val
   you play. Simulated Actors in it are always loaded (**Is Spatially Loaded** is off), and one on a Data Layer that isn't
   activated as the level opens is left out, which a warning says: spawn that one with `Match::Spawn` instead.
 - **Level Instances** hold simulated Actors as any level does, and one level shown twice has two of each.
+
+## A menu before the match
+
+A game can open in a menu, a level with no simulated Actor. Open a level from it as in any Unreal game, and the match
+starts with that level by itself. To play with others, name the level as you open or join a match:
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
+#include "Components/TextBlock.h"
+#include "Kismet/GameplayStatics.h"
+#include "PurrMatch.h"
+#include "TitleWidget.generated.h"
+
+UCLASS()
+class UTitleWidget : public UUserWidget
+{
+	GENERATED_BODY()
+
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UTextBlock> Line;
+
+	UPurrMatch* Match() const { return GetGameInstance()->GetSubsystem<UPurrMatch>(); }
+
+	FPurrSessionDone Say()
+	{
+		return FPurrSessionDone::CreateWeakLambda(this, [this](const FPurrSessionResult& Result)
+		{
+			if (!Result.bOk) Line->SetText(FText::FromString(Result.Message));
+		});
+	}
+
+public:
+	UFUNCTION(BlueprintCallable) void Play() { UGameplayStatics::OpenLevel(this, TEXT("Race")); }       // a match of this machine's own
+	UFUNCTION(BlueprintCallable) void Host() { Match()->Open(TEXT("Race"), Say()); }                    // others can join
+	UFUNCTION(BlueprintCallable) void Join(const FString& Code) { Match()->Join(Code, TEXT("Race"), Say()); }    // the host's match
+};
+```
+
+In Blueprint, set the **Level** pin of **Join Match**, **Open Match** or **Connect To Match**.
+
+- **The menu stays until this machine is in the match.** Then the level opens. If it fails, the player is still in the menu,
+  and `Message` says why ([Know how a join went](network.md#know-how-a-join-went)).
+- **Without a level**, open it yourself on the next line: `Match()->Join(Code)`, then `UGameplayStatics::OpenLevel(this,
+  TEXT("Race"))`. The call waits for the level, and the match starts there, already joined. If joining fails, the player is in
+  the level by then. `Leave` takes the call back.
+- **To go back to the menu**, leave the match, then open it: `Match()->Leave()`, then `OpenLevel`.
 
 ## Starting over
 
