@@ -36,22 +36,25 @@ class ULobbyWidget : public UUserWidget
 
 	UPurrMatch* Match() const { return GetGameInstance()->GetSubsystem<UPurrMatch>(); }
 
+	virtual void NativeConstruct() override
+	{
+		Super::NativeConstruct();
+		Match()->OnRoomChanged.AddUniqueDynamic(this, &ULobbyWidget::Show);
+		Show(Match()->GetRoom());    // it may be in a room already
+	}
+
+	UFUNCTION() void Show(const FString& Code) { Room->SetText(FText::FromString(Code)); }    // what others join with
+
 public:
 	UFUNCTION(BlueprintCallable) void Host() { Match()->Open(); }                                // others can join, by the room code shown below
 	UFUNCTION(BlueprintCallable) void JoinRoom(const FString& Code) { Match()->Join(Code); }     // join the match with that code
 	UFUNCTION(BlueprintCallable) void Direct(const FString& Address) { Match()->ConnectTo(Address); }    // join a machine at that address, like "192.168.1.20"
 	UFUNCTION(BlueprintCallable) void Leave() { Match()->Leave(); }                              // leave it
 	UFUNCTION(BlueprintCallable) void Alone() { Match()->Start(FString()); }                     // a match of this machine's own again, as Play starts one
-
-	virtual void NativeTick(const FGeometry& Geometry, float DeltaTime) override
-	{
-		Super::NativeTick(Geometry, DeltaTime);
-		Room->SetText(FText::FromString(Match()->GetRoom()));    // what others join with
-	}
 };
 ```
 
-The room is empty until the match is open: show it every frame, not on the line after the call. Or await the call, below.
+The room is empty until the match is open: show it as it changes, not on the line after the call. Or await the call, below.
 
 A C++ widget needs Unreal's UI module: add `PublicDependencyModuleNames.Add("UMG");` to your game module's `Build.cs`.
 
@@ -214,14 +217,8 @@ Call `Match->Open()` to open a room on PurrNet's relay.
 
 A player anywhere can join with the room code. Nobody needs to forward a port.
 
-Until you link your PurrNet project, Player Hosted rooms are on PurrNet's shared test relay, which is not for a released
-game.
-
-1. Make a free project on [purrnet.dev](https://purrnet.dev) and paste its key in **Project Settings > Plugins > PurrNet
-   Cheetah > Project Key**.
-2. Extract [the PurrNet plugin's zip](https://github.com/PurrNet/Cheetah/releases/latest/download/purrnet-unreal-plugin.zip)
-   into `Plugins`, beside `Plugins/Purr`, and open the editor again.
-3. Sign in under **Tools > PurrNet > PurrNet Packages**. Packaging then registers each build with your project.
+Until you [link your PurrNet project](link-project.md), Player Hosted rooms are on PurrNet's shared test relay, which is
+not for a released game.
 
 `Open()` also listens on port 7777: a machine on the same network, or a player on this one, joins it directly with
 `ConnectTo(TEXT("192.168.1.20"))` (`TEXT("127.0.0.1")`), with no relay between them.

@@ -164,7 +164,7 @@ need the same build of the game. A Join from another is refused with a sentence 
 game opens that one. Then package the game (**Platforms > Windows > Package Project**), zip the folder and send it: everybody
 needs that same build. To try it with no account, set **Project Settings > Plugins > PurrNet Cheetah > Hosting Mode** to **Player
 Hosted** before you package. Rooms that nobody hosts need a free PurrNet project in a packaged game:
-[Where a match is played](network.md#rooms-on-purrnets-relay) has the steps.
+[Link your PurrNet project](link-project.md) has the steps.
 
 ## Before you write more
 
