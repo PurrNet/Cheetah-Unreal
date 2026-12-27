@@ -1,10 +1,21 @@
-// The graphs this machine runs, and not the match: Event Tick, Begin Play, a Local event, a Custom Event no simulated graph
-// calls. What one sets of the match's is undone by the next frame, so purr refuses it as it does in a C++ Tick
+// The graphs this machine runs, and not the match: Event Tick, Begin Play, a Local event, and a function or a Custom Event
+// that one of those calls and no simulated graph does. One that nothing calls is said nothing of. What one sets of the match's is undone by the next frame, so purr refuses it as it does in a C++ Tick
 // (check_shown, compiler/unreal/lower.c). Each such node is a line of PurrEventGraph, a method of the written class's that
 // only says what the node touches, and what purr refuses of it is said here in a graph's words.
+//
+// A Blueprint that isn't simulated is this machine's whole: a widget, a Player Controller, a level's. Those that name a
+// simulated class are read the same, into one class that isn't simulated (Plain), as purr reads a C++ widget
+// (check_outsides). Where this machine's graph calls a function that no simulated graph does, what the function changes is
+// said of the call: the function is right, and who calls it isn't.
 
 #include "PurrGraphShown.h"
 
+#include "Algo/AnyOf.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "AssetRegistry/IAssetRegistry.h"
+#include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SphereComponent.h"
 #include "Components/TimelineComponent.h"
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
@@ -17,7 +28,10 @@
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_GetArrayItem.h"
 #include "K2Node_MacroInstance.h"
+#include "K2Node_CustomEvent.h"
+#include "K2Node_MatchCommand.h"
 #include "K2Node_MatchEvent.h"
+#include "K2Node_MatchViewCall.h"
 #include "K2Node_Self.h"
 #include "K2Node_Timeline.h"
 #include "K2Node_Variable.h"
@@ -35,6 +49,7 @@
 #include "PurrNames.h"
 #include "PurrWheel.h"
 #include "Simulated.h"
+#include "UObject/UObjectIterator.h"
 
 using S = UEdGraphSchema_K2;
 
@@ -50,6 +65,106 @@ namespace
 		return Class->IsChildOf(UPurrBodyComponent::StaticClass()) || Class->IsChildOf(UPurrWheelComponent::StaticClass()) || Class->IsChildOf(UPurrAnimatorComponent::StaticClass())
 			|| Class->IsChildOf(UPhysicsConstraintComponent::StaticClass());
 	}
+
+	// Whether this machine's code is in it, and no simulated code: not the engine's own, and not a tool of the editor's
+	bool IsPlain(const UBlueprint* Blueprint)
+	{
+		const UClass* Class = Blueprint->GeneratedClass;
+		return Class && Blueprint->Status != BS_Error && (Blueprint->BlueprintType == BPTYPE_Normal || Blueprint->BlueprintType == BPTYPE_LevelScript) && !Purr::IsSimulated(Class)
+			&& !Purr::IsAsset(Class) && !Class->IsEditorOnly() && Blueprint->GetClass()->GetOutermost()->GetFName() != TEXT("/Script/Blutility") && !Blueprint->HasAnyFlags(RF_Transient)
+			&& Blueprint->GetOutermost() != GetTransientPackage() && !Blueprint->GetPathName().StartsWith(TEXT("/Engine/"));
+	}
+}
+
+// Where each graph of a Blueprint that isn't simulated begins, of those that name a class of the match's
+void FPurrShownGraphs::AddPlain()
+{
+	TSet<FName> Named; // The packages of the match's classes that the project wrote
+	for (const TPair<const UClass*, FPurrBlueprints::FWritten>& Class : Owner.Classes)
+	{
+		Named.Add(Class.Key->GetOutermost()->GetFName());
+	}
+	for (TObjectIterator<UClass> It; It; ++It)
+	{
+		if (It->HasAnyClassFlags(CLASS_Native) && Purr::IsSimulated(*It) && It->GetOutermost() != ASimulatedActor::StaticClass()->GetOutermost())
+		{
+			Named.Add(It->GetOutermost()->GetFName());
+		}
+	}
+	if (Named.IsEmpty())
+	{
+		return;
+	}
+	IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+	if (Registry.IsSearchAllAssets())
+	{
+		Registry.WaitForCompletion();
+	}
+	else
+	{
+		Registry.SearchAllAssets(true); // A commandlet hasn't asked for them
+	}
+	TSet<FName> Names;
+	for (const FName One : Named)
+	{
+		TArray<FName> Its;
+		Registry.GetReferencers(One, Its);
+		Names.Append(Its);
+	}
+	for (const FName One : Names)
+	{
+		TArray<FAssetData> Assets;
+		if (!One.ToString().StartsWith(TEXT("/Script/")) && !Named.Contains(One))
+		{
+			Registry.GetAssetsByPackageName(One, Assets);
+		}
+		for (const FAssetData& Asset : Assets)
+		{
+			const UClass* Kind = Asset.GetClass();
+			if (Kind && Kind->IsChildOf(UBlueprint::StaticClass()))
+			{
+				Asset.GetAsset(); // Found below, with those that aren't saved
+			}
+		}
+	}
+	TArray<UBlueprint*> All;
+	for (TObjectIterator<UBlueprint> It; It; ++It)
+	{
+		if (IsPlain(*It))
+		{
+			All.Add(*It);
+		}
+	}
+	All.Sort([](const UBlueprint& A, const UBlueprint& B) { return A.GetPathName() < B.GetPathName(); }); // So nothing is built again for their order
+	for (const UBlueprint* Blueprint : All)
+	{
+		TArray<const UEdGraph*> Graphs;
+		Graphs.Append(Blueprint->UbergraphPages);
+		Graphs.Append(Blueprint->FunctionGraphs);
+		for (const FBPInterfaceDescription& Face : Blueprint->ImplementedInterfaces)
+		{
+			Graphs.Append(Face.Graphs);
+		}
+		for (const UEdGraph* Graph : Graphs)
+		{
+			if (Graph->GetFName() == S::FN_UserConstructionScript) // Which the editor runs, before there's a match
+			{
+				continue;
+			}
+			for (const UEdGraphNode* Node : Graph->Nodes)
+			{
+				// What nothing runs has no wire out: an event, a key, a function's entry
+				auto Is = [Node](EEdGraphPinDirection Way) { return Algo::AnyOf(Node->Pins, [Way](const UEdGraphPin* Pin) { return Pin->Direction == Way && FPurrGraphWriter::IsExec(Pin) && (Way == EGPD_Input || Pin->LinkedTo.Num()); }); };
+				if (Node->IsNodeEnabled() && !Is(EGPD_Input) && Is(EGPD_Output))
+				{
+					FPlace From = { Blueprint->GeneratedClass, Node, Node->IsA<UK2Node_FunctionEntry>() ? Graph->GetName() : TitleOf(Node) };
+					From.Event = Blueprint->GetName() + TEXT("'s ") + From.Event;
+					From.bPlain = true;
+					Left.Add(From);
+				}
+			}
+		}
+	}
 }
 
 void FPurrShownGraphs::Write()
@@ -63,7 +178,8 @@ void FPurrShownGraphs::Write()
 			for (const UEdGraphNode* Node : Graph->Nodes)
 			{
 				const UK2Node_Event* Event = Cast<UK2Node_Event>(Node);
-				if ((Event || Node->IsA<UK2Node_MatchEvent>()) && Node->IsNodeEnabled() && Owner.WhoRuns(Class, Node) == FPurrBlueprints::ERuns::Machine)
+				const bool bCalled = Node->IsA<UK2Node_CustomEvent>() && !UK2Node_MatchCommand::Of(Event) && !UK2Node_MatchViewCall::Of(Event); // It runs where it's called
+				if ((Event || Node->IsA<UK2Node_MatchEvent>()) && !bCalled && Node->IsNodeEnabled() && Owner.WhoRuns(Class, Node) == FPurrBlueprints::ERuns::Machine)
 				{
 					Left.Add({ Class, Node, TitleOf(Node), Event && Event->GetFunctionName() == TEXT("ReceiveBeginPlay") });
 				}
@@ -80,11 +196,12 @@ void FPurrShownGraphs::Write()
 			}
 		}
 	}
+	AddPlain();
 	while (Left.Num())
 	{
 		At = Left.Pop();
 		bool bHad = false;
-		Seen.Add(At.Node, &bHad);
+		Seen.Add({ At.Node, At.By }, &bHad);
 		if (!bHad)
 		{
 			Go();
@@ -132,7 +249,7 @@ void FPurrShownGraphs::Go()
 		At.Plays = TitleOf(Node);
 	}
 	const UK2Node_ComponentBoundEvent* Bound = Cast<UK2Node_ComponentBoundEvent>(Node);
-	if (Bound && Bound->DelegatePropertyName == GET_MEMBER_NAME_CHECKED(UPhysicsConstraintComponent, OnConstraintBroken))
+	if (Bound && !At.bPlain && Bound->DelegatePropertyName == GET_MEMBER_NAME_CHECKED(UPhysicsConstraintComponent, OnConstraintBroken))
 	{
 		Put(Node, Purr::CodeName(Bound->GetComponentPropertyName().ToString()) + TEXT("->OnConstraintBroken.AddDynamic();"),
 			TEXT("The match holds what this Physics Constraint does, so Unreal's own event of it never comes. Use the Actor's On Constraint Broken (Local) for what this machine shows, or its On Constraint Broken (Simulated) for the match."));
@@ -140,7 +257,10 @@ void FPurrShownGraphs::Go()
 	if (Node->IsNodeEnabled())
 	{
 		Look(Node);
-		Asks(Node);
+		if (!At.bPlain)
+		{
+			Asks(Node);
+		}
 	}
 	for (const UEdGraphPin* Pin : Node->Pins)
 	{
@@ -171,6 +291,10 @@ FString FPurrShownGraphs::Ends(const TCHAR* Do) const
 	{
 		return FString::Printf(TEXT("Untick AutoPlay in %s, and wire On Spawned (Simulated) to its Play."), *At.Plays);
 	}
+	if (At.bPlain)
+	{
+		return FString::Printf(TEXT("%s in its own class, after a Match Command node that follows a Custom Event (a COMMAND in C++), and call that here."), Do);
+	}
 	const FString What = At.Plays.IsEmpty() ? FString(Do) : TEXT("Play ") + At.Plays;
 	return At.bBegins ? FString::Printf(TEXT("%s in On Spawned (Simulated)."), *What)
 		: FString::Printf(TEXT("%s in Simulated Tick or after another simulated event, or after a Match Command node that follows a Custom Event, and call that event here."), *What);
@@ -198,13 +322,23 @@ void FPurrShownGraphs::Asks(const UEdGraphNode* From)
 // A Timeline of the match's, which this machine's graph would play or change
 void FPurrShownGraphs::Told(const UEdGraphNode* Node, const UTimelineTemplate* Its)
 {
+	if (At.By)
+	{
+		Owner.Fail(At.By, At.ByWhy);
+		return;
+	}
 	const FString Name = Its->GetVariableName().ToString();
 	Owner.Fail(Node, FString::Printf(TEXT("%s is this machine's, and the match plays the Timeline %s: the next frame undoes this. %s"), *At.Event, *Name, *Ends(TEXT("Do this"))));
 }
 
 void FPurrShownGraphs::Put(const UEdGraphNode* Node, const FString& Line, const FString& Why)
 {
-	Lines.FindOrAdd(At.Class).Add({ TEXT("	") + Line, Node, Why });
+	if (At.bPlain)
+	{
+		Plain.Add({ TEXT("	") + Line, Node, Why });
+		return;
+	}
+	Lines.FindOrAdd(At.Class).Add({ TEXT("	") + Line, At.By ? At.By : Node, At.By ? At.ByWhy : Why });
 }
 
 // The object a node is of, as `It1->`, with the local that is before it in Before. False for none of the match's
@@ -213,7 +347,7 @@ bool FPurrShownGraphs::On(const UEdGraphNode* Node, FString& Before, FString& Is
 	const UEdGraphPin* From = FPurrGraphWriter::Past(Node->FindPin(S::PN_Self, EGPD_Input));
 	if (!From || Cast<UK2Node_Self>(From->GetOwningNode()))
 	{
-		return true;
+		return !At.bPlain;
 	}
 	const UClass* Class = Cast<UClass>(From->PinType.PinSubCategoryObject.Get());
 	if (!Class)
@@ -317,7 +451,8 @@ void FPurrShownGraphs::Look(const UEdGraphNode* Node)
 		}
 		UEdGraph* Graph = Macro->GetMacroGraph();
 		const UBlueprint* Of = Graph ? FBlueprintEditorUtils::FindBlueprintForGraph(Graph) : nullptr;
-		if (Of && Purr::IsSimulated(Of->GeneratedClass)) // Only such a one's macros know the match's variables
+		// Only such a one's macros know the match's variables, and those of a Blueprint that isn't simulated its objects
+		if (Of && (Purr::IsSimulated(Of->GeneratedClass) || (At.bPlain && !Of->GetPathName().StartsWith(TEXT("/Engine/")))))
 		{
 			UK2Node_Tunnel* Entry = nullptr;
 			UK2Node_Tunnel* Exit = nullptr;
@@ -380,6 +515,10 @@ void FPurrShownGraphs::Look(const UEdGraphNode* Node)
 		return;
 	}
 	FString Name = Function->GetName();
+	if (At.bPlain && (Of == UGameplayStatics::StaticClass() || FPurrGraphWriter::IsTimer(Function))) // Its own timers, and a menu's levels
+	{
+		return;
+	}
 	if (Of == UGameplayStatics::StaticClass() && (Name.StartsWith(TEXT("OpenLevel")) || Name.StartsWith(TEXT("LoadStreamLevel")) || Name.StartsWith(TEXT("UnloadStreamLevel"))))
 	{
 		const bool bOpens = Name.StartsWith(TEXT("Open"));
@@ -425,6 +564,11 @@ void FPurrShownGraphs::Look(const UEdGraphNode* Node)
 		Put(Node, Before + Is + TEXT("SetCollisionEnabled(ECollisionEnabled::NoCollision);"), FString::Printf(TEXT("%s is this machine's, and what the match meets of this component is the match's: it does nothing here. %s"), *At.Event, *Ends(TEXT("Do this"))));
 		return;
 	}
+	if ((Of == UBoxComponent::StaticClass() || Of == USphereComponent::StaticClass() || Of == UCapsuleComponent::StaticClass()) && Name.StartsWith(TEXT("Set")) && Name != TEXT("SetLineThickness"))
+	{
+		Put(Node, Before + Is + Name + TEXT("();"), FString::Printf(TEXT("%s is this machine's, and how big this component is for what meets it is the match's: it does nothing here. %s"), *At.Event, *Ends(TEXT("Do this"))));
+		return;
+	}
 	if (IsEngines(Of))
 	{
 		if (!Function->HasAnyFunctionFlags(FUNC_BlueprintPure))
@@ -468,7 +612,22 @@ FPurrBlueprints::ERuns FPurrShownGraphs::WhoRuns(const UClass* Class, FName Name
 
 void FPurrShownGraphs::PutCall(const UEdGraphNode* By, const FString& On, FName Name)
 {
-	Put(By, On + Purr::CodeName(Name.ToString()) + TEXT("();"), FString::Printf(TEXT("%s is this machine's, and what %s changes is the match's: the next frame undoes this. %s"), *At.Event, *Name.ToString(), *Ends(TEXT("Call it"))));
+	Put(By, On + Purr::CodeName(Name.ToString()) + TEXT("();"), Undone(Name));
+}
+
+FString FPurrShownGraphs::Undone(FName Name) const
+{
+	return FString::Printf(TEXT("%s is this machine's, and what %s changes is the match's: the next frame undoes this. %s"), *At.Event, *Name.ToString(), *Ends(TEXT("Call it")));
+}
+
+// The body of a simulated class's function that this machine runs: the first call on the way to it is what's wrong with
+// whatever it changes of the match's
+void FPurrShownGraphs::Into(const UClass* Of, const UEdGraphNode* In, FName Name, const UEdGraphNode* By)
+{
+	FPlace To = { Of, In, Name.ToString() };
+	To.By = At.By ? At.By : By;
+	To.ByWhy = At.By ? At.ByWhy : Undone(Name);
+	Left.Add(To);
 }
 
 // An interface's, which any class that has it may answer
@@ -482,7 +641,7 @@ void FPurrShownGraphs::CallsFace(const UClass* Face, FName Name, const UEdGraphN
 		bMatch |= Runs == FPurrBlueprints::ERuns::Match;
 		if (Runs == FPurrBlueprints::ERuns::Machine)
 		{
-			Left.Add({ Class.Key, In, Name.ToString() });
+			Into(Class.Key, In, Name, By);
 		}
 	}
 	if (bMatch)
@@ -509,6 +668,6 @@ void FPurrShownGraphs::Calls(const UClass* Class, FName Name, const FString& On,
 	}
 	else if (Runs == FPurrBlueprints::ERuns::Machine)
 	{
-		Left.Add({ Of, In, Name.ToString() });
+		Into(Of, In, Name, By);
 	}
 }

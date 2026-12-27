@@ -3,8 +3,11 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "AnimationRuntime.h"
+#include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
@@ -21,6 +24,7 @@
 #include "PreviewScene.h"
 #include "PurrAnimBake.h"
 #include "PurrBody.h"
+#include "PurrCar.h"
 #include "PurrCharacterMovement.h"
 #include "PurrGround.h"
 #include "PurrJoints.h"
@@ -451,6 +455,71 @@ void FPurrBodies::Put(const TArray<FShape>& Shapes, TArray<FString>& Out)
 	}
 }
 
+const TCHAR* FPurrBodies::TypeOf(const UClass* Class)
+{
+	return !Class ? TEXT("UPrimitiveComponent") : Class->IsChildOf(UBoxComponent::StaticClass()) ? TEXT("UBoxComponent") : Class->IsChildOf(USphereComponent::StaticClass()) ? TEXT("USphereComponent")
+		: Class->IsChildOf(UCapsuleComponent::StaticClass()) ? TEXT("UCapsuleComponent") : TEXT("UPrimitiveComponent");
+}
+
+// The collision components attached to one, all the way down
+static TArray<const UPrimitiveComponent*> Under(const UPrimitiveComponent* One)
+{
+	TArray<USceneComponent*> Below;
+	One->GetChildrenComponents(true, Below);
+	TArray<const UPrimitiveComponent*> Its;
+	for (const USceneComponent* Child : Below)
+	{
+		const UPrimitiveComponent* Is = Cast<UPrimitiveComponent>(Child);
+		// A pose moves a Skeletal Mesh's, and its suspension a wheel's
+		if (Is && Is->GetOwner() == One->GetOwner() && !Is->IsA<USkeletalMeshComponent>() && !WheelOver(Is)) Its.Add(Is);
+	}
+	return Its;
+}
+
+void FPurrBodies::NameUnder()
+{
+	Carried.Reset();
+	if (!bSizes)
+	{
+		return;
+	}
+	for (const UPrimitiveComponent* One : Named.Array())
+	{
+		for (const UPrimitiveComponent* Child : Under(One))
+		{
+			if (Child->GetCollisionEnabled() != ECollisionEnabled::NoCollision && !Named.Contains(Child))
+			{
+				Named.Add(Child);
+				Carried.Add(Child);
+			}
+		}
+	}
+}
+
+// What the match has of a component's size and place, and what its shapes are made with (UnrealSized)
+static FString SizedBy(const UPrimitiveComponent* One, const TSet<const UPrimitiveComponent*>& Named, FString& Fields)
+{
+	const UBoxComponent* Box = Cast<UBoxComponent>(One);
+	const USphereComponent* Ball = Cast<USphereComponent>(One);
+	const UCapsuleComponent* Pill = Cast<UCapsuleComponent>(One);
+	const FVector Size = Box ? Box->GetUnscaledBoxExtent() : Ball ? FVector(Ball->GetUnscaledSphereRadius(), 0, 0) : Pill ? FVector(Pill->GetUnscaledCapsuleRadius(), 0, Pill->GetUnscaledCapsuleHalfHeight()) : FVector::ZeroVector;
+	Fields = FString::Printf(TEXT(", Size = %s, At = %s"), *Vector(Size), *Vector(One->GetRelativeLocation()));
+	if (One->IsA<USkeletalMeshComponent>())
+	{
+		return FString();
+	}
+	const AActor* Actor = One->GetOwner();
+	const USceneComponent* On = One->GetAttachParent();
+	const FTransform Above = On ? On->GetSocketTransform(One->GetAttachSocketName()) : FTransform::Identity;
+	FString Below;
+	for (const UPrimitiveComponent* Child : Under(One))
+	{
+		if (Named.Contains(Child)) Below += FString::Printf(TEXT("%s%llu"), Below.IsEmpty() ? TEXT("") : TEXT(", "), Purr::ComponentKey(*Child));
+	}
+	return FString::Printf(TEXT(" UnrealSized { kind = %d, grown = %s, scale = %s, at = %s, above = %s, turned = %s, root = %s, under = [%s] };"), Box ? 1 : Ball ? 2 : Pill ? 3 : 0, *Vector(One->GetComponentScale()),
+		*Vector(Actor->GetActorScale3D()), *Vector(One->GetRelativeLocation()), *Vector(Above.GetScale3D()), *Turn(Actor->GetActorQuat().Inverse() * Above.GetRotation()), Said(One == Actor->GetRootComponent()), *Below);
+}
+
 void FPurrBodies::Switches(const AActor* Actor, TArray<FChild>& Out) const
 {
 	TInlineComponentArray<UPrimitiveComponent*> Its(Actor);
@@ -460,7 +529,7 @@ void FPurrBodies::Switches(const AActor* Actor, TArray<FChild>& Out) const
 	{
 		if (WheelOver(Its[i]))
 		{
-			UE_LOG(LogPurr, Error, TEXT("Simulated code turns the collision of %s's %s off and on, and it goes up and down with a wheel, which meets the ground by itself: the match has none of it. Attach it to the Actor's root, or have the code call SetWheelEnabled(false) on the wheel."),
+			UE_LOG(LogPurr, Error, TEXT("Simulated code names the collision of %s's %s, to turn it off and on or to size it, and it goes up and down with a wheel, which meets the ground by itself: the match has none of it. Attach it to the Actor's root, or have the code call SetWheelEnabled(false) on the wheel."),
 				*Actor->GetActorNameOrLabel(), *Its[i]->GetName());
 			continue;
 		}
@@ -468,7 +537,10 @@ void FPurrBodies::Switches(const AActor* Actor, TArray<FChild>& Out) const
 		FChild One;
 		One.Is = Its[i];
 		One.Name = FString::Printf(TEXT("PurrShape%d"), i);
-		One.Text = FString::Printf(TEXT("entity %s { UPrimitiveComponent { Which = %llu, Enabled = %d }; }"), *One.Name, Purr::ComponentKey(*Its[i]), int32(CollisionEnabledHasQuery(How)) + int32(CollisionEnabledHasPhysics(How)) * 2);
+		FString Fields;
+		const FString Sized = bSizes ? SizedBy(Its[i], Named, Fields) : FString();
+		One.Text = FString::Printf(TEXT("entity %s { UPrimitiveComponent { Which = %llu, Enabled = %d%s };%s }"), *One.Name, Purr::ComponentKey(*Its[i]), int32(CollisionEnabledHasQuery(How)) + int32(CollisionEnabledHasPhysics(How)) * 2,
+			*Fields, *Sized);
 		Out.Add(One);
 	}
 }
@@ -481,6 +553,11 @@ void FPurrBodies::Roll(const AActor* Actor, bool bBody, int64 Category, TArray<F
 	if (Wheels.Num() && !Actor->FindComponentByClass<UPurrBodyComponent>())
 	{
 		UE_LOG(LogPurr, Error, TEXT("%s has a Purr Wheel, %s, and no Purr Body, so its wheels hold nothing up. Add a Purr Body to the Actor, beside its wheels."), *Actor->GetActorNameOrLabel(), *Wheels[0]->GetName());
+	}
+	const UPurrCarComponent* Car = Actor->FindComponentByClass<UPurrCarComponent>();
+	if (Car && Wheels.IsEmpty())
+	{
+		UE_LOG(LogPurr, Error, TEXT("%s has a Purr Car, %s, and no Purr Wheel, so it has nothing to drive. Add a Purr Wheel to the Actor for each of its wheels, and a Purr Body."), *Actor->GetActorNameOrLabel(), *Car->GetName());
 	}
 	for (const UPurrWheelComponent* Wheel : Wheels)
 	{
@@ -562,9 +639,9 @@ TArray<FString> FPurrBodies::Of(const AActor* Actor, TArray<FChild>& Children)
 			const int32 Had = Found.Num();
 			Shapes(One, One->GetComponentTransform(), In, Found, false);
 			const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(One);
-			if (Named.Contains(One) && Found.Num() == Had && !(Mesh && Mesh->GetStaticMesh())) // Which Shapes said of a mesh
+			if (Named.Contains(One) && !Carried.Contains(One) && Found.Num() == Had && !(Mesh && Mesh->GetStaticMesh())) // Which Shapes said of a mesh
 			{
-				UE_LOG(LogPurr, Warning, TEXT("Simulated code turns the collision of %s's %s off and on, and it has no shape for anything to meet, so that changes nothing. %s"), *Actor->GetActorNameOrLabel(), *One->GetName(),
+				UE_LOG(LogPurr, Warning, TEXT("Simulated code names the collision of %s's %s, to turn it off and on or to size it, and it has no shape for anything to meet, so that changes nothing. %s"), *Actor->GetActorNameOrLabel(), *One->GetName(),
 					One->IsA<USkeletalMeshComponent>() ? TEXT("Give its Skeletal Mesh a Physics Asset with a body on each bone that is to be met.") : Mesh ? TEXT("Give it a Static Mesh with simple collision.") : TEXT("Name a Box, Sphere or Capsule Collision, or a mesh with simple collision."));
 			}
 		}

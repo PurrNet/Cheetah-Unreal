@@ -70,6 +70,9 @@ void UPurrCharacterMovement::Move()
 		bJumps = false;
 		return;
 	}
+	// As UMovementComponent::ConstrainDirectionToPlane, of all that moves it
+	const FVector Across = AcrossPlane();
+	Told = FVector::VectorPlaneProject(Told, Across);
 	const float Length = Told.Size();
 	const FVector Way = Length > 1 ? Told / Length : Told;
 	const FVector Acceleration = Way * MaxAcceleration;
@@ -104,6 +107,7 @@ void UPurrCharacterMovement::Move()
 		Velocity += FloorVelocity;
 		FloorVelocity = FVector(0, 0, 0);
 	}
+	Velocity = FVector::VectorPlaneProject(Velocity, Across);
 	Told = FVector(0, 0, 0);
 	bJumps = false;
 
@@ -113,11 +117,11 @@ void UPurrCharacterMovement::Move()
 	{
 		const FVector Next = NextVelocity(Flat, Acceleration, MaxSpeed, GroundFriction, BrakingDecelerationWalking);
 		// Down as far as a step, so that it keeps to ground that falls away
-		FCapsuleMove Met = Match::MoveCapsule(FVector(Next.X * Delta, Next.Y * Delta, -MaxStepHeight), MaxStepHeight, WalkableFloorAngle);
+		FCapsuleMove Met = Match::MoveCapsule(FVector(Next.X * Delta, Next.Y * Delta, -MaxStepHeight), MaxStepHeight, WalkableFloorAngle, Across);
 		if (!Met.bFloor) // Off a ledge
 		{
 			GetOwner()->SetActorLocation(From);
-			Met = Match::MoveCapsule(FVector(Next.X * Delta, Next.Y * Delta, 0), 0, WalkableFloorAngle);
+			Met = Match::MoveCapsule(FVector(Next.X * Delta, Next.Y * Delta, 0), 0, WalkableFloorAngle, Across);
 			bOnGround = false;
 		}
 		Velocity = Next;
@@ -129,11 +133,11 @@ void UPurrCharacterMovement::Move()
 			// Past what's in the way sideways and over it. What it stands on is still where the last step left it, so going
 			// down with it isn't asked of the collision
 			// Under a time scale a floor goes its whole way in the ticks with the physics step, and keeps its speed between them
-			const FVector Rides = Purr::FloorMotion(bEnablePhysicsInteraction ? Mass * StandingDownwardForceScale : 0.0f);
+			const FVector Rides = FVector::VectorPlaneProject(Purr::FloorMotion(bEnablePhysicsInteraction ? Mass * StandingDownwardForceScale : 0.0f), Across);
 			if (Purr::StepsNow()) FloorVelocity = Rides / Match::FixedDeltaTime();
 			if (!Rides.IsZero())
 			{
-				Match::MoveCapsule(FVector(Rides.X, Rides.Y, FMath::Max(Rides.Z, 0.0f)), 0, WalkableFloorAngle);
+				Match::MoveCapsule(FVector(Rides.X, Rides.Y, FMath::Max(Rides.Z, 0.0f)), 0, WalkableFloorAngle, Across);
 				if (Rides.Z < 0) GetOwner()->AddActorWorldOffset(FVector(0, 0, Rides.Z));
 			}
 		}
@@ -142,7 +146,7 @@ void UPurrCharacterMovement::Move()
 	{
 		const FVector Next = NextVelocity(Flat, Acceleration * AirControl, MaxSpeed, FallingLateralFriction, BrakingDecelerationFalling);
 		const float Fall = FMath::Max(Velocity.Z + Match::GravityZ() * GravityScale * Delta, -4000.0f);
-		const FCapsuleMove Met = Match::MoveCapsule(FVector(Next.X * Delta, Next.Y * Delta, (Velocity.Z + Fall) * 0.5f * Delta), 0, WalkableFloorAngle);
+		const FCapsuleMove Met = Match::MoveCapsule(FVector(Next.X * Delta, Next.Y * Delta, (Velocity.Z + Fall) * 0.5f * Delta), 0, WalkableFloorAngle, Across);
 		const FVector Went = (GetOwner()->GetActorLocation() - From) / Delta;
 		Push(Met.bSimulatingPhysics, Next);
 		Velocity = Met.bSide ? FVector(Went.X, Went.Y, Fall) : FVector(Next.X, Next.Y, Fall);
@@ -152,7 +156,7 @@ void UPurrCharacterMovement::Move()
 			bOnGround = true;
 			JumpCurrentCount = 0;
 			JumpHoldTime = -1;
-			FloorVelocity = Match::FloorMotion() / Match::FixedDeltaTime();
+			FloorVelocity = FVector::VectorPlaneProject(Match::FloorMotion(), Across) / Match::FixedDeltaTime();
 			Velocity = FVector(Velocity.X - FloorVelocity.X, Velocity.Y - FloorVelocity.Y, 0);
 			GetOwner()->Send(FLanded{.Speed = -Fall});
 		}

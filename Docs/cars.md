@@ -109,6 +109,54 @@ public:
 
 A torque and an angle stay until the next call. In a Blueprint each is a node.
 
+## Purr Car
+
+`UPurrCarComponent` drives a car for you, by its top speed and how quickly it gets there. Your code gives it the pedals.
+
+1. **Add > Purr Car** to the car's Actor, beside its Purr Body. It finds the car's wheels itself.
+2. Set it up in its Details, and give it the pedals each tick. In a Blueprint, drag it into the graph and use its **Set
+   Throttle**, **Set Steer**, **Set Brake** and **Set Handbrake** from Event Simulated Tick. In C++:
+
+```cpp
+UCLASS()
+class ARacer : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UPurrCarComponent> Pedals;   // #include "PurrCar.h"
+
+	ARacer() { Pedals = CreateDefaultSubobject<UPurrCarComponent>(TEXT("Pedals")); }   // and its body and wheels, as above
+
+	SIMULATE(WithOwner) void Drive()
+	{
+		Pedals->Throttle = (Input::IsKeyDown(EKeys::W) ? 1 : 0) - (Input::IsKeyDown(EKeys::S) ? 1 : 0);
+		Pedals->Steer = (Input::IsKeyDown(EKeys::D) ? 1 : 0) - (Input::IsKeyDown(EKeys::A) ? 1 : 0);
+		Pedals->bHandbrake = Input::IsKeyDown(EKeys::SpaceBar);
+	}
+};
+```
+
+| Pedal | |
+|---|---|
+| Throttle | -1 to 1. Below 0 it brakes while the car still goes forward, and then goes backwards |
+| Steer | -1 to 1. Above 0 is to the right |
+| Brake | 0 to 1 |
+| Handbrake | Locks the rear wheels, so the tail slides out |
+
+| Setting | |
+|---|---|
+| Drive | which wheels the engine turns: Rear, Front or All |
+| Top Speed, Reverse Speed | in centimeters a second: 4000 is 144 km/h |
+| Acceleration, Brake Force | in centimeters a second, each second. The tires still have to hold |
+| Steer Angle, Steer Angle At Top Speed | how far the front wheels turn standing, and at top speed, in degrees |
+| Steer Speed | how quickly they turn there, in degrees a second |
+| Anti Roll | how much the car resists leaning in a turn. 0 leaves it to the springs |
+| Downforce | what presses the car onto the road at top speed: 1 is its own weight again |
+
+- A pedal stays where it was until your code moves it.
+- `Speed` is how fast the car goes forward, below 0 backwards. Read it anywhere, for a dashboard or a sound.
+- Leave the wheels' drive torque, brake torque and steer angle alone: the Purr Car sets them every tick.
+
 ## What the wheel stands on
 
 `IsGrounded()` says whether the wheel is on the ground, `GetGroundActor()` on what, `GetGroundForce()` how hard it presses, in
@@ -155,7 +203,8 @@ void UDashboard::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 | `SetThrottleInput`, `SetRelativeLocation` of a wheel (PUE0007) | The message names what to write: `SetDriveTorque`, `SetRestLocation` |
 | `SIMULATE` or `ON` in a class of your own derived from the wheel (PUE0003) | Write it in the car's class |
 
-In the Output Log as the level is built: a wheel whose Actor has no Purr Body, and one attached under another wheel.
+In the Output Log as the level is built: a wheel whose Actor has no Purr Body, one attached under another wheel, and a Purr
+Car whose Actor has no Purr Wheel.
 
 ## Good to know
 

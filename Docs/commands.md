@@ -202,4 +202,7 @@ so a delayed click from a previous round can't match a new one.
 
 - A `COMMAND()` with neither `WithSender` nor `WithOwnership` (PUE0003).
 - A write of a match field in `Tick` or an `ON(..., Local)` method (PUE0006): send a command.
+- A Blueprint that isn't simulated, such as a widget, a Player Controller or a level's, that sets a simulated class's
+  variable or calls a function of its that changes the match (PUE0006, on the node). In the simulated Blueprint, put a
+  Match Command node after a Custom Event, and call that event.
 - Unreal's own `UFUNCTION(Server, Reliable)` on a simulated class: write a `COMMAND`.

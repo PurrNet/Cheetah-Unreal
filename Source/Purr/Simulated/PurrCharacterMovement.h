@@ -74,6 +74,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rotation", meta = (ClampMin = 0))
 	float RotationRate = 360;
 
+	/** For a side scroller: it never leaves its plane, whatever it's told, meets or stands on. Place it in the plane. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Planar Movement")
+	bool bConstrainToPlane = false;
+	/** The way its plane faces: (0, 1, 0) is the XZ plane, Paper2D's, and (1, 0, 0) the YZ plane. Its Z is passed by, as the
+	 * ground holds what walks on it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Planar Movement", meta = (EditCondition = "bConstrainToPlane"))
+	FVector PlaneConstraintNormal = FVector(0, 1, 0);
+
 	/** Pushes the bodies of the match it walks into, and presses down on the one it stands on. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Physics Interaction")
 	bool bEnablePhysicsInteraction = true;
@@ -140,6 +148,9 @@ protected:
 	virtual FVector NextVelocity(FVector Now, FVector Acceleration, float MaxSpeed, float Friction, float Braking) const;
 
 	void Push(bool bBody, FVector Speed);
+
+	/** The normal of the plane it's held to, or zero. */
+	FVector AcrossPlane() const { return bConstrainToPlane ? FVector(PlaneConstraintNormal.X, PlaneConstraintNormal.Y, 0).GetSafeNormal() : FVector(0, 0, 0); }
 
 	UPROPERTY()
 	FVector Told = FVector(0, 0, 0);

@@ -370,6 +370,41 @@ Body's **Mass** if the Actor should keep its mass. For the whole Actor at once, 
 A component your code names is kept apart, which costs a little at every tick. One no code names costs nothing more. What
 a component meets stays the Actor's: `Body->SetCollisionResponseToChannel`.
 
+## A collider's size
+
+Your code resizes a collision component as in Unreal, `SetBoxExtent`, `SetSphereRadius`, `SetCapsuleSize`,
+`SetCapsuleRadius` and `SetCapsuleHalfHeight`, and moves it on its Actor with `SetRelativeLocation` and
+`AddRelativeLocation`. The getters read them back, scaled and unscaled. What it touches follows from the next step.
+
+```cpp
+#include "Components/CapsuleComponent.h"
+
+UCLASS()
+class ACroucher : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UCapsuleComponent> Pill;   // attached to the Actor's root
+	UPROPERTY() bool bCrouched = false;
+
+	COMMAND(WithOwnership) void Crouch(bool bDown)
+	{
+		if (bDown == bCrouched) return;
+		bCrouched = bDown;
+		Pill->SetCapsuleHalfHeight(bDown ? 45.f : 90.f);
+		Pill->AddRelativeLocation(FVector(0, 0, bDown ? -45 : 45));   // the feet stay where they are
+	}
+};
+```
+
+In a Blueprint: drag the component into **Simulated Tick**'s graph and use its **Set Box Extent**, **Set Sphere Radius**,
+**Set Capsule Size**, **Set Relative Location** and the others.
+
+The Actor's scale sizes it as in Unreal, what's attached to a component goes with it when it moves, and the components
+show the match's size on every machine. A character that walks by its capsule crouches with
+`Match::SetCapsuleHalfHeight` ([A character](#a-character)). Set the Purr Body's **Mass** if a resized Actor should keep its
+weight. An Actor's root isn't moved on itself: `SetActorLocation` moves the Actor.
+
 ## Touches
 
 The match reports when two colliders start and stop touching. A trigger's touch is marked as a trigger's. A touch is heard in simulated
@@ -465,6 +500,10 @@ It pushes the bodies it walks into and presses down on the one it stands on, as 
 (**Physics Interaction** in its Details: Push Force Factor, Initial Push Force Factor, Push Force Scaled To Mass, Mass,
 Standing Downward Force Scale). A crate of 40 kg goes ahead of it, one of 200 kg slows it down, and one too heavy for the
 force stays where it is. Untick **Enable Physics Interaction**, and it pushes nothing.
+
+For a side scroller, tick **Constrain to Plane**: it keeps to the plane it's placed in, whatever it's told, thrown by or
+stands on, and a wall that stands askew stops it. **Plane Constraint Normal** is the way the plane faces: (0, 1, 0) is the
+XZ plane, (1, 0, 0) the YZ plane. A movement of your own gives it to `MoveCapsule` last.
 
 Swimming, flying and root motion aren't there yet.
 

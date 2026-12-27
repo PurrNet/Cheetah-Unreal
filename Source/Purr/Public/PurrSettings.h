@@ -55,6 +55,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (EditCondition = "HostingMode == EPurrHostingMode::PlayerHosted"))
 	bool bHostMigration = false;
 
+	/** Giving an Actor an owner, or taking it away, does the same for the simulated Actors attached to it. Turn it off to give each one its own. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match")
+	bool bPropagateOwnership = true;
+
 	/** How far back Match::Rewind can look, for lag compensation. 0 keeps no history. */
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "0", UIMax = "1", Units = "s"))
 	float MaxRewind = 0;

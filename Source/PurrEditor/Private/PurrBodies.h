@@ -47,6 +47,16 @@ public:
 	/** ...or gives one of the match another, which every Actor's shapes go by from then on (Box3D.FollowsScale). */
 	bool bResizes = false;
 
+	/** Simulated code sizes a collision component or moves it on its Actor, so each it names says its size and its place
+	 *  (compiler/unreal/colliders.inc, UnrealSized). */
+	bool bSizes = false;
+
+	/** Where so, those attached to one of Named too, whose shapes go where it does. Called before Of, once Named is filled. */
+	void NameUnder();
+
+	/** What the match's C++ calls a collision component's class: one whose size it knows by its own name, and any other a UPrimitiveComponent. */
+	static const TCHAR* TypeOf(const UClass* Class);
+
 	/** The classes whose code gives a body its shape in the match, by UPurrBodyComponent::SetMesh, as Purr::CodeName has them. */
 	TSet<FString> Meshes;
 
@@ -93,6 +103,7 @@ public:
 	FString Assets() const;
 
 private:
+	TSet<const UPrimitiveComponent*> Carried; // Those of Named that no code names (NameUnder), so one with no shape is nothing to warn of
 	FString Asset(const TCHAR* Kind, const TCHAR* Ending, TArray<uint8>&& Bytes) const;
 	/** A mesh's, as an asset's name; empty where the match can't have them. */
 	FString Triangles(UStaticMesh* Model) const;

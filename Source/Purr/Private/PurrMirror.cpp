@@ -1,6 +1,9 @@
 #include "PurrMirror.h"
 
+#include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SphereComponent.h"
 #include "Components/TimelineComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -608,27 +611,72 @@ void FPurrMirror::LearnWheels()
 
 void FPurrMirror::LearnSwitches()
 {
-	SwitchType = GetDefault<UPurrSettings>()->bUnrealCollision ? Api->type(Match, "UPrimitiveComponent") : PURR_UNREAL_NONE;
+	SwitchType = Api->type(Match, "UPrimitiveComponent");
+	SwitchSize = SwitchAt = {};
 	if (SwitchType != PURR_UNREAL_NONE && !(Api->field(Match, SwitchType, "Which", &SwitchWhich) && Api->field(Match, SwitchType, "Enabled", &SwitchEnabled)
 		&& SwitchWhich.size == sizeof(uint64) && SwitchEnabled.size == sizeof(int32)))
 	{
 		SwitchType = PURR_UNREAL_NONE;
 	}
+	if (SwitchType != PURR_UNREAL_NONE && !(Api->field(Match, SwitchType, "Size", &SwitchSize) && Api->field(Match, SwitchType, "At", &SwitchAt) && SwitchSize.size == sizeof(FVector3f) && SwitchAt.size == sizeof(FVector3f)))
+	{
+		SwitchSize = SwitchAt = {};
+		if (!GetDefault<UPurrSettings>()->bUnrealCollision)
+		{
+			SwitchType = PURR_UNREAL_NONE; // With nothing to show
+		}
+	}
+}
+
+void FPurrMirror::ReadSwitch(FTrackedSwitch& To, const uint8* From) const
+{
+	if (GetDefault<UPurrSettings>()->bUnrealCollision)
+	{
+		FMemory::Memcpy(&To.Enabled, From + SwitchEnabled.offset, sizeof To.Enabled);
+	}
+	if (SwitchSize.size)
+	{
+		FMemory::Memcpy(&To.Size.Emplace(), From + SwitchSize.offset, sizeof(FVector3f));
+		FVector3f At;
+		FMemory::Memcpy(&At, From + SwitchAt.offset, sizeof At);
+		To.bMoves |= !To.At || *To.At != At;
+		To.At = At;
+	}
 }
 
 // This machine's traces and its own physics meet what the match does
-bool FPurrMirror::FTrackedSwitch::Show() const
+bool FPurrMirror::FTrackedSwitch::Show()
 {
 	const ASimulatedActor* On = Car.Get();
-	if (!On || Enabled < 0)
+	if (!On || (Enabled < 0 && !Size))
 	{
 		return true;
 	}
 	TInlineComponentArray<UPrimitiveComponent*> Its(On);
 	UPrimitiveComponent** One = Its.FindByPredicate([this](const UPrimitiveComponent* Is) { return Purr::ComponentKey(*Is) == Which; });
-	if (One && (*One)->BodyInstance.GetCollisionEnabled(false) != Enabled)
+	if (One && Enabled >= 0 && (*One)->BodyInstance.GetCollisionEnabled(false) != Enabled)
 	{
 		(*One)->SetCollisionEnabled(ECollisionEnabled::Type(Enabled));
+	}
+	if (One && Size)
+	{
+		if (UBoxComponent* Box = Cast<UBoxComponent>(*One); Box && FVector3f(Box->GetUnscaledBoxExtent()) != *Size)
+		{
+			Box->SetBoxExtent(FVector(*Size));
+		}
+		else if (USphereComponent* Ball = Cast<USphereComponent>(*One); Ball && Ball->GetUnscaledSphereRadius() != Size->X)
+		{
+			Ball->SetSphereRadius(Size->X);
+		}
+		else if (UCapsuleComponent* Pill = Cast<UCapsuleComponent>(*One); Pill && (Pill->GetUnscaledCapsuleRadius() != Size->X || Pill->GetUnscaledCapsuleHalfHeight() != Size->Z))
+		{
+			Pill->SetCapsuleSize(Size->X, Size->Z);
+		}
+		if (bMoves && *One != On->GetRootComponent() && FVector3f((*One)->GetRelativeLocation()) != *At) // Its Actor's place is the root's
+		{
+			(*One)->SetRelativeLocation(FVector(*At));
+		}
+		bMoves = false;
 	}
 	return One != nullptr;
 }
@@ -1840,7 +1888,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		FTrackedSwitch Is;
 		Is.Car = Its.Actor;
 		FMemory::Memcpy(&Is.Which, Value + SwitchWhich.offset, sizeof Is.Which);
-		FMemory::Memcpy(&Is.Enabled, Value + SwitchEnabled.offset, sizeof Is.Enabled);
+		ReadSwitch(Is, Value);
 		if (!bHeld)
 		{
 			if (Slots.Num() <= int32(Slot)) Slots.SetNum(int32(Slot) + 1);
@@ -1912,7 +1960,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 		for (uint32 k = 0; k < Rows.count; k++)
 		{
 			FTrackedSwitch& Its = Switches[Rows.slots[k]];
-			FMemory::Memcpy(&Its.Enabled, Rows.values[k] + SwitchEnabled.offset, sizeof Its.Enabled);
+			ReadSwitch(Its, Rows.values[k]);
 			if (!Its.Show())
 			{
 				Api->again(InMatch, Rows.slots[k]);

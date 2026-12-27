@@ -219,6 +219,28 @@ struct FPlayerCamera
 	static FPlayerCamera Of(FPlayerID Player) { return Purr::Outside<FPlayerCamera>(TEXT("FPlayerCamera::Of")); }
 };
 
+/**
+ * Where something tracked in the real world is and how it's turned (a headset, a hand, a phone), as a UPROPERTY of your
+ * FMatchInput. It's sent in small steps, a tenth of a millimetre unless meta = (Precision = 0.001) says coarser, in metres
+ * from 0.0001 to 0.1. On a bad connection it stays where it was last known, and other players' follow their motion for a
+ * moment. Set it from the tracked component's relative transform, so it's relative to the play area:
+ *
+ * Rig.LeftHand = FTrackedTransform(LeftController->GetRelativeTransform());
+ */
+USTRUCT(BlueprintType)
+struct FTrackedTransform
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheetah") FVector Location = FVector::ZeroVector;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheetah") FQuat Rotation = FQuat::Identity;
+
+	FTrackedTransform() {}
+	FTrackedTransform(const FVector& At, const FQuat& Turn) : Location(At), Rotation(Turn) {}
+	FTrackedTransform(const FVector& At, const FRotator& Turn) : Location(At), Rotation(Turn.Quaternion()) {}
+	explicit FTrackedTransform(const FTransform& From) : Location(From.GetLocation()), Rotation(From.GetRotation()) {}
+};
+
 /** Who a trace or an overlap of the match's passes by: an Actor, {this, Mate}, a TArray of Actors, or nullptr. */
 struct FActorsToIgnore
 {
@@ -706,7 +728,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cheetah", meta = (DisplayName = "Try Get Component", DeterminesOutputType = "ComponentClass"))
 	USimulatedComponent* K2_TryGetComponent(TSubclassOf<USimulatedComponent> ComponentClass) const;
 
-	/** Gives it to a player. Simulated code only. */
+	/** Gives it to a player, with the simulated Actors attached to it. Simulated code only. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
 	void GiveOwnership(FPlayerID Player) { Purr::OnlySimulated(TEXT("GiveOwnership")); }
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
@@ -1224,9 +1246,10 @@ namespace Match
 	/**
 	 * Takes this Actor along Motion as far as its capsule can go: it slides along walls, climbs steps up to MaxStepHeight
 	 * where it goes sideways, and takes ground steeper than WalkableFloorAngle for a wall. The capsule stands up however the
-	 * Actor is turned. A UPurrCharacterMovement walks by this; call it to write a movement of your own.
+	 * Actor is turned. With a PlaneNormal it keeps to the upright plane that faces that way, for a side scroller: (0, 1, 0)
+	 * for the XZ plane. A UPurrCharacterMovement walks by this; call it to write a movement of your own.
 	 */
-	inline FCapsuleMove MoveCapsule(const FVector& Motion, float MaxStepHeight = 45, float WalkableFloorAngle = 45)
+	inline FCapsuleMove MoveCapsule(const FVector& Motion, float MaxStepHeight = 45, float WalkableFloorAngle = 45, const FVector& PlaneNormal = FVector::ZeroVector)
 	{
 		return Purr::Outside<FCapsuleMove>(TEXT("Match::MoveCapsule"));
 	}

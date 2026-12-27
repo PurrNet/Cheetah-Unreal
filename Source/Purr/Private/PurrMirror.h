@@ -119,12 +119,14 @@ private:
 		TWeakObjectPtr<ASimulatedActor> Car;
 		uint64 Which = 0;
 	};
-	struct FTrackedSwitch // A collision component simulated code turns off and on, an entity of its own too
+	struct FTrackedSwitch // A collision component simulated code turns off and on or sizes, an entity of its own too
 	{
 		TWeakObjectPtr<ASimulatedActor> Car;
 		uint64 Which = 0;
-		int32 Enabled = -1; // ECollisionEnabled, as the match has it
-		bool Show() const;  // False where its Actor hasn't it yet
+		int32 Enabled = -1; // ECollisionEnabled, as the match has it. -1 where Unreal's own collision is off here
+		TOptional<FVector3f> Size, At; // Where its code sizes one or moves it: how big it is, as UPrimitiveComponent of the match has it, and where on what it's attached to
+		bool bMoves = true; // To where the match has it, once each time that's another: what this machine does with it between is its own
+		bool Show();        // False where its Actor hasn't it yet
 	};
 	struct FWheelStep // A value of a row, and where Purr::FWheelState has it
 	{
@@ -216,7 +218,8 @@ private:
 	TArray<FTrackedSwitch> Switches;             // By slot, for a slot that's one's
 	uint32 SwitchClass = 0;                      // Which of those followed they are
 	uint32 SwitchType = PURR_UNREAL_NONE;        // None where the code turns none, or Unreal's collision is off here
-	purr_unreal_field SwitchWhich = {}, SwitchEnabled = {};
+	purr_unreal_field SwitchWhich = {}, SwitchEnabled = {}, SwitchSize = {}, SwitchAt = {}; // The last two of no size where no code sizes one
+	void ReadSwitch(FTrackedSwitch& To, const uint8* From) const;
 	TArray<FWheelStep> WheelSteps, MarkSteps;
 	TArray<FLate>* Late = nullptr;               // Where Copy says them, of what stays where it is
 	bool bHides = false;         // Simulated code hides something, so a level's Actor with no entity may have one yet

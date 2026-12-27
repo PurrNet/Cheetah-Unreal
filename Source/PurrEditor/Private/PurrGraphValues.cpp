@@ -3,6 +3,9 @@
 #include "PurrGraphWriter.h"
 
 #include "Algo/Find.h"
+#include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SphereComponent.h"
 #include "Components/TimelineComponent.h"
 #include "Curves/CurveBase.h"
 #include "EdGraph/EdGraph.h"
@@ -44,6 +47,7 @@
 #include "PhysicsEngine/PhysicsConstraintComponent.h"
 #include "PurrAnimator.h"
 #include "PurrAssetRows.h"
+#include "PurrBodies.h"
 #include "PurrBody.h"
 #include "PurrBuild.h"
 #include "PurrCurves.h"
@@ -152,7 +156,7 @@ FString FPurrGraphWriter::TypeName(const FEdGraphPinType& Type)
 		}
 		else if (Class && Class->IsChildOf(UPrimitiveComponent::StaticClass()) && Kind == S::PC_Object)
 		{
-			Is = TEXT("UPrimitiveComponent*");
+			Is = FString(FPurrBodies::TypeOf(Class)) + TEXT("*");
 		}
 	}
 	else if (Kind == S::PC_Interface && IsFace(Cast<UClass>(Of)))
@@ -454,6 +458,14 @@ FString FPurrGraphWriter::Variable(const UEdGraphNode* Node)
 	if (Of && Of->IsChildOf(UPhysicsConstraintComponent::StaticClass()))
 	{
 		return Fail(Node, FString::Printf(TEXT("%s is what Details gives a constraint, which the match made it with. Change what it is now with the constraint's own nodes, like Set Angular Swing 1 Limit and Set Constrained Components."), *Is->GetVarNameString()));
+	}
+	const UEdGraphPin* Whose = Past(Node->FindPin(S::PN_Self, EGPD_Input));
+	const UClass* Aims = Whose ? Cast<UClass>(Whose->PinType.PinSubCategoryObject.Get()) : nullptr;
+	if (Cast<UK2Node_VariableGet>(Node) && Aims && Aims->IsChildOf(UPrimitiveComponent::StaticClass())) // Get Relative Location and the like, of a collision component
+	{
+		static const TMap<FName, const TCHAR*> Asks = { { "RelativeLocation", TEXT("GetRelativeLocation()") }, { "BoxExtent", TEXT("GetUnscaledBoxExtent()") }, { "SphereRadius", TEXT("GetUnscaledSphereRadius()") },
+			{ "CapsuleRadius", TEXT("GetUnscaledCapsuleRadius()") }, { "CapsuleHalfHeight", TEXT("GetUnscaledCapsuleHalfHeight()") } };
+		if (const TCHAR* const* Ask = Asks.Find(Is->GetVarName())) return On(Node) + *Ask;
 	}
 	if (Of == AActor::StaticClass() && Is->GetVarName() == GET_MEMBER_NAME_CHECKED(AActor, Tags))
 	{
@@ -939,13 +951,38 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 		if (Name == TEXT("K2_GetComponentRotation")) return On(Node) + TEXT("GetComponentRotation()");
 		return Fail(Node, TEXT("The match moves a wheel by itself, on its suspension. Read where it is with Get World Location and Get World Rotation, move where it rests with Set Rest Location, and turn it on and off with Set Wheel Enabled."));
 	}
+	if (Of == UBoxComponent::StaticClass() || Of == USphereComponent::StaticClass() || Of == UCapsuleComponent::StaticClass()) // How big one is (compiler/unreal/colliders.inc)
+	{
+		static const TSet<FName> Its = { "SetBoxExtent", "GetUnscaledBoxExtent", "GetScaledBoxExtent", "SetSphereRadius", "GetUnscaledSphereRadius", "GetScaledSphereRadius", "SetCapsuleSize", "SetCapsuleRadius",
+			"SetCapsuleHalfHeight", "GetUnscaledCapsuleRadius", "GetUnscaledCapsuleHalfHeight", "GetUnscaledCapsuleHalfHeight_WithoutHemisphere", "GetScaledCapsuleRadius", "GetScaledCapsuleHalfHeight",
+			"GetScaledCapsuleHalfHeight_WithoutHemisphere", "GetUnscaledCapsuleSize", "GetUnscaledCapsuleSize_WithoutHemisphere", "GetScaledCapsuleSize", "GetScaledCapsuleSize_WithoutHemisphere" };
+		if (!Its.Contains(Name))
+		{
+			return Fail(Node, FString::Printf(TEXT("The match has the size of a Box, a Sphere and a Capsule Collision, by nodes like Set Box Extent and Get Unscaled Capsule Half Height, and no %s."), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString()));
+		}
+		const FString Which = On(Node);
+		FString Takes;
+		for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+		{
+			const UEdGraphPin* Pin = Node->FindPin(It->GetFName());
+			if (It->HasAnyPropertyFlags(CPF_ReturnParm) || !Pin || It->GetFName() == TEXT("bUpdateOverlaps")) continue;
+			Takes += (Takes.IsEmpty() ? TEXT("") : TEXT(", ")) + (Pin->Direction == EGPD_Output ? Keep(Pin) : In(Pin));
+		}
+		return Which + Name.ToString() + TEXT("(") + Takes + TEXT(")");
+	}
+	if (Of == USceneComponent::StaticClass() && Aims && Aims->IsChildOf(UPrimitiveComponent::StaticClass())) // ...and where it is on its Actor
+	{
+		if (Name == TEXT("K2_SetRelativeLocation")) return On(Node) + TEXT("SetRelativeLocation(") + In(Node, TEXT("NewLocation")) + TEXT(")");
+		if (Name == TEXT("K2_AddRelativeLocation")) return On(Node) + TEXT("AddRelativeLocation(") + In(Node, TEXT("DeltaLocation")) + TEXT(")");
+		return Fail(Node, FString::Printf(TEXT("The match moves a collision component on its Actor by Set Relative Location and Add Relative Location, and has no %s for one."), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString()));
+	}
 	if (Of == UPrimitiveComponent::StaticClass()) // One collision component turned off and on (compiler/unreal/colliders.inc)
 	{
 		static const TMap<FName, const TCHAR*> Asks = { { "GetCollisionEnabled", TEXT("GetCollisionEnabled()") }, { "K2_IsCollisionEnabled", TEXT("IsCollisionEnabled()") },
 			{ "K2_IsQueryCollisionEnabled", TEXT("IsQueryCollisionEnabled()") }, { "K2_IsPhysicsCollisionEnabled", TEXT("IsPhysicsCollisionEnabled()") } };
 		if (Name == TEXT("SetCollisionEnabled")) return On(Node) + TEXT("SetCollisionEnabled(") + In(Node, TEXT("NewType")) + TEXT(")");
 		if (const TCHAR* const* Ask = Asks.Find(Name)) return On(Node) + *Ask;
-		return Fail(Node, FString::Printf(TEXT("The match has a component's Set Collision Enabled and Get Collision Enabled, and no %s. What the Actor meets and how it moves is its Purr Body's: use that node of the Body's. What a component shows is this machine's: change it in Event Tick or a Local event."),
+		return Fail(Node, FString::Printf(TEXT("The match has a component's Set Collision Enabled, Get Collision Enabled and Set Relative Location, and the size of a Box, a Sphere and a Capsule Collision, like Set Box Extent, and no %s. What the Actor meets and how it moves is its Purr Body's: use that node of the Body's. What a component shows is this machine's: change it in Event Tick or a Local event."),
 			*Node->GetNodeTitle(ENodeTitleType::ListView).ToString()));
 	}
 	const TCHAR* Sign = bLibrary ? Purr::OperatorOf(Name.ToString()) : nullptr;

@@ -127,22 +127,44 @@ The match itself starting, before any player joins, is `ON(Spawned)` of an Actor
 
 ## Methods with no mark
 
-A method with no mark is a helper: the match's code calls it, and it runs in the match where it's called. It can call
-another object's methods through a reference (see [Spawning](spawning.md)).
+A method with no mark is a helper: it runs where it's called. What it does says who may call it:
 
-One that nothing in the match calls runs on this machine alone. It reads the match, and changing the match there would do
-nothing that lasts, so it's an error where the change is written, a call's too:
+| The helper | Who may call it |
+|---|---|
+| changes nothing and shows nothing: maths, a question about the match | both the match's code and this machine's |
+| changes the match | the match's code |
+| uses what only this machine has: the engine's objects, a label, a sound | this machine's code. It may read the match |
+
+A helper that nothing calls yet is fine, whichever it is. It can call another object's methods through a reference (see
+[Spawning](spawning.md)).
+
+An error is where the two sides meet: at the call that crosses, or at the line that shows something in a helper that also
+changes the match.
 
 ```cpp
-void APurse::Refill() { Gold = 100; }                                   // PUE0006: nothing the match runs calls Refill
+void APurse::Refill() { Gold = 100; }                   // changes the match
+void APurse::Flash() { Glow->SetVisibility(true); }     // uses what only this machine has
+
+void APurse::Step()                                     // SIMULATE()
+{
+	Refill();
+	Flash();                                            // PUE0006: mark Flash VIEW_CALL()
+}
+
+void APurse::Tick(float DeltaTime) { Refill(); }        // PUE0006: Tick is this machine's
 void APurse::EndPlay(const EEndPlayReason::Type Reason) { Coins.Empty(); }  // PUE0006: write it in an ON(Destroyed) method
+
+void APurse::Buy()
+{
+	Gold -= 5;
+	Glow->SetVisibility(true);                          // PUE0006: Buy does both. Move this line to a VIEW_CALL()
+}
 ```
 
-Give it the mark it's missing, call it from a method that has one, or make it a command for a player to send. What an object
+To change the match from this machine's code, send a [command](commands.md). What an object
 does as it goes belongs in the method that hears it destroyed ([When it is made, and destroyed](#when-it-is-made-and-destroyed)).
 
-A method nothing in the match calls is plain C++, this machine's. A method of a member component's is called through it,
-`Health->Heal(1)`.
+A method of a member component's is called through it, `Health->Heal(1)`.
 
 ## The types a field may have
 

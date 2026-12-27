@@ -157,8 +157,9 @@ curl https://purrnet.dev/api/consensus/matches/$ID -H "Authorization: Bearer $PU
 ## Check on your own machines
 
 You can also run matches again yourself, and need nobody's word for a result. Your server then needs the simulation of each
-build you released. That is a **replay file** (`.prw`), which has nothing else of your game in it. After each release, play
-one match with it and save its file:
+build you released. That is a **replay file** (`.prw`). Of the rest of your game it has only the names of the match's
+singletons, components, inputs and their fields, which a recording of a match shows them by. The game you release has
+none of that. After each release, play one match with it and save its file:
 
 ```bash
 npx purr-consensus add <the match's name, room or ID>

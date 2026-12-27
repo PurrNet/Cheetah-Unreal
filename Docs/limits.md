@@ -7,8 +7,8 @@ refused before Play, at its line, with what to write. This page is for what you 
 
 ## Where your game runs
 
-- **Packages are for Windows and Linux, x64.** Mac is written for and hasn't been run. There is nothing for Android, iOS,
-  consoles or the web.
+- **Packages are for Windows and Linux, x64.** Mac is written for and hasn't been run: if something fails there,
+  [report it](https://github.com/PurrNet/Cheetah/issues). There is nothing for Android, iOS, consoles or the web.
 - **Unreal Engine 5.8**, with Visual Studio's C++ compiler on Windows: the plugin comes as source and Unreal compiles it in
   your project.
 
@@ -33,8 +33,9 @@ refused before Play, at its line, with what to write. This page is for what you 
 
 - **Each level is a match of its own.** A player joins by code from the level the match plays, or from a menu level. Joining
   from another gameplay level isn't there: open a menu first.
-- **No 2D physics.** Hold 3D bodies in a plane, with **Project Settings > Physics > Default Degrees of Freedom** or a Purr
-  Body's **Plane**. Paper2D sprites' collision works with it.
+- **No Box2D.** Hold 3D bodies in a plane, with **Project Settings > Physics > Default Degrees of Freedom** or a Purr
+  Body's **Plane**, and a character with its movement's **Constrain to Plane**. The collision of Paper2D's sprites and tile
+  maps works with it.
 - **Purr Character Movement walks, jumps and falls.** It doesn't swim or fly, and `ACharacter` itself isn't simulated: put
   its Mesh and Animation Blueprint on a simulated Actor.
 - A World Partition level is in the match whole. The match doesn't stream it by distance.
