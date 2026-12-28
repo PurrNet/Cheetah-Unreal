@@ -66,8 +66,10 @@ accepts them.
 - **Each half may take its time**, up to 30 seconds. The proof is up to 4,096 bytes, and travels encrypted.
 - If the check throws, the player is refused and the error is in the host's log.
 - When you open a room with an authenticator, your own player makes a proof and your game checks it locally
-  before anyone can join. If refused, you hear a denied disconnect with the reason. Your solo match keeps
-  running and you can try again. Without an authenticator, opening skips this step.
+  before anyone can join. If refused, you hear a denied disconnect with the reason. A match you were playing alone
+  keeps running and you can try again. Without an authenticator, opening skips this step.
+- A match your machine [runs with no player of its own](network.md#what-starts-a-match) opens without that check. Your
+  player is checked if you join it from the same machine, and the match goes on whatever the answer is.
 
 ## Recovering a player after host migration
 

@@ -60,14 +60,14 @@ namespace
 		}
 		if (Project.IsEmpty())
 		{
-			UE_LOG(LogPurr, Warning, TEXT("The match of %s has no PurrNet project, so Open and Join will be refused in this packaged game: rooms without one work in the editor only. Set Project Settings > Plugins > PurrNet Cheetah > Project Key to a free project's public key from purrnet.dev and package again. If the game doesn't use Consensus, set Hosting Mode there to Player Hosted."), *Name);
+			UE_LOG(LogPurr, Warning, TEXT("The match of %s has no PurrNet project, so Open and Join will be refused in this packaged game: rooms without one work in the editor only. Set Project Settings > Plugins > PurrNet Cheetah > Project Key to a free project's public key from purrnet.dev and package again. If the game doesn't use Consensus, set Hosting Mode there to the mode it uses."), *Name);
 			return;
 		}
 		bool bRegistered = false;
 		const FString Why = FPurrConsensus::RegisterPackaged(Project, Work / TEXT("Built"), Work / TEXT("Source"), System, bRegistered);
 		if (!bRegistered)
 		{
-			UE_LOG(LogPurr, Warning, TEXT("The match of %s isn't registered for Consensus, so Open will be refused in this packaged game. %s If the game doesn't use Consensus, set Project Settings > Plugins > PurrNet Cheetah > Hosting Mode to Player Hosted."), *Name, *Why);
+			UE_LOG(LogPurr, Warning, TEXT("The match of %s isn't registered for Consensus, so Open will be refused in this packaged game. %s If the game doesn't use Consensus, set Project Settings > Plugins > PurrNet Cheetah > Hosting Mode to the mode it uses."), *Name, *Why);
 		}
 		else if (!Why.IsEmpty())
 		{

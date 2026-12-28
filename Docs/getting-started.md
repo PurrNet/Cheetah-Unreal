@@ -124,7 +124,11 @@ place of this class, and set its **Player Class**. Players appear at the level's
 
 ## 4. Press Play
 
-Press **Play**. Your cube is in the middle and the arrow keys move it. You are playing a match alone, as its host.
+Press **Play**. Your cube is in the middle and the arrow keys move it.
+
+The project's [start flags](network.md#what-starts-a-match) started this match, in the test room of this computer: another
+copy of the game you run here joins it. That takes about a second. For a match with no network, set **Project Settings >
+Plugins > PurrNet Cheetah > Hosting Mode** to **Single Player**.
 
 Play builds the game from your C++ and that level first, and a dialog shows where that takes over half a second. If a line has a
 mistake, Play ends and the **Message Log** opens with it: click the link and your code editor is at the line, or the Blueprint
@@ -153,18 +157,24 @@ To know how a join went in C++ too, give it a callback: [Know how a join went](n
 simulated code, so it isn't part of the match: it runs on this machine alone.
 
 1. Press Play once, so the match of this level is built. Stop.
-2. Beside the Play button, open the menu and pick **Standalone Game** twice. Two windows open, each playing its own match.
-3. In one, press **Host**. After a moment it shows a room code.
-4. In the other, type the code and press **Join**. Both windows now show two cubes.
+2. Beside the Play button, open the menu and pick **Standalone Game** twice. Two windows open, and both show two cubes: the
+   [start flags](network.md#what-starts-a-match) put them in one match, with no code.
+
+To try the menu as your players use it, clear the flags: in **Project Settings > Plugins > PurrNet Cheetah > Testing**, untick
+everything in **Start Server Flags** and **Start Client Flags**. Start the two again. Neither is in a match, so there are no
+cubes.
+
+1. In one, press **Host**. After a moment it shows a room code, and its cube.
+2. In the other, type the code and press **Join**. Both windows now show two cubes.
 
 The same works between two computers anywhere: the room is on PurrNet's relay, so nobody opens a port. Both machines
 need the same build of the game. A Join from another is refused with a sentence that says so.
 
 **To play with friends**, first set **Project Settings > Maps & Modes > Game Default Map** to the level you saved: a packaged
-game opens that one. Then package the game (**Platforms > Windows > Package Project**), zip the folder and send it: everybody
-needs that same build. To try it with no account, set **Project Settings > Plugins > PurrNet Cheetah > Hosting Mode** to **Player
-Hosted** before you package. Rooms that nobody hosts need a free PurrNet project in a packaged game:
-[Link your PurrNet project](link-project.md) has the steps.
+game opens that one, and clear the start flags as above, so the menu decides. Then package the game (**Platforms > Windows >
+Package Project**), zip the folder and send it: everybody needs that same build. To try it with no account, set **Project
+Settings > Plugins > PurrNet Cheetah > Hosting Mode** to **Player Hosted** before you package. Rooms that nobody hosts need a
+free PurrNet project in a packaged game: [Link your PurrNet project](link-project.md) has the steps.
 
 ## Before you write more
 

@@ -102,8 +102,8 @@ namespace
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
 						[
-							Button(TAttribute<FText>::CreateLambda([this] { return Hosts() ? LOCTEXT("Stop", "Stop Hosting") : LOCTEXT("Host", "Host"); }), LOCTEXT("HostTip", "Lets other players join this match, or stops letting them."),
-								[this] { return !Busy() && Is.State == EPurrSessionState::Connected && Is.bServer; }, [this](UPurrMatch& On) { Hosts() ? On.Close() : On.Open(); })
+							Button(TAttribute<FText>::CreateLambda([this] { return Hosts() ? LOCTEXT("Stop", "Stop Hosting") : LOCTEXT("Host", "Host"); }), LOCTEXT("HostTip", "Lets other players join this match, or stops letting them. In no match, it starts one first."),
+								[this] { return !Busy() && (Is.State == EPurrSessionState::Offline || (Plays() && Is.bServer)); }, [this](UPurrMatch& On) { Hosts() ? On.Close() : On.Open(); })
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[

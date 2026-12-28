@@ -33,6 +33,22 @@ public:
 	virtual void Told(UPurrMatch& Match, const char* Line) = 0;
 };
 
+/**
+ * The dedicated server of a game whose Hosting Mode is Dedicated Server, on this computer, for Play: the editor's, none in a
+ * game. It's the program Tools > PurrNet > Build Dedicated Server makes, of the level as Play has it.
+ */
+class IPurrLocalServer
+{
+public:
+	virtual ~IPurrLocalServer() = default;
+	/** Builds the level's and runs it on the port. Empty, or why it can't. */
+	virtual FString Run(const FString& Level, int32 Port, bool bThisComputerAlone) = 0;
+	enum class EState : uint8 { None, Starts, Listens, Ended };
+	/** Ended is said once, with why it ended by itself. */
+	virtual EState Follow(FString& Why) = 0;
+	virtual void Stop() = 0;
+};
+
 /** A field across this frame's rows. The packet can be unaligned, so read each value by copy. */
 template <typename T>
 class TPurrColumn
@@ -201,16 +217,18 @@ class PURR_API UPurrMatch : public UGameInstanceSubsystem, public FTickableGameO
 
 public:
 	/**
-	 * Starts the match from the build in Folder (empty: the project's own), and after Leave or a refused join, a new one of this
-	 * machine's own. False where it can't, which the Output Log explains. Play calls it.
+	 * Starts a match of this machine's own, and leaves the one it's in: Open lets others join it. In a menu, a level with no
+	 * simulated Actors, it waits for the level that Open Level brings, and Leave takes that back. The level's own build is what
+	 * it plays, or the one in Folder. False where it can't, which the Output Log explains.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah")
-	bool Start(const FString& Folder);
+	bool Start(const FString& Folder = TEXT(""));
 
 	/** Ends the match. The Actors that showed it stay, and follow it no more. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah")
 	void Stop();
 
+	/** Whether this level has a match to start, open or join. GetState says whether this machine is in one. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah")
 	bool IsRunning() const { return Match != nullptr; }
 
@@ -219,7 +237,7 @@ public:
 	int32 GetTick() const;
 
 	/**
-	 * Lets other machines join this match: in a room, whose code GetRoom says once PurrLay answered, and on a port (0: the
+	 * Lets other machines join this match, and starts one first where this machine is in none: in a room, whose code GetRoom says once PurrLay answered, and on a port (0: the
 	 * default). With Project Settings > Plugins > PurrNet Cheetah > Hosting Mode at Consensus and no port, it opens a
 	 * Consensus room, and a new match starts there once PurrLay let this player in, in the level this one is in:
 	 * OnDisconnected says if it didn't. In a menu, a level with no simulated Actors, it waits for the level that Open Level
@@ -260,7 +278,7 @@ public:
 	void ConnectTo(const FString& Address, int32 Port, FPurrSessionDone Done);
 	void ConnectTo(const FString& Address, int32 Port, const FString& Level, FPurrSessionDone Done);
 
-	/** Leaves the match this machine is in, and takes back an Open or a Join that waits for a level. */
+	/** Leaves the match this machine is in, for none until Start, Open or a join, and takes back one of those that waits for a level. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
 	bool Leave();
 
@@ -485,11 +503,13 @@ public:
 	 */
 	static TFunction<bool(const FString& Level)> BuildLevel;
 
-	/** Hears of each match that a level in Play starts, before its first frame: the editor's to set, null in a game. */
-	static TFunction<void(UPurrMatch& Match)> Starting;
+	/** Hears of each match this machine starts, opens or joins in Play, before its first frame. bAlone: one of its own that it didn't open. The editor's to set, null in a game. */
+	static TFunction<void(UPurrMatch& Match, bool bAlone)> Starting;
 
 	/** Who follows the matches of this process: the editor's to set, null in a game. */
 	static IPurrEdits* Edits;
+	/** Who runs the project's dedicated server beside Play: the editor's to set, null in a game. */
+	static IPurrLocalServer* LocalServer;
 	/** A line of `purr edits` for the match. False for one that's the editor's. */
 	bool EditsTake(const char* Line);
 
@@ -539,7 +559,10 @@ private:
 	void FollowEdits();
 	bool bEdits = false; // Edits follows this match
 	void Begin(UWorld* World);
-	bool StartLevel(const FString& Level, UWorld& World, bool bHas);
+	// The game of a level, in no match yet
+	bool Load(const FString& Folder);
+	bool LoadLevel(const FString& Level, UWorld& World, bool bHas);
+	bool IsMenu() const;
 	purr_unreal_status StatusNow() const;
 	// What is asked of the session, and who hears how that went
 	struct FAsked
@@ -558,7 +581,7 @@ private:
 	FPurrSessionDone TakeAwaited(uint32 Request);
 	void TellAwaited(const TCHAR* Why);
 	void HearSession(const purr_unreal_api& Api);
-	// Open, Join or ConnectTo asked for before the level whose match it is of: the last of them, for that match's start
+	// Start, Open, Join or ConnectTo asked for before the level whose match it is of: the last of them, for that match's start
 	TOptional<FAsked> Early;
 	bool ForgetEarly();
 	// ...and asked for with that level's name: its match runs under this level, which shows none of it till it's known how
@@ -570,7 +593,10 @@ private:
 	bool bOtherBuilt = false;  // The editor's build is that level's, not this one's
 	static FAsked TestRoomAsked();
 	void AskByFlags();
-	bool bFlagsAsked = false; // Which they do once, of the first match
+	void RunServer(bool bJoins);
+	void FollowServer();
+	enum class EServer : uint8 { None, Joined, Watched, JoinedAgain, WatchedAgain };
+	EServer Server = EServer::None; // LocalServer runs this level's: whether this game joins it too, and whether it's to be built again
 	void WaitEarly(float DeltaSeconds);
 	bool IsTravelling() const;
 	void SayOpening(const purr_unreal_api& Api);

@@ -80,6 +80,9 @@ bool FArenaMoves::RunTest(const FString& Parameters)
   confirmed; `IsVerified` events and `UPurrMatch::GetTick()` are the match's own.
 - **The match** is the game instance's `UPurrMatch`:
   `GEditor->PlayWorld->GetGameInstance()->GetSubsystem<UPurrMatch>()`. It opens, joins, saves and loads.
+- **The project's [start flags](network.md#what-starts-a-match) start the test's match**, as when you press Play. With
+  **Hosting Mode** at **Consensus** or **Player Hosted**, that is in this computer's test room, over the internet. To test
+  alone, clear them and call `UPurrMatch::Start()` after `FStartPIECommand`.
 - **An error in the Output Log fails the test**, Cheetah's among them, and so what the desync check finds does.
 - **An action of Enhanced Input** is pressed by its key as above, or by
   `InjectInputForAction` of the player's `UEnhancedInputLocalPlayerSubsystem`.
@@ -104,8 +107,9 @@ once in the level, which builds its match, then start each as a game:
 UnrealEditor Arena.uproject /Game/Arena -game -windowed -ResX=960 -ResY=540
 ```
 
-One calls `UPurrMatch::Open(7777)` and the other `ConnectTo("127.0.0.1", 7777)`, from a menu's buttons for example, with
-no room between them. Both then show both players.
+With the start flags as they are, both are in this computer's test room and show both players. Or one calls
+`UPurrMatch::Open(7777)` and the other `ConnectTo("127.0.0.1", 7777)`, from a menu's buttons for example, with no room
+between them.
 
 ## Find what doesn't agree: the desync check
 
@@ -177,7 +181,8 @@ button, **Play Optimized**. It glows for as long as you're playing optimized. Pr
 Play starts the match from its start. While you tune one place in the game, turn on **Editor Preferences > Plugins >
 PurrNet Cheetah > Resume the match in the next Play**: the next Play goes on from where you stopped the last one, with your
 code as it is now. It starts from the start once you move or change what's placed in the level, and says so. **Discard Saved
-Match**, in the same place, starts the next Play over.
+Match**, in the same place, starts the next Play over. Only a match of this machine's own is kept, not one that others could
+join: set **Hosting Mode** to **Single Player** while you use it.
 
 ## Recording, replaying and going back in time
 

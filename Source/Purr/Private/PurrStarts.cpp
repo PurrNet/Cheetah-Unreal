@@ -23,10 +23,22 @@ bool FPurrStarts::Has(int32 Flags)
 	return (Flags & int32(Here)) != 0;
 }
 
-bool FPurrStarts::Any()
+bool FPurrStarts::Meets()
 {
 	const UPurrSettings* Settings = GetDefault<UPurrSettings>();
-	return Has(Settings->StartServerFlags | Settings->StartClientFlags);
+	return (Settings->HostingMode == EPurrHostingMode::PlayerHosted || Settings->HostingMode == EPurrHostingMode::Consensus)
+		&& Has(Settings->StartServerFlags | Settings->StartClientFlags);
+}
+
+bool FPurrStarts::OpensRoom()
+{
+	const UPurrSettings* Settings = GetDefault<UPurrSettings>();
+	return Meets() && (GIsEditor || Settings->HostingMode == EPurrHostingMode::Consensus || Has(Settings->StartServerFlags));
+}
+
+bool FPurrStarts::IsServerBuild()
+{
+	return FPlatformProperties::RequiresCookedData() && !FApp::CanEverRender();
 }
 
 FString FPurrStarts::Room()
@@ -50,7 +62,7 @@ FString FPurrStarts::Room()
 }
 
 // A port nobody has answers a byte with an error
-bool FPurrStarts::HostsHere()
+bool FPurrStarts::HostsHere(int32 At)
 {
 	ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
 	const FUniqueSocket Socket = Sockets ? Sockets->CreateUniqueSocket(NAME_DGram, TEXT("Purr"), FNetworkProtocolTypes::IPv4) : nullptr;
@@ -60,7 +72,7 @@ bool FPurrStarts::HostsHere()
 	}
 	const TSharedRef<FInternetAddr> Here = Sockets->CreateInternetAddr(FNetworkProtocolTypes::IPv4);
 	Here->SetLoopbackAddress();
-	Here->SetPort(Port);
+	Here->SetPort(At);
 	uint8 Bytes[16] = {};
 	int32 Count = 0;
 	if (!Socket->Connect(*Here) || !Socket->Send(Bytes, 1, Count))

@@ -2,21 +2,58 @@
 
 # Where a match is played
 
-This page is about **Player Hosted** games and dedicated servers. By default a room is a
-[Consensus room](consensus.md) instead: every player is a client, and the match goes on when whoever opened it leaves.
-Pick Player Hosted for a game that needs a host: one that [checks who joins](who-joins.md),
+## Hosting Mode
+
+**Hosting Mode** says who runs the match:
+
+| Mode | Who runs the match |
+|---|---|
+| [**Consensus**](consensus.md), the default | No player: every player is a client, and the match goes on when whoever opened it leaves |
+| **Player Hosted** | The player who opened it |
+| **Dedicated Server** | [A server you deploy](#dedicated-servers), which players join by its address |
+| **Single Player** | This machine alone, with no network. Opening or joining a match says to change the mode |
+
+Pick **Player Hosted** or **Dedicated Server** for a game that needs a host: one that [checks who joins](who-joins.md),
 [hides state](visibility.md) or has [endless worlds](chunks.md).
 
 Set it in **Project Settings > Plugins > PurrNet Cheetah > Hosting Mode**.
 
-### Start flags, for testing
+## What starts a match
 
-Two players can meet with no menu and no code. In the same settings, under **Testing**, tick **Editor** in **Start Server
-Flags** and **Standalone Game** in **Start Client Flags**. Press Play, then pick **Standalone Game** in the menu beside
-it: both windows are in one match. Clear the flags before you release, so that your menu decides.
+A match starts when something starts it: the project's start flags, or your code. With no flag set, pressing Play starts
+no match, and no player is spawned: clear them for a game whose menu decides. Leaving a match leaves you in none, until
+your code starts another.
 
-Pressing Play starts a match on this machine, with this machine as its host. `Session` opens that match to others,
-joins theirs and leaves. These are plain calls, made from a menu's buttons:
+The flags are under **Testing** in the same settings:
+
+| Flag | Where it applies |
+|---|---|
+| **Editor** | Play in the editor |
+| **Standalone Game** | The project run as a game: **Standalone Game** in the menu beside Play |
+| **Client Build** | A packaged game with a window |
+| **Server Build** | A packaged server, or a packaged game that draws nothing |
+
+**Start Server Flags** starts with Editor and Server Build, **Start Client Flags** with Editor, Standalone Game and Client
+Build. What they do depends on the mode:
+
+| Mode | Start Server Flags | Start Client Flags |
+|---|---|---|
+| **Player Hosted** | Hosts the match. With the client flag too it plays in it, and without it the match has no player of this machine's | Joins the match on this computer, or in this computer's test room |
+| **Dedicated Server** | In the editor, builds the level's server and runs it while you play | Joins the server at **Server Address** and **Server Port** |
+| **Consensus** | Either opens this computer's test room, or joins it | The same |
+| **Single Player** | Either starts a match of its own | The same |
+
+A match with no player of this machine's waits for the first player who joins before its first tick, as on a dedicated
+server.
+
+They apply to each level your own code opens, unless it asked for a match first. To test two players, press Play, then
+pick **Standalone Game** in the menu beside it: both windows are in one match, with no menu and no code. Clear the flags
+before you release a game whose menu decides.
+
+## Starting, opening and joining a match
+
+`Session` starts a match of this machine's own, starts one that others can join, joins theirs and leaves. In a match of
+your own already, opening lets others into that one. These are plain calls, made from a menu's buttons:
 
 ```cpp
 #pragma once
@@ -50,7 +87,7 @@ public:
 	UFUNCTION(BlueprintCallable) void JoinRoom(const FString& Code) { Match()->Join(Code); }     // join the match with that code
 	UFUNCTION(BlueprintCallable) void Direct(const FString& Address) { Match()->ConnectTo(Address); }    // join a machine at that address, like "192.168.1.20"
 	UFUNCTION(BlueprintCallable) void Leave() { Match()->Leave(); }                              // leave it
-	UFUNCTION(BlueprintCallable) void Alone() { Match()->Start(FString()); }                     // a match of this machine's own again, as Play starts one
+	UFUNCTION(BlueprintCallable) void Alone() { Match()->Start(FString()); }                     // a match of this machine's own
 };
 ```
 
@@ -180,7 +217,7 @@ These calls work in a menu too, a level with no simulated Actors: give them the 
 
 `GetState()` is `Offline`, `Connecting` or `Connected`, and `IsServer()` says whether this machine runs the match. A guest is
 `Connected` with `IsServer()` false. After `Leave` or a refused join this machine is `Offline`, and the Actors stay where they
-were. Keep the menu outside the match, so it can show the message and let the player try again. To play alone again, call
+were. Keep the menu outside the match, so it can show the message and let the player try again. To play alone, call
 `Start(FString())`.
 
 The host also decides who stays:
@@ -300,6 +337,10 @@ while that level plays. Or from a command line:
 UnrealEditor-Cmd.exe <project>.uproject -run=PurrServer -Map=/Game/Maps/Arena -Out=<path/to/server> [-Play] [-Linux]
 ```
 
+To test with a server as you make the game, set **Hosting Mode** to **Dedicated Server** and press Play: with **Editor** in
+**Start Server Flags** the editor builds the level's server and runs it on this computer while you play, and with **Editor**
+in **Start Client Flags** the game joins it. It starts over as the game's code changes. If it stops, the Output Log says why.
+
 A project with an [authenticator](who-joins.md) gets it beside the server, as `<server>.authenticator` and, for packaged games,
 `<server>.auth`. Copy them along with the server.
 
@@ -310,7 +351,11 @@ Start the built executable with `--port <n>`, `--anonymous` (anyone may make and
 [authenticator](who-joins.md) asks that instead, and needs no `--anonymous`) and `--udp-only` (direct UDP, without a
 room on the relay). `--help` lists the rest.
 
-The first player asks the server for a match with `/0`, and the others join that match by the room it names:
+**For one match everybody joins**, start it with `--one-match`: the first player who connects starts the match, and the
+others join it, all by the server's address or room alone, with no `/0`.
+
+Without that, a server runs many matches. The first player asks it for one with `/0`, and the others join that match by
+the room it names:
 
 ```cpp
 #pragma once
@@ -333,4 +378,4 @@ public:
 };
 ```
 
-A join without `/<match>` gets no match.
+A join without `/<match>` gets no match, unless the server runs with `--one-match`.

@@ -15,6 +15,7 @@
 #include "PurrEdits.h"
 #include "PurrEditorSettings.h"
 #include "PurrHints.h"
+#include "PurrLocalServer.h"
 #include "PurrMakeSimulated.h"
 #include "PurrMessages.h"
 #include "PurrModule.h"
@@ -57,7 +58,8 @@ public:
 			FPurrConsensus::Register(Project, Build, Players, MoveTemp(Then));
 		};
 		UPurrMatch::BuildLevel = [this](const FString& Level) { return Builds(Level); };
-		UPurrMatch::Starting = [this](UPurrMatch& Match) { Starts(Match); };
+		UPurrMatch::Starting = [this](UPurrMatch& Match, bool bAlone) { Starts(Match, bAlone); };
+		UPurrMatch::LocalServer = IsRunningCommandlet() ? nullptr : &LocalServer;
 		FEditorDelegates::PrePIEEnded.AddRaw(this, &FPurrEditorModule::Ending);
 		Reload.OnBuilt = [this] { Built(); };
 		UPurrMatch::Edits = IsRunningCommandlet() ? nullptr : &Edits;
@@ -90,6 +92,8 @@ public:
 		UPurrMatch::Starting = nullptr;
 		FEditorDelegates::PrePIEEnded.RemoveAll(this);
 		UPurrMatch::Edits = nullptr;
+		UPurrMatch::LocalServer = nullptr;
+		LocalServer.Stop();
 		Edits.End();
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);
@@ -329,12 +333,18 @@ private:
 		Greys = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FPurrEditorModule::FollowGreyed));
 	}
 
-	// Play's first match goes on with the last Play's, where that is asked for
-	void Starts(UPurrMatch& Match)
+	// Play's first match goes on with the last Play's, where that is asked for. bAlone: it's this machine's own, in the level
+	// Play was pressed in, and not one it opens or joins
+	void Starts(UPurrMatch& Match, bool bAlone)
 	{
-		bOfFirst = !bStarted && !First.IsEmpty();
+		if (bStarted)
+		{
+			return;
+		}
+		const UWorld* World = Match.GetGameInstance()->GetWorld();
+		bOfFirst = !First.IsEmpty() && World && UWorld::RemovePIEPrefix(World->GetOutermost()->GetName()) == First;
 		bStarted = true;
-		if (bOfFirst)
+		if (bOfFirst && bAlone)
 		{
 			FPurrResume::GoOn(Match, First);
 		}
@@ -420,6 +430,7 @@ private:
 	FPurrMessages Messages;
 	FPurrReload Reload;
 	FPurrEdits Edits;
+	FPurrLocalServer LocalServer;
 	FPurrShared Shared;
 };
 

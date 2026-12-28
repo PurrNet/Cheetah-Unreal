@@ -101,24 +101,56 @@ namespace
 	}
 }
 
+// Whether a level has simulated Actors of its own, or a Level Instance that may hold some and that Unreal loads once it's begun
+static bool Has(UWorld* World, bool& bMay)
+{
+	const bool bHas = bool(TActorIterator<ASimulatedActor>(World));
+	for (TActorIterator<AActor> Actor(World); Actor && !bHas && !bMay; ++Actor)
+	{
+		const ILevelInstanceInterface* One = Cast<ILevelInstanceInterface>(*Actor);
+		bMay = One && One->IsLoadingEnabled();
+	}
+	return bHas;
+}
+
 bool UPurrMatch::Start(const FString& Folder)
 {
-	// With nothing said it's the match this machine was in, or else the one of its level
-	const UWorld* Here = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
-	const FString Place = Match && Folder.IsEmpty() ? MatchFolder : FPaths::ConvertRelativePathToFull(!Folder.IsEmpty() ? Folder
-		: FPlatformProperties::RequiresCookedData() && Here ? StagedFolder() / StagedName(Here->GetOutermost()->GetName()) : FPaths::GetPath(LevelFile()));
-	if (Match && Place == MatchFolder && StatusNow().disconnects && GetState() == EPurrSessionState::Offline)
+	if (Match && !Folder.IsEmpty() && FPaths::ConvertRelativePathToFull(Folder) != MatchFolder)
 	{
-		return Ask(PURR_UNREAL_START); // It left one, or couldn't join it
-	}
-	if (Match)
-	{
-		UE_LOG(LogPurr, Error, TEXT("The match is already running. Call Stop before starting another."));
+		UE_LOG(LogPurr, Error, TEXT("Start can't change the build this level plays (%s) for the one in %s. Call Stop first."), *MatchFolder, *Folder);
 		return false;
 	}
+	// A menu's waits for the level it's of
+	return (Match || (Folder.IsEmpty() && IsMenu()) || Load(Folder)) && Ask(PURR_UNREAL_START);
+}
+
+// Whether this level has no match to play
+bool UPurrMatch::IsMenu() const
+{
+	UWorld* Here = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	if (!Here)
+	{
+		return false;
+	}
+	const FString Level = LevelOf(*Here);
+	if (FPlatformProperties::RequiresCookedData())
+	{
+		return !FPaths::DirectoryExists(StagedFolder() / StagedName(Level));
+	}
+	FString Of;
+	bool bMay = false;
+	return !(FFileHelper::LoadFileToString(Of, *LevelFile(), FFileHelper::EHashOptions::None, FILEREAD_Silent) && Of == Level) && !Has(Here, bMay) && !bMay;
+}
+
+// The game this level plays, or the one built in Folder. It's in no match until one is started, opened or joined
+bool UPurrMatch::Load(const FString& Folder)
+{
+	const UWorld* Here = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	const FString Place = FPaths::ConvertRelativePathToFull(!Folder.IsEmpty() ? Folder
+		: FPlatformProperties::RequiresCookedData() && Here ? StagedFolder() / StagedName(Here->GetOutermost()->GetName()) : FPaths::GetPath(LevelFile()));
 	if (bOtherBuilt && Folder.IsEmpty() && Here)
 	{
-		return StartLevel(LevelOf(*Here), *GetGameInstance()->GetWorld(), true);
+		return LoadLevel(LevelOf(*Here), *GetGameInstance()->GetWorld(), true);
 	}
 	FString Why;
 	const purr_unreal_api* Api = FPurrModule::Native(Why);
@@ -127,8 +159,8 @@ bool UPurrMatch::Start(const FString& Folder)
 		const UPurrSettings* Settings = GetDefault<UPurrSettings>();
 		char Words[2048] = "";
 		Match = Api->open(TCHAR_TO_UTF8(*Place), TCHAR_TO_UTF8(*Settings->ProjectKey.TrimStartAndEnd()),
-			Settings->HostingMode == EPurrHostingMode::Consensus, TCHAR_TO_UTF8(*Settings->Region.TrimStartAndEnd()),
-			TCHAR_TO_UTF8(FPurrStarts::Any() ? *FPurrStarts::Room() : TEXT("")), Words, sizeof Words);
+			purr_unreal_hosting(Settings->HostingMode), TCHAR_TO_UTF8(*Settings->Region.TrimStartAndEnd()),
+			TCHAR_TO_UTF8(FPurrStarts::OpensRoom() ? *FPurrStarts::Room() : TEXT("")), Words, sizeof Words);
 		Why = UTF8_TO_TCHAR(Words);
 	}
 	if (!Match)
@@ -220,8 +252,9 @@ void UPurrMatch::ReadLevels()
 }
 
 TFunction<bool(const FString&)> UPurrMatch::BuildLevel;
-TFunction<void(UPurrMatch&)> UPurrMatch::Starting;
+TFunction<void(UPurrMatch&, bool)> UPurrMatch::Starting;
 IPurrEdits* UPurrMatch::Edits = nullptr;
+IPurrLocalServer* UPurrMatch::LocalServer = nullptr;
 
 bool UPurrMatch::EditsTake(const char* Line)
 {
@@ -518,6 +551,11 @@ void UPurrMatch::Stop()
 	Shown.Reset();
 	Under = EUnder::None;
 	UnderAsk = LastAsk = 0;
+	if (Server != EServer::None && LocalServer)
+	{
+		LocalServer->Stop();
+	}
+	Server = EServer::None;
 	TellAwaited(TEXT("This machine's game ended first.")); // Last, as they may ask for another
 }
 
@@ -581,19 +619,7 @@ void UPurrMatch::Initialize(FSubsystemCollectionBase& Collection)
 	});
 }
 
-// Whether a level has simulated Actors of its own, or a Level Instance that may hold some and that Unreal loads once it's begun
-static bool Has(UWorld* World, bool& bMay)
-{
-	const bool bHas = bool(TActorIterator<ASimulatedActor>(World));
-	for (TActorIterator<AActor> Actor(World); Actor && !bHas && !bMay; ++Actor)
-	{
-		const ILevelInstanceInterface* One = Cast<ILevelInstanceInterface>(*Actor);
-		bMay = One && One->IsLoadingEnabled();
-	}
-	return bHas;
-}
-
-// A level with simulated Actors plays its match
+// A level with simulated Actors has a match, which the start flags or the game's own code starts
 void UPurrMatch::Begin(UWorld* World)
 {
 	const FString Level = LevelOf(*World);
@@ -623,14 +649,14 @@ void UPurrMatch::Begin(UWorld* World)
 	const bool bHas = Has(World, bMay);
 	if (bHas || bMay)
 	{
-		StartLevel(Level, *World, bHas);
+		LoadLevel(Level, *World, bHas);
 		AskByFlags();
 	}
 }
 
-// Starts a level's match under World, from its build: a packaged game has one for each level, and the editor builds Play's.
+// Loads a level's match under World, from its build: a packaged game has one for each level, and the editor builds Play's.
 // False where it has none, which the Output Log explains where the level has simulated Actors (bHas)
-bool UPurrMatch::StartLevel(const FString& Level, UWorld& World, bool bHas)
+bool UPurrMatch::LoadLevel(const FString& Level, UWorld& World, bool bHas)
 {
 	Stop(); // Before a build, which a match that runs would take in
 	bOtherBuilt = false;
@@ -645,7 +671,7 @@ bool UPurrMatch::StartLevel(const FString& Level, UWorld& World, bool bHas)
 			}
 			return false;
 		}
-		return Start(Place);
+		return Load(Place);
 	}
 	if (BuildLevel && World.IsPlayInEditor() && !BuildLevel(Level))
 	{
@@ -662,30 +688,118 @@ bool UPurrMatch::StartLevel(const FString& Level, UWorld& World, bool bHas)
 		}
 		return false;
 	}
-	const bool bStarted = Start(FString());
-	if (bStarted && Starting && World.IsPlayInEditor())
-	{
-		Starting(*this);
-	}
-	return bStarted;
+	return Load(FString());
 }
 
-// What the start flags have this game ask as its first match starts, where its own code has asked nothing
+// The match the start flags have this game be in as a level opens, where its own code has asked for none
 void UPurrMatch::AskByFlags()
 {
 	const UPurrSettings* Settings = GetDefault<UPurrSettings>();
-	if (!Match || bFlagsAsked)
+	const bool bServes = FPurrStarts::Has(Settings->StartServerFlags), bPlays = FPurrStarts::Has(Settings->StartClientFlags);
+	if (!Match || Early.IsSet() || (!bServes && !bPlays))
 	{
 		return;
 	}
-	bFlagsAsked = true;
-	if (!Early.IsSet() && FPurrStarts::Has(Settings->StartServerFlags))
+	const bool bOn = GetState() != EPurrSessionState::Offline || StatusNow().start_held; // Play goes on with the last one's (Starting)
+	switch (Settings->HostingMode)
 	{
+	case EPurrHostingMode::SinglePlayer:
+		if (!bOn)
+		{
+			Early = FAsked{ PURR_UNREAL_START };
+		}
+		return;
+	case EPurrHostingMode::Consensus: // No player hosts: whoever is first makes the room, and to open it is to join it
+		Early = FAsked{ PURR_UNREAL_OPEN };
+		return;
+	case EPurrHostingMode::DedicatedServer:
+		if (bServes && GIsEditor && LocalServer)
+		{
+			RunServer(bPlays);
+		}
+		else if (bServes && FPurrStarts::IsServerBuild())
+		{
+			UE_LOG(LogPurr, Error, TEXT("This packaged server runs no match, because Hosting Mode is Dedicated Server and that server is a program of its own, without Unreal. Build it with Tools > PurrNet > Build Dedicated Server. To run matches in a packaged server instead, set Project Settings > Plugins > PurrNet Cheetah > Hosting Mode to Player Hosted."));
+		}
+		else if (bPlays)
+		{
+			Early = FAsked{ PURR_UNREAL_CONNECT, Settings->ServerAddress.TrimStartAndEnd(), Settings->ServerPort };
+		}
+		return;
+	default:
+		break;
+	}
+	if (bServes && !FPurrStarts::HostsHere())
+	{
+		if (!bPlays && !bOn)
+		{
+			Ask(PURR_UNREAL_START, FString(), PURR_UNREAL_UNPLAYED);
+		}
 		Early = FAsked{ PURR_UNREAL_OPEN };
 	}
-	else if (!Early.IsSet() && FPurrStarts::Has(Settings->StartClientFlags))
+	else if (bPlays)
 	{
 		Early = TestRoomAsked();
+	}
+	else
+	{
+		UE_LOG(LogPurr, Warning, TEXT("Another game on this computer already runs this project's match, so this one starts none. To have it join that match, tick it in Project Settings > Plugins > PurrNet Cheetah > Start Client Flags too."));
+	}
+}
+
+// Runs this level's dedicated server on this computer, and joins it
+void UPurrMatch::RunServer(bool bJoins)
+{
+	const UPurrSettings* Settings = GetDefault<UPurrSettings>();
+	const FString Address = Settings->ServerAddress.TrimStartAndEnd();
+	Server = EServer::None;
+	if (FPurrStarts::HostsHere(Settings->ServerPort))
+	{
+		UE_LOG(LogPurr, Log, TEXT("A server already runs on port %d of this computer, so this game uses that one."), Settings->ServerPort);
+		if (bJoins)
+		{
+			Early = FAsked{ PURR_UNREAL_CONNECT, Address, Settings->ServerPort };
+		}
+		return;
+	}
+	const FString Why = LocalServer->Run(Levels[0], Settings->ServerPort, Address == TEXT("127.0.0.1") || Address == TEXT("localhost"));
+	if (!Why.IsEmpty())
+	{
+		UE_LOG(LogPurr, Error, TEXT("The dedicated server didn't start: %s"), *Why);
+		return;
+	}
+	Server = bJoins ? EServer::Joined : EServer::Watched;
+}
+
+void UPurrMatch::FollowServer()
+{
+	if (Server == EServer::None || !LocalServer)
+	{
+		return;
+	}
+	if (Server == EServer::JoinedAgain || Server == EServer::WatchedAgain) // This game took a new build, and a server of the last one isn't its any more
+	{
+		const bool bJoins = Server == EServer::JoinedAgain;
+		LocalServer->Stop();
+		RunServer(bJoins);
+		UE_LOG(LogPurr, Log, TEXT("The game changed, so its dedicated server was built again and the match starts over."));
+		return;
+	}
+	FString Why;
+	const IPurrLocalServer::EState Is = LocalServer->Follow(Why);
+	if (Is == IPurrLocalServer::EState::Ended)
+	{
+		UE_LOG(LogPurr, Error, TEXT("The dedicated server stopped: %s"), *Why);
+		Server = EServer::None;
+	}
+	else if (Is == IPurrLocalServer::EState::Listens && Server == EServer::Joined)
+	{
+		Server = EServer::Watched;
+		if (GetState() == EPurrSessionState::Offline && !Early.IsSet() && !StatusNow().start_held) // Else the game's own code asked meanwhile
+		{
+			const UPurrSettings* Settings = GetDefault<UPurrSettings>();
+			Early = FAsked{ PURR_UNREAL_CONNECT, Settings->ServerAddress.TrimStartAndEnd(), Settings->ServerPort };
+		}
 	}
 }
 
@@ -701,7 +815,7 @@ UPurrMatch::FAsked UPurrMatch::TestRoomAsked()
 
 bool UPurrMatch::HasTestRoom()
 {
-	return FPurrStarts::Any();
+	return FPurrStarts::Meets();
 }
 
 bool UPurrMatch::JoinTestRoom()
@@ -783,6 +897,7 @@ void UPurrMatch::Advance(float DeltaSeconds)
 		WaitEarly(DeltaSeconds);
 		return;
 	}
+	FollowServer();
 	if (Early.IsSet() && !IsTravelling()) // With this level's match, before its first frame
 	{
 		const FAsked Asked = MoveTemp(*Early);
@@ -985,6 +1100,11 @@ bool UPurrMatch::FollowLevel(const purr_unreal_api& Api)
 		if (LevelsOf)
 		{
 			ReadLevels();
+			if (Server != EServer::None)
+			{
+				Server = Server == EServer::Joined || GetState() != EPurrSessionState::Offline ? EServer::JoinedAgain : EServer::WatchedAgain;
+				Ask(PURR_UNREAL_LEAVE);
+			}
 		}
 		LevelsOf = Now;
 		bOpensLevels = Api.type(Match, "UnrealLevel") != 0; // Also where it opens none but its own again
@@ -1611,9 +1731,9 @@ bool UPurrMatch::IsMine(const FPurrEntity& Entity) const
 bool UPurrMatch::Ask(const FAsked& Asked)
 {
 	const int32 What = Asked.What;
-	const bool bStarts = What == PURR_UNREAL_OPEN || What == PURR_UNREAL_JOIN || What == PURR_UNREAL_CONNECT;
+	const bool bStarts = What == PURR_UNREAL_START || What == PURR_UNREAL_OPEN || What == PURR_UNREAL_JOIN || What == PURR_UNREAL_CONNECT;
 	const bool bWaits = !Match || IsTravelling(); // The match it's of comes with the next level
-	if (bStarts && What != PURR_UNREAL_OPEN && Asked.Text.IsEmpty() && (bWaits || Asked.Done.IsBound())) // A match would refuse it only then
+	if ((What == PURR_UNREAL_JOIN || What == PURR_UNREAL_CONNECT) && Asked.Text.IsEmpty() && (bWaits || Asked.Done.IsBound())) // A match would refuse it only then
 	{
 		const TCHAR* Why = What == PURR_UNREAL_JOIN ? TEXT("Enter the match's code.") : TEXT("Enter the match's address.");
 		if (!Asked.Done.ExecuteIfBound(Failed(EPurrDisconnectReason::Failed, Why)))
@@ -1638,7 +1758,7 @@ bool UPurrMatch::Ask(const FAsked& Asked)
 	{
 		if (!bTakesBack)
 		{
-			UE_LOG(LogPurr, Error, TEXT("%s: no match is running. A level with simulated Actors starts one: check IsRunning first."), Called(What));
+			UE_LOG(LogPurr, Error, TEXT("%s: this level has no match. A level with simulated Actors has one: check IsRunning first."), Called(What));
 		}
 		return bTakesBack;
 	}
@@ -1670,6 +1790,10 @@ bool UPurrMatch::Ask(const FAsked& Asked)
 	if (Done.IsBound())
 	{
 		Awaited.Emplace(Request, Done);
+	}
+	if (bStarts && Starting && GetGameInstance()->GetWorld() && GetGameInstance()->GetWorld()->IsPlayInEditor())
+	{
+		Starting(*this, What == PURR_UNREAL_START && !Asked.Number);
 	}
 	return true;
 }
@@ -1703,7 +1827,7 @@ bool UPurrMatch::AskUnder(FAsked Asked)
 	{
 		Why = FString::Printf(TEXT("There is no level named %s with a match to play."), *Named);
 	}
-	else if (!StartLevel(Level, *World, true))
+	else if (!LoadLevel(Level, *World, true))
 	{
 		Why = FString::Printf(TEXT("The match of %s couldn't start. The level needs a simulated Actor. The Output Log has any other error."), *Named);
 	}
@@ -1714,7 +1838,6 @@ bool UPurrMatch::AskUnder(FAsked Asked)
 		return false;
 	}
 	bOtherBuilt = !FPlatformProperties::RequiresCookedData();
-	bFlagsAsked = true; // The game's own code asks instead
 	Levels[0] = Level;
 	LevelNumber = INDEX_NONE; // Unreal has none of the match's
 	Under = EUnder::Asks;

@@ -5,7 +5,7 @@
 #include "MatchAuthenticator.h"
 #include "PurrSettings.generated.h"
 
-/** Who runs the matches this game opens to others. */
+/** Who runs this game's matches. */
 UENUM()
 enum class EPurrHostingMode : uint8
 {
@@ -13,9 +13,13 @@ enum class EPurrHostingMode : uint8
 	PlayerHosted,
 	/** Every player's machine runs the match and PurrLay puts their inputs in order, so it goes on when whoever opened it leaves. */
 	Consensus,
+	/** A server you deploy runs the matches, and players join it. Open has nothing to open. */
+	DedicatedServer,
+	/** One player and no network. Start starts the match, and nobody can join it. */
+	SinglePlayer,
 };
 
-/** The games that the start flags name. */
+/** The games that the start flags name. A game neither names is in no match until its own code calls UPurrMatch. */
 UENUM(meta = (Bitflags, UseEnumValuesAsMaskValuesInEditor = "true"))
 enum class EPurrStartFlags : uint8
 {
@@ -75,7 +79,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Online")
 	FString ProjectKey;
 
-	/** Who runs the matches this game opens. Consensus works without a Project Key while you play in the editor. A packaged game needs one, and its build registered with that project: Play and packaging register them with the account signed in to Tools > PurrNet > PurrNet Packages. */
+	/** Who runs this game's matches. Consensus works without a Project Key while you play in the editor. A packaged game needs one, and its build registered with that project: Play and packaging register them with the account signed in to Tools > PurrNet > PurrNet Packages. */
 	UPROPERTY(Config, EditAnywhere, Category = "Online")
 	EPurrHostingMode HostingMode = EPurrHostingMode::Consensus;
 
@@ -87,13 +91,20 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Online")
 	TSoftClassPtr<UMatchAuthenticator> Authenticator;
 
-	/** The games that open their match by themselves as it starts, in your own test room, so you test two players with no menu. A game both name hosts. Clear them before you release a game whose menu opens its matches. */
+	/** The games that start a level's match by themselves, as its server. With the client flags too, a game runs the match and plays in it. Without them it runs the match with no player of its own. A game neither names is in no match until your code calls UPurrMatch: clear them for a game whose menu opens its matches. */
 	UPROPERTY(Config, EditAnywhere, Category = "Testing", meta = (Bitmask, BitmaskEnum = "/Script/Purr.EPurrStartFlags"))
-	int32 StartServerFlags = 0;
+	int32 StartServerFlags = int32(EPurrStartFlags::Editor) | int32(EPurrStartFlags::ServerBuild);
 
-	/** The games that join that match by themselves as they start. With Consensus nobody hosts: whoever starts first opens the room, and the others join it. */
+	/** The games that join that match by themselves. In Single Player and Consensus nobody hosts, so either flag starts it: with Consensus, whoever comes first opens your own test room and the others join it. */
 	UPROPERTY(Config, EditAnywhere, Category = "Testing", meta = (Bitmask, BitmaskEnum = "/Script/Purr.EPurrStartFlags"))
-	int32 StartClientFlags = 0;
+	int32 StartClientFlags = int32(EPurrStartFlags::Editor) | int32(EPurrStartFlags::StandaloneGame) | int32(EPurrStartFlags::ClientBuild);
+
+	/** Where the games that Start Client Flags name join the dedicated server. 127.0.0.1 is this computer, where Play runs it as Start Server Flags name the editor. */
+	UPROPERTY(Config, EditAnywhere, Category = "Testing", meta = (EditCondition = "HostingMode == EPurrHostingMode::DedicatedServer"))
+	FString ServerAddress = TEXT("127.0.0.1");
+
+	UPROPERTY(Config, EditAnywhere, Category = "Testing", meta = (ClampMin = "1", ClampMax = "65535", EditCondition = "HostingMode == EPurrHostingMode::DedicatedServer"))
+	int32 ServerPort = 7777;
 
 	/**
 	 * Runs each tick of the match twice, and says in the Output Log where the two came out differently: what would desync

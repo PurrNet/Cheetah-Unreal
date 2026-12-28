@@ -15,7 +15,7 @@ extern "C" {
 // with the embed's own number, so the whole's version has both
 #define PURR_UNREAL_TABLE 29u
 // <embed_api version>
-#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 65u)
+#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 66u)
 // </embed_api>
 
 typedef struct purr_unreal_match purr_unreal_match;
@@ -218,14 +218,25 @@ typedef struct purr_unreal_session {
     char room[64], text[256];
 } purr_unreal_session;
 
+// Who runs the matches a game opens and joins, by the numbers Project Settings keeps (EPurrHostingMode)
+typedef enum purr_unreal_hosting {
+    PURR_UNREAL_PLAYER = 0, // The machine that opens one
+    PURR_UNREAL_CONSENSUS = 1, // Every machine in it, in PurrLay's order
+    PURR_UNREAL_DEDICATED = 2, // A server of the game's, which this machine joins
+    PURR_UNREAL_SINGLE = 3, // This machine alone, which nobody joins
+} purr_unreal_hosting;
+
+// `number` of a PURR_UNREAL_START: this machine runs the match with no player of its own in it (PURR_START_UNPLAYED)
+#define PURR_UNREAL_UNPLAYED 1u
+
 typedef struct purr_unreal_api {
     uint32_t version; // PURR_UNREAL_VERSION
 
-    // Starts the game `folder` has the build of (UTF-8), one at a time a process. NULL, and `why` says what to do. With
-    // `consensus`, the matches it opens and the codes it joins by are Consensus rooms', opened in PurrLay's `region`, ""
-    // for the one that answers first. `room`: the code the rooms it opens have, "" for a new
+    // Loads the game `folder` has the build of (UTF-8), one at a time a process, in no match until one is started, opened or
+    // joined (`request`). NULL, and `why` says what to do. With PURR_UNREAL_CONSENSUS, the matches it opens and the codes it
+    // joins by are Consensus rooms', opened in PurrLay's `region`, "" for the one that answers first. `room`: the code the rooms it opens have, "" for a new
     // one each time. In Consensus, where that room is there already, opening is joining it
-    purr_unreal_match *(*open)(const char *folder, const char *project_key, bool consensus, const char *region, const char *room, char *why, uint32_t capacity);
+    purr_unreal_match *(*open)(const char *folder, const char *project_key, purr_unreal_hosting hosting, const char *region, const char *room, char *why, uint32_t capacity);
     void (*close)(purr_unreal_match *match);
 
     // The bit of a key in purr_unreal_input.keys, by its name in purr/devices.h (`w`, `digit1`, `leftShift`): -1 for none

@@ -5,11 +5,11 @@
 A scene with simulated objects in it is one of the match's scenes: every machine has the same ones loaded, and their
 simulated objects are the match's, placed as the scene places them, with the values you gave them in the Inspector.
 
-- **The level you press Play in** starts the match: its simulated Actors are the match's, and so is its plain collision
-  (static meshes, brushes, a Landscape), which needs no class of yours. Press Play in any level that has a simulated Actor.
-- **A packaged game** starts it in the level it opens. A level with no simulated Actor (a menu) starts none: the match
-  starts as the menu opens a level that has some. To play with others, see
-  [A menu before the match](#a-menu-before-the-match).
+- **The level you press Play in** is the match's, once [something starts it](network.md#what-starts-a-match): its simulated
+  Actors, and its plain collision (static meshes, brushes, a Landscape), which needs no class of yours. Press Play in any
+  level that has a simulated Actor.
+- **A packaged game**'s match has the level it opens. A level with no simulated Actor (a menu) has no match: it starts with
+  the level the menu opens. See [A menu before the match](#a-menu-before-the-match).
 - **A level simulated code opens** (`UGameplayStatics::OpenLevel`) is the match's: opened on every machine at one tick, and
   the match goes on ([Restarting, the next level, and scenes beside each other](scene-loads.md)).
 - **What simulated code spawns** (a `TSubclassOf` set in Details) is read too: a Blueprint's values are its Details, and
@@ -21,8 +21,8 @@ simulated objects are the match's, placed as the scene places them, with the val
 
 ## A menu before the match
 
-A game can open in a menu, a level with no simulated Actor. Open a level from it as in any Unreal game, and the match
-starts with that level by itself. To play with others, name the level as you open or join a match:
+A game can open in a menu, a level with no simulated Actor. To play alone, start a match and open a level as in any Unreal
+game: the match starts with that level. To play with others, name the level as you open or join a match:
 
 ```cpp
 #pragma once
@@ -52,7 +52,11 @@ class UTitleWidget : public UUserWidget
 	}
 
 public:
-	UFUNCTION(BlueprintCallable) void Play() { UGameplayStatics::OpenLevel(this, TEXT("Race")); }       // a match of this machine's own
+	UFUNCTION(BlueprintCallable) void Play()                                                            // a match of this machine's own
+	{
+		Match()->Start();
+		UGameplayStatics::OpenLevel(this, TEXT("Race"));
+	}
 	UFUNCTION(BlueprintCallable) void Host() { Match()->Open(TEXT("Race"), Say()); }                    // others can join
 	UFUNCTION(BlueprintCallable) void Join(const FString& Code) { Match()->Join(Code, TEXT("Race"), Say()); }    // the host's match
 };
@@ -60,6 +64,8 @@ public:
 
 In Blueprint, set the **Level** pin of **Join Match**, **Open Match** or **Connect To Match**.
 
+- **Opening a level starts no match by itself**, unless the [start flags](network.md#what-starts-a-match) name this game. A call
+  like the ones above comes before them, so the menu decides.
 - **The menu stays until this machine is in the match.** Then the level opens. If it fails, the player is still in the menu,
   and `Message` says why ([Know how a join went](network.md#know-how-a-join-went)).
 - **Without a level**, open it yourself on the next line: `Match()->Join(Code)`, then `UGameplayStatics::OpenLevel(this,

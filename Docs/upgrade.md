@@ -50,3 +50,17 @@ version or clear it so the plugin uses its own.)
 
 Where you installed the plugin from **Tools > PurrNet > PurrNet Packages**, press **Update** there instead, and restart
 Unreal when it asks.
+
+## From 0.55 and older
+
+A match no longer starts by itself as a level loads: it starts when
+[something starts it](network.md#what-starts-a-match), the start flags or your code. With no flag set and no call to
+`Session`, pressing Play starts no match and spawns no player.
+
+- **A level** used to play alone. The start flags in **Project Settings > Plugins > PurrNet Cheetah > Testing** start a match
+  now, on by default: Play and a Standalone Game meet in this computer's test room.
+- **A game whose menu decides** clears the flags and calls `Start` of **Purr Match**, **Open Match** or **Join Match**. In no
+  match, **Open Match** starts one.
+- **A menu's Play button** that only opens a level now starts a match first
+  ([A menu before the match](scenes.md#a-menu-before-the-match)).
+- **Hosting Mode** has two more choices, **Dedicated Server** and **Single Player**.
