@@ -75,9 +75,11 @@ bool FPurrStarts::HostsHere(int32 At)
 	Here->SetPort(At);
 	uint8 Bytes[16] = {};
 	int32 Count = 0;
-	if (!Socket->Connect(*Here) || !Socket->Send(Bytes, 1, Count))
+	if (!Socket->SetNonBlocking(true) || !Socket->Connect(*Here) || !Socket->Send(Bytes, 1, Count))
 	{
 		return false;
 	}
-	return !Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::FromMilliseconds(100)) || Socket->Recv(Bytes, sizeof Bytes, Count);
+	// Until there's an answer or an error. What it returns isn't asked: on Linux it says no to an error
+	Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::FromMilliseconds(100));
+	return Socket->Recv(Bytes, sizeof Bytes, Count) || Sockets->GetLastErrorCode() == SE_EWOULDBLOCK; // It took the byte and says nothing
 }

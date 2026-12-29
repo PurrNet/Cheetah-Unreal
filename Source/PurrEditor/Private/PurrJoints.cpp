@@ -21,7 +21,10 @@ namespace
 		return k ? TEXT("B") : TEXT("A");
 	}
 
-	// The simulated Actor its first end is of, or its second (1), or null for the world: what an Actor is attached to moves it
+	// The level's Actors whose class isn't simulated that are bodies of the match, while its joints are written
+	const TSet<const AActor*>* Plain = nullptr;
+
+	// The Actor of the match its first end is of, or its second (1), or null for the world: what an Actor is attached to moves it
 	const AActor* End(const UPhysicsConstraintComponent* Of, int32 Which)
 	{
 		UPrimitiveComponent* Given[2] = {}; // As a constructor's SetConstrainedComponents has it, which Details doesn't show
@@ -30,7 +33,7 @@ namespace
 		const AActor* Named = Which ? Of->ConstraintActor2 : Of->ConstraintActor1;
 		const FName Part = Which ? Of->ComponentName2.ComponentName : Of->ComponentName1.ComponentName;
 		const AActor* Is = Given[Which] ? Given[Which]->GetOwner() : Named ? Named : Part.IsNone() ? nullptr : Of->GetOwner();
-		while (Is && !Is->IsA<ASimulatedActor>())
+		while (Is && !Is->IsA<ASimulatedActor>() && !(Plain && Plain->Contains(Is)))
 		{
 			Is = Is->GetAttachParentActor();
 		}
@@ -409,8 +412,9 @@ void PurrJoints::Hold(const AActor* Actor, TArray<FPurrBodies::FChild>& Out)
 	}
 }
 
-FString PurrJoints::Write(UWorld* Level, const TMap<const AActor*, FString>& Names, TSet<const AActor*>& Named, bool bCoded)
+FString PurrJoints::Write(UWorld* Level, const TMap<const AActor*, FString>& Names, TSet<const AActor*>& Named, bool bCoded, const TSet<const AActor*>& Own)
 {
+	const TGuardValue<const TSet<const AActor*>*> Known(Plain, &Own);
 	TArray<const UPhysicsConstraintComponent*> All;
 	for (TActorIterator<AActor> Actor(Level); Actor; ++Actor)
 	{
@@ -428,8 +432,8 @@ FString PurrJoints::Write(UWorld* Level, const TMap<const AActor*, FString>& Nam
 		if (bCoded && Its->IsA<ASimulatedActor>()) // Hold has said what is wrong with it
 		{
 			const AActor* const By[] = { End(One, 0), End(One, 1) };
-			const auto Known = [&Names](const AActor* End) { return !End || Names.Contains(End); };
-			if (Names.Contains(Its) && Known(By[0]) && Known(By[1]) && By[0] != By[1] && ((By[0] && By[0] != Its) || (By[1] && By[1] != Its)) && !Algo::FindByPredicate(By, [](const AActor* End) { return End && !HasBody(End); }))
+			const auto Has = [&Names](const AActor* End) { return !End || Names.Contains(End); };
+			if (Names.Contains(Its) && Has(By[0]) && Has(By[1]) && By[0] != By[1] && ((By[0] && By[0] != Its) || (By[1] && By[1] != Its)) && !Algo::FindByPredicate(By, [](const AActor* End) { return End && !HasBody(End); }))
 			{
 				Out += FString::Printf(TEXT("    %s Of = %s, Which = %llu%s%s });\n"), Asks, *Names[Its], Purr::ComponentKey(*One), By[0] ? *(TEXT(", First = ") + Names[By[0]]) : TEXT(""),
 					By[1] ? *(TEXT(", Second = ") + Names[By[1]]) : TEXT(""));

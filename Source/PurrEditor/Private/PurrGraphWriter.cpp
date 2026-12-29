@@ -889,11 +889,10 @@ FString FPurrGraphWriter::Params(const UEdGraphNode* Node)
 		{
 			continue;
 		}
-		const FString Type = Cast<UK2Node_MatchEvent>(Node) ? FieldType(Pin->PinType) : TypeName(Pin->PinType);
+		const FString Type = TypeName(Pin->PinType);
 		if (Type.IsEmpty())
 		{
-			const bool bActor = Pin->PinType.PinSubCategoryObject == AActor::StaticClass();
-			Fail(Node, FString::Printf(TEXT("The match can't take '%s', %s.%s"), *Pin->GetDisplayName().ToString(), *S::TypeToText(Pin->PinType).ToString(), bActor ? TEXT(" Make it a Simulated Actor.") : TEXT("")));
+			Fail(Node, FString::Printf(TEXT("The match can't take '%s', %s."), *Pin->GetDisplayName().ToString(), *S::TypeToText(Pin->PinType).ToString()));
 			continue;
 		}
 		const bool bWhole = Pin->PinType.IsContainer() || Type == TEXT("FString") || (Cast<UK2Node_MatchEvent>(Node) && Type != TEXT("FPlayerID"));

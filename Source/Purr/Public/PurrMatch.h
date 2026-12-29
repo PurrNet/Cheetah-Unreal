@@ -242,9 +242,11 @@ public:
 	 * Consensus room, and a new match starts there once PurrLay let this player in, in the level this one is in:
 	 * OnDisconnected says if it didn't. In a menu, a level with no simulated Actors, it waits for the level that Open Level
 	 * brings, whose match starts with its room. Leave takes that back. False where this machine only joined a match.
+	 * Code is a room code of your own instead of a random one: 6 letters and digits, without I, O, 0 and 1, like "K7QF2M".
+	 * If another room has it, the room doesn't open and OnDisconnected says so.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
-	bool Open(int32 Port = 0);
+	bool Open(int32 Port = 0, const FString& Code = TEXT(""));
 
 	/** No more machines can join. Those in it stay. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
@@ -271,8 +273,8 @@ public:
 	 * menu: the level the match is played in, as Open Level takes it. The menu stays until this machine is in the match, and then
 	 * the level opens. If it fails, the menu stays. Without Level, it is this level's match, or the next one's that opens.
 	 */
-	void Open(FPurrSessionDone Done, int32 Port = 0);
-	void Open(const FString& Level, FPurrSessionDone Done, int32 Port = 0);
+	void Open(FPurrSessionDone Done, int32 Port = 0, const FString& Code = FString());
+	void Open(const FString& Level, FPurrSessionDone Done, int32 Port = 0, const FString& Code = FString());
 	void Join(const FString& Code, FPurrSessionDone Done);
 	void Join(const FString& Code, const FString& Level, FPurrSessionDone Done);
 	void ConnectTo(const FString& Address, int32 Port, FPurrSessionDone Done);
@@ -444,6 +446,8 @@ public:
 	ASimulatedActor* GetActor(const FPurrEntity& Entity) const;
 	/** ...or the one a part of whose body the entity is: a second shape of it, or a wheel. */
 	ASimulatedActor* GetActorWith(const FPurrEntity& Entity) const;
+	/** The entity a level's Actor shows, a simulated one or one simulated code points at. None: the match hasn't it. */
+	FPurrEntity GetEntityOf(const AActor* Actor) const;
 
 	/** Sends a command, as ASimulatedActor::SendCommand does, by the name it has in Purr. False, and Why says what's wrong. */
 	bool Command(const FPurrEntity& Entity, const FString& Name, TConstArrayView<Purr::FArgument> Arguments, FString& Why);

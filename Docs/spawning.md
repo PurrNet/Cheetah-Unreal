@@ -219,7 +219,7 @@ public:
 
 The tags set in Details and in a class's constructor are there from the start. A tag your simulated code names costs one byte an
 Actor. One it works out (`FName(*Text)`), or a loop over `Tags`, gives each simulated Actor its whole list of names, which is
-slower to ask. An Actor that isn't simulated is in no match, so no tag finds it there; the build warns of one with a tag that
+slower to ask. An Actor that isn't simulated and that no simulated one points at is in no match, so no tag finds it there; the build warns of one with a tag that
 simulated code asks for. In `Tick`, code of yours may give an Actor any tag simulated code doesn't name.
 
 A `UPROPERTY` of a simulated class's type (`UPROPERTY() TObjectPtr<ATarget> Target;`) names another Actor on every machine.

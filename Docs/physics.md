@@ -373,8 +373,8 @@ a component meets stays the Actor's: `Body->SetCollisionResponseToChannel`.
 ## A collider's size
 
 Your code resizes a collision component as in Unreal, `SetBoxExtent`, `SetSphereRadius`, `SetCapsuleSize`,
-`SetCapsuleRadius` and `SetCapsuleHalfHeight`, and moves it on its Actor with `SetRelativeLocation` and
-`AddRelativeLocation`. The getters read them back, scaled and unscaled. What it touches follows from the next step.
+`SetCapsuleRadius` and `SetCapsuleHalfHeight`, and [moves it](#a-part-that-moves) on its Actor. The getters read them back,
+scaled and unscaled. What it touches follows from the next step.
 
 ```cpp
 #include "Components/CapsuleComponent.h"
@@ -400,10 +400,72 @@ public:
 In a Blueprint: drag the component into **Simulated Tick**'s graph and use its **Set Box Extent**, **Set Sphere Radius**,
 **Set Capsule Size**, **Set Relative Location** and the others.
 
-The Actor's scale sizes it as in Unreal, what's attached to a component goes with it when it moves, and the components
-show the match's size on every machine. A character that walks by its capsule crouches with
+The Actor's scale sizes it as in Unreal, and the components show the match's size on every machine. A character that walks by its capsule crouches with
 `Match::SetCapsuleHalfHeight` ([A character](#a-character)). Set the Purr Body's **Mass** if a resized Actor should keep its
-weight. An Actor's root isn't moved on itself: `SetActorLocation` moves the Actor.
+weight.
+
+## A part that moves
+
+A door's panel on a hinge, a turret's barrel, a muzzle: name the component in a `UPROPERTY` and simulated code asks where
+it is and moves it, by Unreal's own calls. Any component with a place will do: a Scene Component, an Arrow, a Camera, a
+light, a mesh, a collision component. What is attached to one goes with it, and so does its collision.
+
+```cpp
+#include "Components/StaticMeshComponent.h"
+
+UCLASS()
+class AHingedDoor : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> Hinge;         // at the door's edge
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Panel;    // attached to Hinge: it blocks where it is
+	UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> Handle;        // attached to Panel
+	UPROPERTY() bool bOpen = false;
+	UPROPERTY() float Angle = 0;
+
+	AHingedDoor()
+	{
+		Hinge = CreateDefaultSubobject<USceneComponent>(TEXT("Hinge"));
+		Hinge->SetupAttachment(RootComponent);
+		Panel = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Panel"));
+		Panel->SetupAttachment(Hinge);
+		Panel->SetRelativeLocation(FVector(50, 0, 0));
+		Handle = CreateDefaultSubobject<USceneComponent>(TEXT("Handle"));
+		Handle->SetupAttachment(Panel);
+	}
+
+	SIMULATE() void Swing()
+	{
+		Angle = FMath::FInterpConstantTo(Angle, bOpen ? 90.f : 0.f, Match::DeltaTime(), 180.f);
+		Hinge->SetRelativeRotation(FRotator(0, Angle, 0));
+	}
+
+	bool IsInReach(const FVector& From) const { return FVector::Dist(From, Handle->GetComponentLocation()) < 150; }
+};
+```
+
+- **Asked**: `GetComponentLocation`, `GetComponentRotation`, `GetComponentQuat`, `GetComponentScale`,
+  `GetComponentTransform`, `GetForwardVector`, `GetRightVector`, `GetUpVector`, and `GetRelativeLocation`,
+  `GetRelativeRotation`, `GetRelativeScale3D`, `GetRelativeTransform`.
+- **Said**: `SetRelativeLocation`, `SetRelativeRotation`, `SetRelativeLocationAndRotation`, `SetRelativeScale3D`,
+  `SetRelativeTransform`, the same of `World`, and `AddRelativeLocation`, `AddRelativeRotation`, `AddLocalOffset`,
+  `AddLocalRotation`, `AddWorldOffset` and `AddWorldRotation`. None of them sweeps: trace first where something may be in
+  the way.
+
+In a Blueprint: drag the component into **Simulated Tick**'s graph and use the same nodes, **Get World Location**, **Set
+Relative Rotation**, **Get Forward Vector** and the others.
+
+Every machine shows the parts moving smoothly between ticks. A component no simulated code names is this machine's alone.
+
+| What | Do this |
+| --- | --- |
+| The Actor's root | It's the Actor: move it with `SetActorLocation` and `SetActorRotation` |
+| A component on a bone, or at the end of a Spring Arm | The match has it where it rests. Ask a Purr Animator for a bone: `Animator->GetSocketLocation(TEXT("hand_r"))` |
+| A camera with **Use Pawn Control Rotation** | Read which way the player looks with `Input::GetControlRotation()` |
+| A Skeletal Mesh that a Purr Animator plays or with collision on its bones, a Purr Wheel, a Physics Constraint, or what carries one | Its place can be asked and not moved |
+| `AttachToComponent`, `DetachFromComponent` | A component stays on the one it's made on. Attach an Actor with `AttachToActor` |
+| An Actor of the level attached to a part that moves | It goes with the Actor's root. Make it a component, or move it in simulated code |
 
 ## Touches
 

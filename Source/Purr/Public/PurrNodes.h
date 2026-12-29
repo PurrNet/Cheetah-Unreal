@@ -345,6 +345,22 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Match|Mesh")
 	static TArray<int32> MatchMeshGetTriangles(const FMatchMesh& Mesh) { return Mesh.GetTriangles(); }
 
+	/** The points to walk to in turn over the ground the level's Nav Mesh Bounds Volumes have made, the start's and the end's included. Agent is one of Project Settings > Navigation System's, None for the first. Area Mask has a bit for each area it may walk (Match Navigation Area Mask): -1 is every one. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Navigation", meta = (Keywords = "path AI nav mesh find path to location", AdvancedDisplay = "Agent,AreaMask"))
+	static EPathStatus MatchNavigationFindPath(FVector From, FVector To, TArray<FVector>& Corners, FName Agent = NAME_None, int32 AreaMask = -1) { return FMatchNavigation::For(Agent).FindPath(From, To, Corners, AreaMask); }
+
+	/** The point of that ground nearest Point. False for no ground, and it's Point then. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Navigation", meta = (Keywords = "path AI nav mesh project point", AdvancedDisplay = "Agent,AreaMask"))
+	static bool MatchNavigationNearest(FVector Point, FVector& OnGround, FName Agent = NAME_None, int32 AreaMask = -1) { return FMatchNavigation::For(Agent).Nearest(Point, OnGround, AreaMask); }
+
+	/** Whether that ground ends on the way from From straight to To. Stop is where, or To. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Navigation", meta = (Keywords = "path AI nav mesh line", AdvancedDisplay = "Agent,AreaMask"))
+	static bool MatchNavigationRaycast(FVector From, FVector To, FVector& Stop, FName Agent = NAME_None, int32 AreaMask = -1) { return FMatchNavigation::For(Agent).Raycast(From, To, Stop, AreaMask); }
+
+	/** The bit an Area Mask has for an area: Bitwise OR a few for those alone, and Bitwise NOT for all the others. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Match|Navigation", meta = (Keywords = "path AI nav mesh area filter"))
+	static int32 MatchNavigationAreaMask(TSubclassOf<UNavAreaBase> Area) { return FMatchNavigation::MaskOf(Area); }
+
 	/** What the match's AI walks over: the mesh's triangles that face up. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Navigation", meta = (Keywords = "path AI nav mesh"))
 	static FMatchNavMesh MatchNavMeshFromMesh(const FMatchMesh& Mesh) { return FMatchNavMesh::FromMesh(Mesh); }

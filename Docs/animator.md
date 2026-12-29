@@ -101,10 +101,16 @@ names, and a notify state sends the event as it starts.
 
 A class of notify with nothing to say to the match, such as **Play Sound**, runs on this machine, as Unreal has it.
 
+## Where a bone is
+
+`GetSocketLocation(TEXT("hand_r"))` on the animator is where this tick's pose has a bone or a socket, and
+`GetSocketRotation` and `GetSocketTransform` say the rest.
+
 ## Bones and time
 
 - **Bones**: the bones of the model are placed from the match's pose every frame, so what a player sees is what the
   match's hitboxes saw, rollbacks included.
+- **What you read of a bone** in simulated code is this tick's pose, with what your code moved ([Where a bone is](#where-a-bone-is)).
 - **Time**: the Purr Animator advances by the match's scaled tick length, so pausing the match (a time scale of `0`)
   freezes animations and clip events on every machine (see [The match clock](time-scale.md)).
 

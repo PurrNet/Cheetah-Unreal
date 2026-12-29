@@ -15,7 +15,7 @@ extern "C" {
 // with the embed's own number, so the whole's version has both
 #define PURR_UNREAL_TABLE 29u
 // <embed_api version>
-#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 66u)
+#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 67u)
 // </embed_api>
 
 typedef struct purr_unreal_match purr_unreal_match;
@@ -315,9 +315,10 @@ typedef struct purr_unreal_api {
     bool (*opening)(purr_unreal_match *match, const char *name, const purr_unreal_value *values, uint32_t count, char *why, uint32_t capacity);
 
     // Sets what this player's input is from now on, by its struct's name and its fields'. One
-    // left out keeps its default, or is the devices' to fill
+    // left out keeps its default, or is the devices' to fill. One set for a match that wasn't there yet has `waited`: what
+    // moved then, its Accumulate fields, is in none of the match's ticks
     purr_unreal_input_set (*set_input)(purr_unreal_match *match, const char *name, const purr_unreal_named *fields, uint32_t count,
-                                       char *why, uint32_t capacity);
+                                       bool waited, char *why, uint32_t capacity);
 
     // Writes a field of one of the game's local singletons, which its next ticks read. False where it has no such field
     bool (*local)(purr_unreal_match *match, uint32_t type, uint32_t offset, const void *value, uint32_t size);

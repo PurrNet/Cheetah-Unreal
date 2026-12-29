@@ -115,7 +115,7 @@ bool FPurrGiven::Set(const UScriptStruct& Struct, const FString& Called, const v
 	return true;
 }
 
-bool FPurrGiven::Give(const purr_unreal_api& Api, purr_unreal_match* Match)
+bool FPurrGiven::Give(const purr_unreal_api& Api, purr_unreal_match* Match, bool bWaited)
 {
 	TArray<purr_unreal_named, TInlineAllocator<16>> All;
 	FPurrParts Parts;
@@ -124,7 +124,7 @@ bool FPurrGiven::Give(const purr_unreal_api& Api, purr_unreal_match* Match)
 		All.Add({ Field.Name.GetData(), Parts.Of(Field.Value) });
 	}
 	char Why[1024] = "";
-	const purr_unreal_input_set Is = Api.set_input(Match, TCHAR_TO_UTF8(*Name), All.GetData(), uint32(All.Num()), Why, sizeof Why);
+	const purr_unreal_input_set Is = Api.set_input(Match, TCHAR_TO_UTF8(*Name), All.GetData(), uint32(All.Num()), bWaited, Why, sizeof Why);
 	bWaits = Is == PURR_UNREAL_INPUT_LATER;
 	if (Is == PURR_UNREAL_INPUT_REFUSED)
 	{
@@ -140,7 +140,7 @@ void FPurrGiven::Renew(const purr_unreal_api& Api, purr_unreal_match* Match)
 {
 	if (!Name.IsEmpty() && bWaits)
 	{
-		Give(Api, Match);
+		Give(Api, Match, true);
 	}
 }
 

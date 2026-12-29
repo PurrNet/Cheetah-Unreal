@@ -79,7 +79,7 @@ static FString CantSay(const UScriptStruct& Struct, bool bInput, FString& Type)
 	{
 		const FString Name = Struct.GetAuthoredNameForField(*It);
 		const FEdGraphPinType Is = PinType(**It);
-		if (FPurrGraphWriter::FieldType(Is).IsEmpty() || (bInput && (Is.IsContainer() || Is.PinCategory == S::PC_String || Is.PinCategory == S::PC_Name)))
+		if (FPurrGraphWriter::TypeName(Is).IsEmpty() || (bInput && (Is.IsContainer() || Is.PinCategory == S::PC_String || Is.PinCategory == S::PC_Name)))
 		{
 			Type = S::TypeToText(Is).ToString();
 			return Name;
@@ -257,7 +257,7 @@ FString FPurrGraphWriter::EditorTypes()
 			const FStructOnScope Its(Struct);
 			for (TFieldIterator<FProperty> It(Struct); It; ++It)
 			{
-				const FString Member = Purr::CodeName(**It), Type = FieldType(PinType(**It));
+				const FString Member = Purr::CodeName(**It), Type = TypeName(PinType(**It));
 				FString Starts;
 				if (!Type.IsEmpty())
 				{
@@ -287,7 +287,7 @@ FString FPurrGraphWriter::Member(const UEdGraphNode* Node, const UScriptStruct* 
 	{
 		return Name;
 	}
-	if (Purr::IsLoose(*Struct) && FieldType(PinType(*Its)).IsEmpty())
+	if (Purr::IsLoose(*Struct) && TypeName(PinType(*Its)).IsEmpty())
 	{
 		return Fail(Node, FString::Printf(TEXT("'%s' of %s is of a type only Unreal has, so the match has none of it. Leave its pin alone here, and read it from the asset or the table in Event Tick or an event of this machine's."),
 			*Struct->GetAuthoredNameForField(Its), *Struct->GetName()));
@@ -374,7 +374,7 @@ FString FPurrGraphWriter::Filled(const UEdGraphNode* Node, const UScriptStruct& 
 	TArray<FString> Items;
 	for (TFieldIterator<FProperty> It(&Struct); It; ++It)
 	{
-		if (!It->Identical_InContainer(At, Starts.GetStructMemory()) && !(Purr::IsLoose(Struct) && FieldType(PinType(**It)).IsEmpty()))
+		if (!It->Identical_InContainer(At, Starts.GetStructMemory()) && !(Purr::IsLoose(Struct) && TypeName(PinType(**It)).IsEmpty()))
 		{
 			Items.Add(TEXT(".") + Purr::CodeName(**It) + TEXT(" = ") + Value(Node, **It, It->ContainerPtrToValuePtr<void>(At), Called));
 		}

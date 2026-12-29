@@ -58,6 +58,25 @@ void Purr::PackActor(FArgument& To, const ASimulatedActor* Actor)
 	To.Add(Key);
 }
 
+void Purr::PackActor(FArgument& To, const AActor* Actor)
+{
+	const ASimulatedActor* Own = Cast<ASimulatedActor>(Actor);
+	if (Own || !Actor)
+	{
+		PackActor(To, Own);
+		return;
+	}
+	const UGameInstance* Game = Actor->GetGameInstance();
+	const UPurrMatch* Match = Game ? Game->GetSubsystem<UPurrMatch>() : nullptr;
+	const FPurrEntity Is = Match ? Match->GetEntityOf(Actor) : FPurrEntity{};
+	if (!Is.Birth && !Is.Lineage)
+	{
+		UE_LOG(LogPurr, Error, TEXT("The match has no %s, so it's sent as none: its class isn't simulated, and no UPROPERTY that simulated code reads is set to it in the level. Set one to it, or derive its class from ASimulatedActor."), *Actor->GetActorNameOrLabel());
+	}
+	const uint64 Key[2] = { Is.Birth, Is.Lineage };
+	To.Add(Key);
+}
+
 void Purr::PackActor(FArgument& To, const USimulatedComponent* Part)
 {
 	PackActor(To, ActorOf(Part));
@@ -116,6 +135,10 @@ void Purr::PackObject(FArgument& To, const UClass* Type, const UObject* Object)
 	{
 		PackAsset(To, Object);
 	}
+	else if (const AActor* Actor = Cast<AActor>(Object))
+	{
+		PackActor(To, Actor);
+	}
 	else PackActor(To, ActorOf(Object));
 }
 
@@ -136,7 +159,7 @@ bool Purr::IsAsset(const UClass* Class)
 
 bool Purr::IsPointedAt(const UClass* Class)
 {
-	return IsSimulated(Class) || IsAsset(Class) || (Class && Class->IsChildOf(UPurrWheelComponent::StaticClass()));
+	return IsSimulated(Class) || IsAsset(Class) || (Class && (Class->IsChildOf(UPurrWheelComponent::StaticClass()) || Class->IsChildOf(AActor::StaticClass())));
 }
 
 UObject* Purr::AsInterface(ASimulatedActor* Actor, const UClass* Interface)
@@ -378,6 +401,12 @@ uint64 Purr::LevelActorKey(const ASimulatedActor& Actor)
 	const FGuid In = WITH_EDITOR ? InstanceGuid(Actor) : Actor.Instance;
 	const FTCHARToUTF8 Name(*(In.IsValid() ? In.ToString() : Actor.GetName()));
 	return CityHash64(Name.Get(), uint32(Name.Length())) >> 1; // Purr's long has a sign
+}
+
+uint64 Purr::PlainActorKey(uint64 By, const AActor& Actor)
+{
+	const FTCHARToUTF8 Name(*FString::Printf(TEXT("%llu/%s"), By, *Actor.GetName()));
+	return CityHash64(Name.Get(), uint32(Name.Length())) >> 1;
 }
 
 ASimulatedActor::ASimulatedActor()

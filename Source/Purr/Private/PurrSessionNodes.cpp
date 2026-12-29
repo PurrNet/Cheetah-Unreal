@@ -32,7 +32,7 @@ UPurrJoinMatch* UPurrJoinMatch::ConnectToMatch(const UObject* WorldContext, cons
 	return Make<UPurrJoinMatch>(WorldContext, [Address, Port, Level = Level.GetLongPackageName()](UPurrMatch& Match, const FPurrSessionDone& Done) { Match.ConnectTo(Address, Port, Level, Done); });
 }
 
-UPurrOpenMatch* UPurrOpenMatch::OpenMatch(const UObject* WorldContext, TSoftObjectPtr<UWorld> Level, int32 Port)
+UPurrOpenMatch* UPurrOpenMatch::OpenMatch(const UObject* WorldContext, TSoftObjectPtr<UWorld> Level, int32 Port, const FString& Code)
 {
-	return Make<UPurrOpenMatch>(WorldContext, [Port, Level = Level.GetLongPackageName()](UPurrMatch& Match, const FPurrSessionDone& Done) { Match.Open(Level, Done, Port); });
+	return Make<UPurrOpenMatch>(WorldContext, [Port, Code, Level = Level.GetLongPackageName()](UPurrMatch& Match, const FPurrSessionDone& Done) { Match.Open(Level, Done, Port, Code); });
 }

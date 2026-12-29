@@ -91,6 +91,8 @@ public:
 - **An override runs for the objects of its class**, both where the base's own code calls the method and where it is
   called through a reference of the base's type. Which body runs is known when the game is built, so a call costs what
   a plain call does; only a call through a reference tests the object's class.
+- **An override runs in the base's order**, unless it says an order of its own. What is ordered against the base's method
+  is ordered against every override of it too.
 - **An override calls the base's body** where it wants it, before its own lines, after them, or not at all.
 - **This machine's code is inherited too**: the base's views and local handlers run for the classes under it, an
   override in its place.

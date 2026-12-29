@@ -40,7 +40,7 @@ public:
 	/** False, and it was said why, for what no match takes. Called: the struct's name, as C++ has it. */
 	bool Set(const UScriptStruct& Struct, const FString& Called, const void* Value);
 	/** The last one set to the match, where it hasn't it. False, and it was said why, where the match refuses it. */
-	bool Give(const purr_unreal_api& Api, purr_unreal_match* Match);
+	bool Give(const purr_unreal_api& Api, purr_unreal_match* Match, bool bWaited);
 	/** Before each frame: one the match wasn't ready for. The match keeps one it has over another build. */
 	void Renew(const purr_unreal_api& Api, purr_unreal_match* Match);
 	/** Another match is to have it. */

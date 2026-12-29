@@ -26,10 +26,22 @@ the one every player uses.
 | **Host Migration** | Host migration. It works with **Hosting Mode** at **Player Hosted** | off |
 | **Propagate Ownership** | Propagate ownership, to the Actors attached to it | on |
 | **Max Rewind** | Max rewind, in seconds | `0` |
+| **Prediction** | How clients keep up. **Rollback** has little or no input delay: a client guesses others' inputs and runs ticks again when a guess was wrong. **Delay** never guesses, and delays input until it reaches the host in time. **Owned** predicts the Actors this player owns (and those attached to them), and shows everything else from the host's confirmed ticks | Rollback |
+| **Prediction Range** | With **Rollback**, how far from this player's Actors a client predicts, in centimeters. Actors farther away show their last confirmed state. `0` predicts everything | `0` |
 | **Correction Smoothing** | How softly Actors move to their right place after a wrong prediction ([Softer or sharper corrections](views.md#make-corrections-softer-or-sharper)) | `1` |
 | **Unreal Collision** | Simulated Actors keep Unreal's own collision, beside the match's. Turn it off for a crowd that moves ([Unreal's own collision](physics.md#unreals-own-collision)) | on |
 | **Authenticator** | Who may join: your `UMatchAuthenticator` class | anyone can join |
 | **Desync Check** | Runs each tick again to find what doesn't agree ([the desync check](testing.md#find-what-doesnt-agree-the-desync-check)) | off |
 
-**Correction Smoothing**, **Unreal Collision** and **Desync Check** are each machine's own: players can differ in them. Clients keep up by rollback: a
-client guesses others' inputs and runs ticks again when a guess was wrong.
+**Correction Smoothing**, **Unreal Collision** and **Desync Check** are each machine's own: players can differ in them.
+
+## Other players overshoot when they stop
+
+A client guesses that another player still holds what they last held, for up to 0.15 seconds. So when they let go, you
+see them go a little too far and ease back. Your own player never does this. To have less of it:
+
+- **Show others from confirmed ticks**: set **Prediction** to **Owned**. They no longer overshoot, and are shown slightly
+  in the past. So is everything else you don't own: a ball you push moves once the host has confirmed it.
+- **Guess less**: mark the movement in your own input with `DontExtrapolate`
+  ([Input from your own script](input.md#input-from-your-own-script)). Others then stop at once in a guess.
+- **Ease back more softly**: set **Correction Smoothing** to `2`. They still go as far.

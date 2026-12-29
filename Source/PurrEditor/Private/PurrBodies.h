@@ -8,6 +8,7 @@ class FPurrAnimBake;
 class FPurrWhole;
 class UBodySetup;
 class UPrimitiveComponent;
+class UPurrWheelComponent;
 class USceneComponent;
 class UStaticMesh;
 
@@ -18,12 +19,13 @@ public:
 	FPurrBodies();
 	~FPurrBodies();
 
-	/** A wheel, a constraint or a collision component simulated code names, of an Actor's: a child of its Actor's entity in the match, as a prefab has one. */
+	/** A wheel, a constraint or a component simulated code names, of an Actor's: a child of its Actor's entity in the match, as a prefab has one. */
 	struct FChild
 	{
 		const USceneComponent* Is = nullptr;
 		FString Name; // The child's
 		FString Text; // `entity PurrWheel0 { ... }`
+		bool bPlace = false; // It's where the component is, and its collision: a wheel and a constraint are another child too
 	};
 
 	/** Whether a simulated Actor of the level has a UPurrBodyComponent or a UPurrWheelComponent, on its class or added to it alone. */
@@ -31,6 +33,8 @@ public:
 	static bool Any(const UClass* Class);
 	/** Whether physics alone moves it in the match, so that it's attached to nothing there, as in Unreal. */
 	static bool Simulates(const AActor* Actor);
+	/** Whether any of its components has collision that something can meet. */
+	static bool HasMet(const AActor& Actor);
 	/** The channels that are kinds of object, a bit each: Unreal's six and the project's own, and not those only a trace asks on. */
 	static int64 Objects();
 
@@ -47,15 +51,35 @@ public:
 	/** ...or gives one of the match another, which every Actor's shapes go by from then on (Box3D.FollowsScale). */
 	bool bResizes = false;
 
-	/** Simulated code sizes a collision component or moves it on its Actor, so each it names says its size and its place
-	 *  (compiler/unreal/colliders.inc, UnrealSized). */
+	/** Simulated code sizes a collision component, so each it names says its size (compiler/unreal/colliders.inc, UnrealSized). */
 	bool bSizes = false;
 
-	/** Where so, those attached to one of Named too, whose shapes go where it does. Called before Of, once Named is filled. */
+	/** ...or turns one off or on, so one with no collision has its shapes ready. */
+	bool bSwitches = false;
+
+	/** Simulated code asks where an Actor's components are, so each it names says its place (PurrScenes.cpp, compiler/unreal/scenes.inc). */
+	bool bPlaces = false;
+
+	/** ...or moves them, so what meets something on one says where on it that is. */
+	bool bShifts = false;
+
+	/** Of the Actor asked for next, a component that a UPROPERTY simulated code names holds, and that UPROPERTY's class. None before the first. */
+	void Ask(const USceneComponent* One, const UClass* As);
+	void AskNone();
+
+	/** Where code moves components, what meets something on one it may move, whose shapes go where it does. Once all are asked for, and before Of. */
 	void NameUnder();
 
-	/** What the match's C++ calls a collision component's class: one whose size it knows by its own name, and any other a UPrimitiveComponent. */
+	/** The children those are, of an Actor in a match with no physics. Of has them otherwise. */
+	void Placed(const AActor* Actor, TArray<FChild>& Out) const { Placed(Actor, false, Out); }
+
+	/** The one of an Actor's components that simulated code may move, that `One` of them is or is attached under. */
+	const USceneComponent* Shifted(const AActor* Actor, const USceneComponent* One) const;
+
+	/** What the match's C++ calls a component's class: a collision component whose size it knows by its own name, any other a
+	 *  UPrimitiveComponent, and one with a place alone a USceneComponent. */
 	static const TCHAR* TypeOf(const UClass* Class);
+	static bool IsCollider(const UClass* Class);
 
 	/** The classes whose code gives a body its shape in the match, by UPurrBodyComponent::SetMesh, as Purr::CodeName has them. */
 	TSet<FString> Meshes;
@@ -72,9 +96,8 @@ public:
 	/** Simulated code holds Physics Constraints, so each of an Actor's is one of its children (PurrJoints.h). */
 	bool bConstraints = false;
 
-	/** Of the Actor asked for next, the collision components its UPROPERTYs hold that simulated code names: each is one of its
-	 *  children, and is turned off and on by itself (compiler/unreal/colliders.inc). Filled before Of. */
-	TSet<const UPrimitiveComponent*> Named;
+	/** The level's Actors whose class isn't simulated that the match has with their collision, which so is no scenery. */
+	TSet<const AActor*> Own;
 
 	/** Who has the poses an Actor's hit shapes go by, null where the match has none. Each Actor is given to it before Of. */
 	const FPurrAnimBake* Animators = nullptr;
@@ -103,7 +126,14 @@ public:
 	FString Assets() const;
 
 private:
-	TSet<const UPrimitiveComponent*> Carried; // Those of Named that no code names (NameUnder), so one with no shape is nothing to warn of
+	TSet<const USceneComponent*> Called;      // Of the Actor asked for next, those its UPROPERTYs that simulated code names hold
+	TSet<const UPrimitiveComponent*> Met;     // ...and of them, those held as a collision component
+	TSet<const UPrimitiveComponent*> Named;   // Those turned off and on, sized or moved by themselves, whose shapes each say whose they are
+	TSet<const UPrimitiveComponent*> Carried; // ...only as what they're on may be moved (NameUnder), so one with no shape is nothing to warn of
+	/** The wheel a component goes up and down with. */
+	static const UPurrWheelComponent* WheelOver(const USceneComponent* Of);
+	bool Stays(const USceneComponent* One, bool bPhysics) const;
+	static FVector ScaleOnActor(const USceneComponent* One);
 	FString Asset(const TCHAR* Kind, const TCHAR* Ending, TArray<uint8>&& Bytes) const;
 	/** A mesh's, as an asset's name; empty where the match can't have them. */
 	FString Triangles(UStaticMesh* Model) const;
@@ -113,7 +143,7 @@ private:
 		const TCHAR* Kind = TEXT("");
 		FString Fields;
 		int64 Category = 1, Mask = -1;
-		FString Beside; // Another component there
+		TArray<FString> Beside; // Other components there
 		FString Rides;  // ...that says which bone it goes with
 		bool bNamed = false; // Its component is turned off and on by itself
 		int64 Asks = 0; // The kinds of object it blocks where it's Query Only, said where bKinds
@@ -147,8 +177,8 @@ private:
 	void Put(const TArray<FShape>& Shapes, TArray<FString>& Out);
 	/** Whether its class is one of those, or a component's of it. */
 	static bool IsOf(const AActor* Actor, const TSet<FString>& Classes);
-	/** Of its components that are Named, each a child, in the order of their names. */
-	void Switches(const AActor* Actor, TArray<FChild>& Out) const;
+	/** Of its components that the match has, each a child, in the order of their names. */
+	void Placed(const AActor* Actor, bool bPhysics, TArray<FChild>& Out) const;
 	static void Roll(const AActor* Actor, bool bBody, int64 Category, TArray<FChild>& Out);
 
 	/** What each Actor of a World Partition was, by its package, while the editor has it unloaded, and the files of those. */
@@ -157,6 +187,7 @@ private:
 
 	FScenery* Reading = nullptr;
 	TArray<FString> More;
+	TMap<FString, int32> MoreIndex; // Each of More by its text
 	TSet<int32> InLevel, Spawned; // Of More: which the level's Actors have, and which those spawned at a scale do
 	bool bMaking = false;         // The Actor being written is Make's
 	FString Follows;              // What a Part of the Actor being written goes by its scale with

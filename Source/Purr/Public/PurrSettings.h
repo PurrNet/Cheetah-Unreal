@@ -19,6 +19,18 @@ enum class EPurrHostingMode : uint8
 	SinglePlayer,
 };
 
+/** How players' machines keep up with the match. */
+UENUM()
+enum class EPurrPrediction : uint8
+{
+	/** Little or no input delay: a client guesses the other players' inputs, and runs ticks again when a guess was wrong. */
+	Rollback,
+	/** Never guesses. Input is delayed until it reaches the host in time. */
+	Delay,
+	/** Predicts the Actors this player owns and those attached to them, and shows everything else from the host's confirmed ticks. */
+	Owned,
+};
+
 /** The games that the start flags name. A game neither names is in no match until its own code calls UPurrMatch. */
 UENUM(meta = (Bitflags, UseEnumValuesAsMaskValuesInEditor = "true"))
 enum class EPurrStartFlags : uint8
@@ -66,6 +78,14 @@ public:
 	/** How far back Match::Rewind can look, for lag compensation. 0 keeps no history. */
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "0", UIMax = "1", Units = "s"))
 	float MaxRewind = 0;
+
+	/** How clients keep up with the match. Rollback predicts everything, Delay nothing, and Owned what the player owns. Every machine in a match needs a build with the same. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match")
+	EPurrPrediction Prediction = EPurrPrediction::Rollback;
+
+	/** How far from this player's Actors a client predicts. Actors farther away show their last confirmed state. 0 predicts everything. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "0", UIMax = "20000", Units = "cm", EditCondition = "Prediction == EPurrPrediction::Rollback"))
+	float PredictionRange = 0;
 
 	/** How softly Actors move to their right place after a wrong prediction. 1 adapts to the player's ping, 2 takes twice as long, 0 jumps at once. Changes only what this machine shows. UPurrMatch::SetCorrectionSmoothing changes it while playing. */
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "0", UIMin = "0", UIMax = "4"))

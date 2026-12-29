@@ -25,8 +25,8 @@ refused before Play, at its line, with what to write. This page is for what you 
 - **Physics isn't your engine's own.** The match steps Box3D, which gives every machine the same result. Weights, friction
   and stacking feel close to your engine's and aren't equal to them: tune by playing. [Physics](physics.md) has the
   differences.
-- **Paths, but no agent.** The match [finds paths](navigation.md) over triangles your code gives it. It doesn't read the
-  navigation mesh you baked in your editor, and nothing steers a crowd for you: your code follows the path.
+- **Paths, but no agent.** The match [finds paths](navigation.md), and nothing steers a crowd for you: your code follows the
+  path. The ground is as it was baked, and links between pieces of it aren't walked.
 - **The match can slow down and pause, and can't run faster** than real time.
 
 ## In Unreal

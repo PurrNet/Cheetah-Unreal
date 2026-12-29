@@ -35,8 +35,11 @@ struct FPurrThreadHint
 class FPurrPlaces
 {
 public:
-	/** Reads it again where there was another build since. Whether there was. */
-	bool Renew();
+	/**
+	 * Reads it again where there was another build since. Whether there was. `bHintsAlone` reads its Hints and nothing
+	 * else: each build of a match that's playing asks for them, and all the lines hold the editor up a moment.
+	 */
+	bool Renew(bool bHintsAlone = false);
 
 	/** Where the system or the view of this name is written. Null for none of the project's. */
 	const FPurrPlace* Find(const FString& Name) const { return Names.Find(Name); }

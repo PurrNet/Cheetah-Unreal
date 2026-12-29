@@ -60,7 +60,44 @@ FPurrPlace FPurrPlaces::At(const FString& File, int32 Line, int32 Column)
 	return Place;
 }
 
-bool FPurrPlaces::Renew()
+// The list `Name` the JSON `Text` has at its top, as its text: empty where it has none. The rest is passed over unread
+static FString ListOf(const FString& Text, const FStringView Name)
+{
+	const TCHAR* const At = *Text;
+	const int32 End = Text.Len();
+	int32 Depth = 0, From = INDEX_NONE;
+	bool bNamed = false; // What comes next at the top is the list's
+	for (int32 i = 0; i < End; i++)
+	{
+		if (At[i] == '"')
+		{
+			const int32 First = i + 1;
+			for (i++; i < End && At[i] != '"'; i++)
+			{
+				i += At[i] == '\\'; // ...and what it escapes
+			}
+			bNamed |= Depth == 1 && FStringView(At + First, FMath::Min(i, End) - First).Equals(Name, ESearchCase::CaseSensitive);
+		}
+		else if (At[i] == '{' || At[i] == '[')
+		{
+			From = ++Depth == 2 && bNamed && At[i] == '[' ? i : From;
+		}
+		else if (At[i] == '}' || At[i] == ']')
+		{
+			if (--Depth == 1 && From != INDEX_NONE)
+			{
+				return Text.Mid(From, i + 1 - From);
+			}
+		}
+		else if (At[i] == ',' && Depth == 1)
+		{
+			bNamed = false;
+		}
+	}
+	return FString();
+}
+
+bool FPurrPlaces::Renew(const bool bHintsAlone)
 {
 	const FString File = FPaths::GetPath(UPurrMatch::LevelFile()) / TEXT("schedule.json");
 	const FDateTime Now = IFileManager::Get().GetTimeStamp(*File);
@@ -70,8 +107,19 @@ bool FPurrPlaces::Renew()
 	}
 	FString Text;
 	TSharedPtr<FJsonObject> Whole;
-	if (Now != FDateTime::MinValue() && (!FFileHelper::LoadFileToString(Text, *File, FFileHelper::EHashOptions::None, FILEREAD_Silent)
-		|| !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Whole) || !Whole))
+	const auto Read = [&Text, bHintsAlone](const TCHAR* From)
+	{
+		if (!FFileHelper::LoadFileToString(Text, From, FFileHelper::EHashOptions::None, FILEREAD_Silent))
+		{
+			return false;
+		}
+		if (const FString Its = bHintsAlone ? ListOf(Text, TEXTVIEW("hints")) : FString(); !Its.IsEmpty())
+		{
+			Text = TEXT("{\"hints\":") + Its + TEXT("}");
+		}
+		return true;
+	};
+	if (Now != FDateTime::MinValue() && (!Read(*File) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Whole) || !Whole))
 	{
 		return false; // A build is writing it: whole the next time
 	}

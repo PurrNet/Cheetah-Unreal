@@ -32,7 +32,7 @@ private:
 		TWeakObjectPtr<ASimulatedActor> Actor;    // ...and the player's own Actor of it
 		TStrongObjectPtr<const UInputAction> Asset; // Or an asset itself
 		FString Name;
-		uint32 Value = PURR_UNREAL_NONE, Held = PURR_UNREAL_NONE; // Where each goes
+		uint32 Value = PURR_UNREAL_NONE, Moved = PURR_UNREAL_NONE, Held = PURR_UNREAL_NONE; // Where each goes
 		bool bHeld = false;  // At any time since the last tick, so none is lost
 		bool bWarned = false;
 	};

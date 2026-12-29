@@ -68,7 +68,7 @@ FPurrToolchain::EPhase FPurrToolchain::Read(FString* Words, float* Progress) con
 		if (Words) *Words = Broken;
 		return Broken.IsEmpty() ? EPhase::None : EPhase::Failed;
 	}
-	uint64 Got = 0, Bytes = 0;
+	uint64_t Got = 0, Bytes = 0;   // The C header's type: on Linux Unreal's uint64 is another one
 	char Said[4096] = "";
 	const uint32 Phase = Native()->get_read(Get, &Got, &Bytes, Said, sizeof Said);
 	if (Words) *Words = UTF8_TO_TCHAR(Said);

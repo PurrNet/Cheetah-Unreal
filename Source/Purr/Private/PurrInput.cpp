@@ -7,6 +7,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
+#include "EnhancedActionKeyMapping.h"
 #include "EnhancedPlayerInput.h"
 #include "InputAction.h"
 #include "InputCoreTypes.h"
@@ -358,6 +359,10 @@ void FPurrInput::Learn(const purr_unreal_api& Api, purr_unreal_match* Match)
 		{
 			Action.Value = Field.offset;
 		}
+		if (Api.field(Match, Type, TCHAR_TO_UTF8(*(Words.Last() + TEXT("_moved"))), &Field))
+		{
+			Action.Moved = Field.offset;
+		}
 		if (Api.field(Match, Type, TCHAR_TO_UTF8(*(Words.Last() + TEXT("_held"))), &Field))
 		{
 			Action.Held = Field.offset;
@@ -425,6 +430,24 @@ const UInputAction* FPurrInput::AssetOf(FAction& Action, UWorld* World)
 	return Found;
 }
 
+// Whether a mouse's movement or its wheel is what drives the action now: how far since the last frame, not where something is
+static bool Moves(const UEnhancedPlayerInput& Input, const UInputAction* Action)
+{
+	const bool bX = Input.GetRawKeyValue(EKeys::MouseX) != 0, bY = Input.GetRawKeyValue(EKeys::MouseY) != 0, bWheel = Input.GetRawKeyValue(EKeys::MouseWheelAxis) != 0;
+	if (!bX && !bY && !bWheel)
+	{
+		return false;
+	}
+	for (const FEnhancedActionKeyMapping& One : Input.GetEnhancedActionMappingsView())
+	{
+		if (One.Action == Action && ((bX && (One.Key == EKeys::MouseX || One.Key == EKeys::Mouse2D)) || (bY && (One.Key == EKeys::MouseY || One.Key == EKeys::Mouse2D)) || (bWheel && One.Key == EKeys::MouseWheelAxis)))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void FPurrInput::ReadActions(const purr_unreal_api& Api, purr_unreal_match* Match, const APlayerController* Player, UWorld* World)
 {
 	Renew(Api, Match);
@@ -442,7 +465,12 @@ void FPurrInput::ReadActions(const purr_unreal_api& Api, purr_unreal_match* Matc
 	{
 		const UInputAction* Asset = AssetOf(Action, World);
 		const FInputActionInstance* Is = Input && Asset ? Input->FindActionInstanceData(Asset) : nullptr;
-		const FVector3f Value = Is ? FVector3f(Is->GetValue().Get<FVector>()) : FVector3f::ZeroVector;
+		FVector3f Value = Is ? FVector3f(Is->GetValue().Get<FVector>()) : FVector3f::ZeroVector, Moved = FVector3f::ZeroVector;
+		if (Action.Moved != PURR_UNREAL_NONE && !Value.IsZero() && Moves(*Input, Asset))
+		{
+			Swap(Value, Moved);
+			Api.local(Match, Type, Action.Moved, &Moved, sizeof Moved); // The match adds up the frames' for its next tick
+		}
 		Action.bHeld |= Is && Is->GetTriggerEvent() == ETriggerEvent::Triggered;
 		const uint8 Held = Action.bHeld;
 		if (Action.Value != PURR_UNREAL_NONE)

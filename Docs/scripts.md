@@ -72,6 +72,17 @@ Use a **Purr Body** component in place of Simulate Physics for a body the match 
 - **`UPROPERTY` is what makes a field the match's**, as it is what Unreal's own replication sees. Simulated code that reads
   a member without one is refused, with what to write. A `UPROPERTY` of a type the match can't hold (a mesh, a sound, a
   widget) is this machine's.
+- **An Actor set in Details** (`UPROPERTY(EditAnywhere) TObjectPtr<ATargetPoint> Muzzle`, a `TArray` of them, one in a
+  `USTRUCT`) is the match's too. It needs no class of yours: a Target Point, a mesh dragged in or a `BP_Lamp` comes into the
+  match because simulated code reads a `UPROPERTY` set to it, with its place, its tags and its collision. Simulated code
+  moves it, attaches it and destroys it as any other Actor (`Muzzle->GetActorLocation()`). What else its class has is this
+  machine's, and `Cast<ASimulatedActor>` of it is null.
+- **An Actor's own component** (`UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> Muzzle`, an arrow, a camera, a mesh)
+  is in the match with its place where simulated code names it: `Muzzle->GetComponentLocation()`, or `Door->Muzzle` from
+  another Actor. Simulated code moves it too, and what collides on it moves along
+  ([A part that moves](physics.md#a-part-that-moves)). What it shows is this machine's.
+- **An Actor only `Tick` and other plain code name** stays this machine's, as does one spawned by plain code: a command
+  sent one is refused with an error in the Output Log.
 - **Simulated code has no static variables.** What belongs to the whole match goes on one Actor of the level.
 - `IsOwner()` is this machine's answer, read in `Tick`, an `ON(..., Local)` method and plain C++, and refused in the
   match's code: compare `OwnerId` with a player there (see [Spawning](spawning.md)).
@@ -97,11 +108,14 @@ public:
 	SIMULATE(Before = Stages::Tick) void Prep() { }        // before every other SIMULATE method
 	SIMULATE(After = Stages::Tick) void Clamp() { }        // after every other SIMULATE method
 	SIMULATE(After = Stages::Physics) void Land() { }      // after the physics step
+	SIMULATE(After = Stages::Animation) void Aim() { }     // after the animator step, before the physics
 };
 ```
 
 A tick that changes a body or queries physics runs before the physics step. A tick that sets its animator runs
-before the animator step. One that only reads its animator runs after it. Ordering ticks against each other
+before the animator step. One that only reads its animator, or [where a bone is](animator.md#where-a-bone-is), runs after
+it. One that [moves a bone](animator.md#move-a-bone) runs after it too, and before the physics step.
+Ordering ticks against each other
 keeps those defaults unless the order puts a tick on the other side of a step. One set to
 run after every other tick runs after those that follow the physics step too. If it changes a body, it still
 runs before that step, and skips the ticks after it.
@@ -172,11 +186,37 @@ A method of a member component's is called through it, `Health->Heal(1)`.
 - `FVector`, `FVector2D`, `FRotator`, `FQuat`, `FIntVector`, `FLinearColor` and `FColor`, with their usual methods, and
   `FMath`'s functions. A `FVector` is rounded to 32-bit floats as it's kept in the match.
 - `FPlayerID`, a player of the match (see [Spawning](spawning.md)).
-- Another simulated Actor or component by a pointer, a class to spawn by `TSubclassOf`, and a data asset (see
-  [Read-only data assets](scriptable-objects.md)).
+- An Actor by a pointer: a simulated class, or `AActor`, `ATargetPoint` and any other for its place, tags and collision
+  ([The match's and this machine's](#the-matchs-and-this-machines)). A simulated component by a pointer, a class to spawn by `TSubclassOf`, and a data asset (see [Read-only data assets](scriptable-objects.md)).
 - `TArray`, `TMap` and `TSet` of those (see [Collections](collections.md)).
-- Your own `USTRUCT()`s, kept as values.
+- Your own `USTRUCT()`s, kept as values, with their functions (see [Logic that several scripts share](modules.md)).
 - `FMatchTask`, a method that waits, to stop it or wait for it (see [Coroutines](coroutines.md)).
+
+Numbers are C++'s: `0.1` is a `double` and `0.1f` a `float`, and an `int32` goes round to the other end past 2147483647.
+These differ:
+
+| You write | C++ | The match |
+|---|---|---|
+| `V.X`, `V.Size()` and a sum of an `FVector`'s | a `double` | a `float`: about 7 digits. For more, keep the parts in `double` fields |
+| `FMath::FInterpTo`, `SmoothStep`, `GridSnap`, `Wrap` and the `Interp` functions of a `double` | work in 64 bits | work in 32 bits. `Max`, `Min`, `Clamp`, `Lerp`, `Abs`, `Sqrt`, `Pow`, `Fmod`, the rounding and the angle functions keep a `double` |
+| `5u`, `0xFF000000` | a `uint32`, with no sign | a mask, or a number to store: `Color & 0xFF000000`. Other sums of one are refused (`PUE0004`): write an `int64`, as `5LL` |
+
+**A `const T&`** is another name of what it's made of, as in C++. Where the match would have to copy it (an argument, an item
+of an array handed to a `T&`) and your code could tell, it is refused (`PUE0005`):
+
+```cpp
+void AHero::Heal(const int32& Amount) { Hp += Amount; Shield += Amount; }
+Heal(Hp);                                     // PUE0005: Hp changes while Heal reads it as Amount
+void AHero::Heal(int32 Amount) { ... }        // Take it by value
+```
+
+Two items of one array are taken for two: `Trade(Slots[A], Slots[B])` with `A` and `B` the same hands the method two copies of
+that item, and the last one is kept.
+
+**An `#if`** in simulated code takes one side on every machine, so it can ask only what all of them agree on: numbers, your
+file's own `#define`s, `WITH_EDITOR` (0: the match has no editor) and `ENGINE_MAJOR_VERSION`. `PLATFORM_WINDOWS`,
+`UE_BUILD_SHIPPING`, `DO_CHECK` and a macro of a header are refused (`PUE0002`): players' machines would play two matches. Use a
+`UPROPERTY`, or write it in `Tick`.
 
 Math is the match's own, bit for bit the same on every machine. Random numbers are the match's too: see
 [Random numbers](random.md).

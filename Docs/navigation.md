@@ -2,12 +2,94 @@
 
 # Navigation
 
-`Navigation.NavMesh` finds paths over walkable triangles you give it: the shortest path between two points, the
-nearest walkable point, and whether a straight walk along the ground is blocked. It runs in simulated code, and every
-machine gets the same path, to the bit.
+Simulated code finds paths over walkable ground: the shortest path between two points, the nearest walkable point, and
+whether a straight walk along the ground is blocked. Every machine gets the same path, to the bit.
 
-Up is +Y, and the triangles face up. Build one from a mesh made in code (see [Procedural geometry](geometry.md)),
-keep it in a field, and query it each tick.
+The ground is the navigation mesh you bake in your editor, or, for a level made in code,
+[triangles your code gives](#a-navigation-mesh-made-in-code).
+
+## The ground you bake
+
+Make it as for Unreal's own AI: a **Nav Mesh Bounds Volume** round the level's ground, **Build > Build Paths**, and the level
+saved. Then ask from any simulated code. There is nothing to add to the level.
+
+```cpp
+UCLASS()
+class AGuard : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere) FVector Goal = FVector(800, 800, 0);
+	UPROPERTY(EditAnywhere) float Speed = 300;
+	UPROPERTY() bool bCutOff = false;
+
+	SIMULATE() void Walk()
+	{
+		TArray<FVector> Corners;
+		bCutOff = FMatchNavigation::FindPath(GetActorLocation(), Goal, Corners) != EPathStatus::Complete;
+		for (const FVector& Corner : Corners)
+		{
+			if (FVector::Dist(GetActorLocation(), Corner) < 5) continue;     // it stands there already
+			SetActorLocation(FMath::VInterpConstantTo(GetActorLocation(), Corner, Match::DeltaTime(), Speed));
+			break;
+		}
+	}
+};
+```
+
+| Call | Gives |
+|---|---|
+| `FMatchNavigation::FindPath(From, To, Corners)` | The path's corners in `Corners`, and an `EPathStatus`: `Complete`; `Partial`, as near as it gets; or `Invalid`, with no ground to walk |
+| `FMatchNavigation::Nearest(Point, OnGround)` | The nearest walkable point, and `false` with no ground |
+| `FMatchNavigation::Raycast(From, To, Stop)` | `true` when the walk leaves the ground, and `Stop`, where it does |
+| `FMatchNavigation::For(TEXT("Large")).FindPath(...)` | The same three, over the ground of another agent, by its name in Project Settings > Navigation System |
+| `FMatchNavigation::MaskOf(UNavArea_Road::StaticClass())` | The bit of an area in an area mask |
+
+Each of the three takes an area mask last, to walk some areas alone: `MaskOf(...)` for that one, and `~MaskOf(...)` for all the
+others. An area's cost counts as it does for Unreal's AI. C++ that names an area's class needs `"NavigationSystem"` in the
+project's `.Build.cs`.
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "NavAreas/NavArea_Obstacle.h"
+#include "Simulated.h"
+#include "Cart.generated.h"
+
+UCLASS()
+class ACart : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere) FVector Depot = FVector::ZeroVector;
+	UPROPERTY() TArray<FVector> Round;
+	UPROPERTY() TArray<FVector> WayForATruck;
+
+	ON(Spawned) void Plan()
+	{
+		const int32 Obstacles = FMatchNavigation::MaskOf(UNavArea_Obstacle::StaticClass());
+		FMatchNavigation::FindPath(GetActorLocation(), Depot, Round, ~Obstacles);
+		FMatchNavigation::For(TEXT("Large")).FindPath(GetActorLocation(), Depot, WayForATruck);
+	}
+};
+```
+
+In a Blueprint they are nodes under Cheetah > Match > Navigation, with the agent and the area mask as pins. World Partition's
+levels and sublevels have their ground in the match whole.
+
+A search costs far more than a step. With many walkers, keep the corners in a field, and ask again when the goal has moved.
+
+What it doesn't do yet:
+
+- **The ground is as it was baked.** An obstacle or a new wall doesn't cut into it while the match plays.
+- **Links aren't walked**: a jump, a ladder or a door between two pieces of ground.
+- **Nothing walks by itself or steers round others.** Your code follows the corners.
+
+## A navigation mesh made in code
+
+A level made in code gives its walkable triangles itself, to a `Navigation.NavMesh`. Up is +Y, and the triangles face up.
+Build one from a mesh (see [Procedural geometry](geometry.md)), keep it in a field, and query it each tick.
 
 In Unreal it is `FMatchNavMesh`, over an `FMatchMesh`, with Z up and lengths in centimeters. Only triangles that face up are
 walked on, so a box is its top.
@@ -57,7 +139,7 @@ public:
 };
 ```
 
-It isn't Unreal's Nav Mesh Bounds Volume or an AI Controller's Move To, which stay this machine's.
+Unreal's own navigation system and an AI Controller's Move To stay this machine's.
 
 ## What it answers
 

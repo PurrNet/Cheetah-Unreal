@@ -315,7 +315,7 @@ private:
 	{
 		Edits.Built(FPaths::ProjectIntermediateDir() / TEXT("PurrSource"), FPaths::GetPath(UPurrMatch::LevelFile()));
 		FPurrPlaces Places;
-		Places.Renew();
+		Places.Renew(true);
 		for (const FPurrThreadHint& Hint : Places.Hints)
 		{
 			FPurrMessages::Hint(Hint.Place, Hint.Says);

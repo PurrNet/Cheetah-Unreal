@@ -79,9 +79,10 @@ public:
 	/**
 	 * Lets other machines join the match. In a menu, set Level to the level to play: the menu stays until others can join, and then
 	 * the level opens. If it fails, the menu stays. Without Level, it opens this level's match. Port 0 is the default one.
+	 * Code is a room code of your own, like K7QF2M. Leave it empty for a random one.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContext"))
-	static UPurrOpenMatch* OpenMatch(const UObject* WorldContext, TSoftObjectPtr<UWorld> Level, int32 Port = 0);
+	static UPurrOpenMatch* OpenMatch(const UObject* WorldContext, TSoftObjectPtr<UWorld> Level, int32 Port = 0, const FString& Code = TEXT(""));
 
 protected:
 	virtual void Over(const FPurrSessionResult& Result) override { (Result.bOk ? OnOpened : OnFailed).Broadcast(Result.Room, Result.Reason, Result.Message); }

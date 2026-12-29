@@ -8,6 +8,8 @@ simulated objects are the match's, placed as the scene places them, with the val
 - **The level you press Play in** is the match's, once [something starts it](network.md#what-starts-a-match): its simulated
   Actors, and its plain collision (static meshes, brushes, a Landscape), which needs no class of yours. Press Play in any
   level that has a simulated Actor.
+- **An Actor a simulated one points at** comes with them, whatever its class: a Target Point or a mesh set in a `UPROPERTY`
+  that simulated code reads ([Scripts](scripts.md#the-matchs-and-this-machines)). What's attached to it goes with it, collision and all.
 - **A packaged game**'s match has the level it opens. A level with no simulated Actor (a menu) has no match: it starts with
   the level the menu opens. See [A menu before the match](#a-menu-before-the-match).
 - **A level simulated code opens** (`UGameplayStatics::OpenLevel`) is the match's: opened on every machine at one tick, and

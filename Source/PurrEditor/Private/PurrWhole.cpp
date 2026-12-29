@@ -14,6 +14,7 @@
 #include "WorldPartition/DataLayer/DataLayerInstance.h"
 #include "WorldPartition/DataLayer/DataLayerManager.h"
 #include "WorldPartition/HLOD/HLODActor.h"
+#include "WorldPartition/NavigationData/NavigationDataChunkActor.h"
 #include "WorldPartition/WorldPartition.h"
 #include "WorldPartition/WorldPartitionActorDescInstance.h"
 #include "WorldPartition/WorldPartitionHelpers.h"
@@ -162,7 +163,7 @@ FName FPurrWhole::LoadedFor(const AActor& Actor) const
 	return Whose;
 }
 
-FPurrWhole::FPurrWhole(UWorld* Level, bool bScenery)
+FPurrWhole::FPurrWhole(UWorld* Level, bool bScenery, bool bGround)
 {
 	if (!Level || Level->IsGameWorld())
 	{
@@ -201,7 +202,7 @@ FPurrWhole::FPurrWhole(UWorld* Level, bool bScenery)
 			}
 			const FName Package = One->GetActorPackage();
 			const bool bInstance = IsInstance(Class);
-			if (Class->IsChildOf(ASimulatedActor::StaticClass()) || (!bScenery && bInstance && !Plain().Contains(Package)))
+			if (Class->IsChildOf(ASimulatedActor::StaticClass()) || (bGround && Class->IsChildOf(ANavigationDataChunkActor::StaticClass())) || (!bScenery && bInstance && !Plain().Contains(Package)))
 			{
 				Want(One->GetGuid());
 				return true;

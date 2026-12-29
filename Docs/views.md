@@ -120,6 +120,11 @@ the match is already blended between its last two ticks, so you never write that
 | A whole number or a vector of them, a bool, an enum or text | The latest tick's value |
 | **Anything in a list, an array, a map or a set**, decimal numbers and vectors too | The latest tick's value |
 
+**So a whole number or a bool changes before the object gets there.** On the frame where `grounded` turns true, the character
+is still drawn a little above the floor, up to a tick behind. A landing effect placed at the object's position, or a test that
+reads both, sees them disagree. Compare the two in simulated code, where they are of the same tick, and keep the answer
+in a field.
+
 A collection isn't blended because its items come and go: item 3 may be another thing than item 3 of the tick before.
 Something that moves and is kept in one is therefore drawn in steps, 30 times a second at 30 ticks.
 

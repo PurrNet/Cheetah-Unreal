@@ -354,7 +354,7 @@ bool FPurrShownGraphs::On(const UEdGraphNode* Node, FString& Before, FString& Is
 	{
 		return false;
 	}
-	if (IsEngines(Class) || Class->IsChildOf(UPrimitiveComponent::StaticClass())) // Named by the variable that has it, which purr knows the type of
+	if (IsEngines(Class) || Class->IsChildOf(USceneComponent::StaticClass())) // Named by the variable that has it, which purr knows the type of
 	{
 		const UK2Node_VariableGet* Get = Cast<UK2Node_VariableGet>(From->GetOwningNode());
 		if (!Get || !Variable(Get, Before, Is))

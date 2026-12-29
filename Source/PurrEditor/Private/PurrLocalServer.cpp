@@ -78,8 +78,10 @@ FString FPurrLocalServer::Run(const FString& Level, int32 Port, bool bThisComput
 	{
 		return FString::Printf(TEXT("%s can't be written. Check that the folder can be written, and press Play again."), *(Folder / Goes));
 	}
-	// Goes by its name alone, in the server's own folder: a path with letters of another alphabet doesn't reach it on Windows
-	const FString Words = FString::Printf(TEXT("--one-match --udp-only --while %s --parent %u --port %d%s%s"), Goes, FPlatformProcess::GetCurrentProcessId(), Port,
+	// By its name alone on Windows, in the server's own folder: a path with letters of another alphabet doesn't reach it there.
+	// Whole elsewhere: on Linux, Unreal runs it in the editor's folder whatever it's given
+	const FString While = PLATFORM_WINDOWS ? FString(Goes) : TEXT("\"") + Folder / Goes + TEXT("\"");
+	const FString Words = FString::Printf(TEXT("--one-match --udp-only --while %s --parent %u --port %d%s%s"), *While, FPlatformProcess::GetCurrentProcessId(), Port,
 		bThisComputerAlone ? TEXT(" --local") : TEXT(""), GetDefault<UPurrSettings>()->Authenticator.IsNull() ? TEXT(" --anonymous") : TEXT(""));
 	// A test's, which a server takes for a run with an end
 	const TCHAR* const Hidden = TEXT("PURR_HIDDEN");

@@ -1605,7 +1605,7 @@ bool UPurrMatch::SetInput(const UScriptStruct& Struct, const void* Value)
 	{
 		One = MakeShared<FPurrGiven>();
 	}
-	return One->Set(Struct, Called, Value) && (!Match || One->Give(Native(), Match));
+	return One->Set(Struct, Called, Value) && (!Match || One->Give(Native(), Match, false));
 }
 
 bool UPurrMatch::Command(const FPurrEntity& Entity, const FString& Name, TConstArrayView<Purr::FArgument> Arguments, FString& Why)
@@ -1630,6 +1630,11 @@ bool UPurrMatch::Command(const FPurrEntity& Entity, const FString& Name, TConstA
 ASimulatedActor* UPurrMatch::GetActor(const FPurrEntity& Entity) const
 {
 	return Mirror ? Mirror->Find(Entity) : nullptr;
+}
+
+FPurrEntity UPurrMatch::GetEntityOf(const AActor* Actor) const
+{
+	return Mirror && Actor ? Mirror->EntityOf(*Actor) : FPurrEntity{};
 }
 
 ASimulatedActor* UPurrMatch::GetActorWith(const FPurrEntity& Entity) const
@@ -1854,9 +1859,9 @@ bool UPurrMatch::AskUnder(FAsked Asked)
 	return true;
 }
 
-bool UPurrMatch::Open(int32 Port)
+bool UPurrMatch::Open(int32 Port, const FString& Code)
 {
-	return Ask(PURR_UNREAL_OPEN, FString(), Port);
+	return Ask(PURR_UNREAL_OPEN, Code.TrimStartAndEnd(), Port);
 }
 
 bool UPurrMatch::Close()
@@ -1874,14 +1879,14 @@ bool UPurrMatch::ConnectTo(const FString& Address, int32 Port)
 	return Ask(PURR_UNREAL_CONNECT, Address.TrimStartAndEnd(), Port);
 }
 
-void UPurrMatch::Open(FPurrSessionDone Done, int32 Port)
+void UPurrMatch::Open(FPurrSessionDone Done, int32 Port, const FString& Code)
 {
-	Ask(FAsked{ PURR_UNREAL_OPEN, FString(), Port, MoveTemp(Done) });
+	Ask(FAsked{ PURR_UNREAL_OPEN, Code.TrimStartAndEnd(), Port, MoveTemp(Done) });
 }
 
-void UPurrMatch::Open(const FString& Level, FPurrSessionDone Done, int32 Port)
+void UPurrMatch::Open(const FString& Level, FPurrSessionDone Done, int32 Port, const FString& Code)
 {
-	Ask(FAsked{ PURR_UNREAL_OPEN, FString(), Port, MoveTemp(Done), Level });
+	Ask(FAsked{ PURR_UNREAL_OPEN, Code.TrimStartAndEnd(), Port, MoveTemp(Done), Level });
 }
 
 void UPurrMatch::Join(const FString& Code, FPurrSessionDone Done)

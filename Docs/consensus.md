@@ -15,6 +15,16 @@ be watched until you make a build of the same simulation. If its code was change
 
 If the file can't be sent, a warning says why, and your build is still made. Build again to send it.
 
+## When a player's Wi-Fi stalls
+
+A room doesn't wait for a late input, so each player's inputs are sent early enough to arrive in time. On a connection
+that stalls now and then, as Wi-Fi often does, they are sent earlier still. Everything that player does then reaches the
+others later, not only what was caught in a stall. With 90 ms stalls twice a second, that's about 80 ms later, and about
+1 input in 100 is too late instead of 1 in 6. It goes back down once the stalls end. There is no setting for it.
+
+The ping doesn't show this, since it leaves out the time an input waits at the relay. If a player looks late to everyone
+while their ping is low, try a cable, or turn off what makes the Wi-Fi stall, such as AirDrop on a Mac.
+
 ## What a room takes
 
 - 2 to 64 players, at 1 to 120 ticks a second.

@@ -11,7 +11,8 @@ and balance when the server runs it.
 **A short tap can disappear from the match.** A long guest frame can delay sampling even after
 you submit the press. Network delay can also hold up the sample. If the server has already run
 every tick of a kick with the button up, the guest may show a kick the server never confirms.
-Late samples cannot change those ticks. A predicted effect can play more than once during rollback. Count kicks from
+Late samples cannot change those ticks. A tap that [adds up](#adding-up-between-ticks) is in a later
+tick instead of being lost. A predicted effect can play more than once during rollback. Count kicks from
 match state or [verified events](events.md).
 
 **A held button can also stay down on the server.** If the release arrives late, the server can keep
@@ -192,8 +193,7 @@ In a Blueprint they are the nodes **Match Action Axis 2D**, **Match Action Start
 under **Cheetah > Input**.
 
 - An action left empty in Details is a warning in the Output Log, and reads as never pressed.
-- Read the mouse's movement with `EKeys::Mouse2D`, which adds up the frames of a tick. An action mapped to the mouse has only
-  the last frame's.
+- An action mapped to the mouse or its wheel has everything they moved since the last tick, as `EKeys::Mouse2D` has.
 - The actions need Enhanced Input's player input class, which new projects have: **Project Settings > Engine > Input > Default
   Player Input Class**. The Output Log says so where it's another.
 
@@ -363,6 +363,74 @@ void APilot::Fly(const FPilotInput& In)
 
 A headset, a hand or anything else that's tracked goes in a `TrackedTransform`: [VR](vr.md).
 
+### Adding up between ticks
+
+Frames and ticks don't line up: a tick can cover several frames, and a frame several ticks. That matters for what
+**happened** in a frame: how far the mouse moved, how many steps the wheel turned, a tap. Mark such a field
+`Accumulate`. Each time you set the input it's added to what waits, the next tick takes the whole sum, and the tick
+after that has zero (`false` for a bool). So give it what is new in this frame, and never keep a total or reset one.
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Simulated.h"
+#include "Turret.generated.h"
+
+USTRUCT(BlueprintType)
+struct FTurretInput : public FMatchInput
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadWrite, meta = (Accumulate)) float Turn = 0;         // how far, since the last tick
+	UPROPERTY(BlueprintReadWrite, meta = (Accumulate)) bool bFire = false;     // true in one tick
+};
+
+UCLASS()
+class ATurret : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY() float Yaw = 0;
+	UPROPERTY() int32 Shots = 0;
+
+	virtual void Tick(float DeltaSeconds) override;                            // plain Unreal, every frame
+
+	SIMULATE(WithOwner) void Aim(const FTurretInput& In)                       // the owner's, on every machine
+	{
+		Yaw += FMath::Clamp(In.Turn, -4.0f, 4.0f);                             // no faster than 4 degrees a tick
+		SetActorRotation(FRotator(0, Yaw, 0));
+		if (In.bFire) Shots++;
+	}
+};
+```
+
+The Actor's own `Tick`, on its player's machine, sets it:
+
+```cpp
+#include "Turret.h"
+
+#include "GameFramework/PlayerController.h"
+
+void ATurret::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	if (!IsOwner() || !Player) return;
+	float X = 0, Y = 0;
+	Player->GetInputMouseDelta(X, Y);
+	FTurretInput In;
+	In.Turn = X;                                                               // this frame's
+	In.bFire = Player->WasInputKeyJustPressed(EKeys::LeftMouseButton);
+	Session::SetInput(In);
+}
+```
+
+For plain mouse look, keep sending where they face, marked absolute, as above. An input that comes late then costs
+nothing, as the next one says it all. Adding up is for taps, and for movement the simulation has a say in: a turn limit,
+recoil, a weapon that is heavy to swing.
+
 ### Several inputs
 
 A game can have as many inputs as it has things to say: how a player moves in one, where they aim in another. Each is set
@@ -420,8 +488,13 @@ Each tick sends the inputs simulated code takes, all in one message of about 1 K
 
 ### What to know
 
-- **The last value you set is what every tick sends**, until you set another. So set totals (the yaw), not what the
-  mouse moved this frame: a tick can cover several frames, or a frame several ticks.
+- **The last value you set is what every tick sends**, until you set another. So set totals (the yaw). What the mouse
+  moved this frame goes in a field that [adds up](#adding-up-between-ticks).
+- **What adds up is in exactly one tick.** When a player's input comes too late for its tick, that tick has zero in the
+  field, and one of the player's next inputs has what it missed. It's the same for what the mouse and its wheel moved
+  when simulated code reads them itself. A bool is true if any of them was. A field with limits
+  (`[Clamp(-30, 30)]`) holds a tick's sum to them, and what is over is gone. What you set before the match started
+  isn't in it.
 - **A bool that belongs to a number needs care.** The bool stays true until it's sampled and the number is the last
   you set, so `place = true` with `slot = 2` in one frame and `slot = 5` in the next sends the tap with slot 5. Send
   the two together as a [command](commands.md), or change the number only once the tap has been sampled.
@@ -434,7 +507,8 @@ Each tick sends the inputs simulated code takes, all in one message of about 1 K
 - **A guest predicts other players' input** from their last samples so their objects move on without waiting.
   A guess keeps each field for 0.15 seconds and then lets it go back to its default, as if they let go. A field that
   says where or which (where they face, a weapon chosen) is marked absolute, and a guess keeps it however long it goes
-  on. One that a guess should let go of at once (a jump, so it isn't held down for others) is marked not to extrapolate.
+  on. One that a guess should let go of at once (a jump button, so it isn't held down for others) is marked not to
+  extrapolate. One that adds up has zero in a guess.
 
 - The first local sample uses the values still held when the match starts. A press released in
   the menu before the match starts does not carry over. A tap during connection can reach a

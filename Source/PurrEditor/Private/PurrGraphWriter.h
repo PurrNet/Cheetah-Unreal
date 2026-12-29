@@ -50,7 +50,6 @@ struct FPurrGraphWriter
 
 	/** A type as C++ has it, empty for one simulated code can't hold. */
 	static FString TypeName(const FEdGraphPinType& Type);
-	static FString FieldType(const FEdGraphPinType& Type);
 	/** Enhanced Input's UInputAction, which simulated code reads and the match doesn't hold. */
 	static bool IsAction(const FEdGraphPinType& Type);
 	static bool CanCast(const UClass* Class) { return Purr::IsSimulated(Class) || Purr::IsAsset(Class) || IsFace(Class); }

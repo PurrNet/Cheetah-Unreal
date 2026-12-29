@@ -803,7 +803,7 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 	for (const FBPVariableDescription& Variable : Class.Blueprint->NewVariables)
 	{
 		const bool bAction = FPurrGraphWriter::IsAction(Variable.VarType);
-		const FString Type = bAction ? FString(TEXT("UInputAction*")) : FPurrGraphWriter::FieldType(Variable.VarType);
+		const FString Type = bAction ? FString(TEXT("UInputAction*")) : FPurrGraphWriter::TypeName(Variable.VarType);
 		// A Transient one, and one of a type only Unreal has, is this machine's
 		const bool bLocal = (Variable.PropertyFlags & CPF_Transient) || Type.IsEmpty();
 		Put(FString::Printf(TEXT("	%s%s %s;"), bLocal ? TEXT("") : TEXT("UPROPERTY() "), Type.IsEmpty() ? TEXT("FUnrealOnly") : *Type, *Purr::CodeName(Variable.VarName.ToString())));
@@ -847,7 +847,7 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 			{
 				Put(FString::Printf(TEXT("	UPROPERTY() UPhysicsConstraintComponent* %s;"), *Purr::CodeName(Node->GetVariableName().ToString())));
 			}
-			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(UPrimitiveComponent::StaticClass())) // In the match where a graph turns its collision off or on, or sizes it
+			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(USceneComponent::StaticClass())) // In the match where a graph asks where it is, moves it, or turns its collision off or on
 			{
 				Put(FString::Printf(TEXT("	UPROPERTY() %s* %s;"), FPurrBodies::TypeOf(Node->ComponentClass), *Purr::CodeName(Node->GetVariableName().ToString())));
 			}

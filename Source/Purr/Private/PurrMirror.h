@@ -50,6 +50,9 @@ public:
 		return Slot ? Slots[*Slot].Actor.Get() : nullptr;
 	}
 
+	/** The entity an Actor shows, none for one the match hasn't. */
+	FPurrEntity EntityOf(const AActor& Actor) const;
+
 	/**
 	 * What each of a class's Actors has of a UPROPERTY, its own or its component's (Part), or its Location, Rotation or Transform (Purr::FieldOfPlace), into an
 	 * array of that: how many, in an order that is the same for each of its fields in a frame. INDEX_NONE where it can't: Why.
@@ -61,7 +64,7 @@ public:
 	/** A level Unreal has shown, which may be a Level Instance's: the next Update finds the match's Actors that are in one there. */
 	void InstanceShown(const ULevel& Shown);
 	/** Unreal let go of it: its scene's Actors wait for it again. */
-	void StreamGone(int32 Stream) { Streams.Remove(Stream); }
+	void StreamGone(int32 Stream);
 	/** Another match begins in this level: its Actors show that one's. */
 	void Again();
 
@@ -119,12 +122,14 @@ private:
 		TWeakObjectPtr<ASimulatedActor> Car;
 		uint64 Which = 0;
 	};
-	struct FTrackedSwitch // A collision component simulated code turns off and on or sizes, an entity of its own too
+	struct FTrackedSwitch // A component simulated code moves, or a collision component it turns off and on or sizes, an entity of its own too
 	{
 		TWeakObjectPtr<ASimulatedActor> Car;
+		TWeakObjectPtr<USceneComponent> Component; // None until its Actor's Blueprint has made it
 		uint64 Which = 0;
 		int32 Enabled = -1; // ECollisionEnabled, as the match has it. -1 where Unreal's own collision is off here
-		TOptional<FVector3f> Size, At; // Where its code sizes one or moves it: how big it is, as UPrimitiveComponent of the match has it, and where on what it's attached to
+		TOptional<FVector3f> Size; // How big it is, as UPrimitiveComponent of the match has it, where its code sizes one
+		TOptional<FTransform3f> At; // Where it is on what it's attached to, where its code moves one: never its Actor's root
 		bool bMoves = true; // To where the match has it, once each time that's another: what this machine does with it between is its own
 		bool Show();        // False where its Actor hasn't it yet
 	};
@@ -149,7 +154,7 @@ private:
 	void Learn(const purr_unreal_api& Api, purr_unreal_match* Match);
 	void LearnTags(FClass& Class, TConstArrayView<FString> Lines) const;
 	void LearnWheels();
-	void LearnSwitches();
+	void LearnSwitches(TConstArrayView<FString> Lines);
 	static void ReadWheel(Purr::FWheelState& To, const uint8* From, const TArray<FWheelStep>& Steps);
 	static void Point(const TArray<FLate>& At);
 	const FTrackedWheel* WheelOf(const FPurrEntity& Entity) const;
@@ -172,6 +177,48 @@ private:
 	void LearnHides(TConstArrayView<FString> Lines);
 	static void Unshow(const FClass& Class, USimulatedComponent* Part);
 	static void Rest(ASimulatedActor* Actor, bool bRest);
+
+	// The level's Actors whose class isn't simulated that the match has, as simulated code points at them (PurrPlains.cpp)
+	struct FPlainLine // One the build has, and where it's found
+	{
+		int32 Stream;      // The streamed level that has it, 0 or Purr::Instances
+		uint64 Which, By;  // Its key, and that of the simulated Actor that points at it
+		FName Name, ByName;
+		FString Level;     // The level the build read it in
+	};
+	struct FPlain // What shows an entity, by slot
+	{
+		TWeakObjectPtr<AActor> Actor;
+		FPurrEntity Entity;
+	};
+	struct FHome // Where a simulated Actor of a level is, and its name there
+	{
+		TWeakObjectPtr<ULevel> Level;
+		FName Name;
+	};
+	struct FHidden // ...and one this machine isn't shown, as it was
+	{
+		bool bHidden, bCollides, bTicks;
+	};
+	void LearnPlains(TConstArrayView<FString> Lines);
+	void Home(int32 Stream, const ASimulatedActor& Actor);
+	AActor* PlainOf(const FPlainLine& Line) const;
+	AActor* PlainAt(uint32 Slot) const { return Plains.IsValidIndex(int32(Slot)) ? Plains[Slot].Actor.Get() : nullptr; }
+	AActor* PlainAt(const FPurrEntity& Entity) const;
+	AActor* StoodAt(uint32 Slot) const; // Either kind
+	bool IsPlain(const AActor* Actor) const { return Actor && Plains.ContainsByPredicate([Actor](const FPlain& One) { return One.Actor == Actor; }); }
+	bool PlainCame(uint32 Slot, const purr_unreal_shown& One);
+	bool IsHere(const FPlainLine& Line) const;
+	void ShowTags(const FClass& Class, AActor& Actor, const uint8* Row, uint32 Whole);
+	void PlainsLeft(TArray<TWeakObjectPtr<AActor>>& Gone);
+	void HidePlain(AActor* Actor, bool bHide);
+	bool PutOn(AActor* Actor, AActor* On, const FTransform& At) const;
+	TArray<FPlainLine> PlainLines;
+	TArray<FPlain> Plains;
+	TMap<TWeakObjectPtr<AActor>, FHidden> HiddenPlains;
+	TMap<TPair<int32, uint64>, FHome> Homes; // The level each simulated Actor of one came in, by its key there
+	uint32 PlainType = PURR_UNREAL_NONE, PlainClass = 0;      // PurrPlainActor, and which of those followed it is
+	purr_unreal_field PlainWhich = {}, PlainStream = {};
 
 	FPurrAnimators Animators;
 
@@ -218,8 +265,11 @@ private:
 	TArray<FTrackedSwitch> Switches;             // By slot, for a slot that's one's
 	uint32 SwitchClass = 0;                      // Which of those followed they are
 	uint32 SwitchType = PURR_UNREAL_NONE;        // None where the code turns none, or Unreal's collision is off here
-	purr_unreal_field SwitchWhich = {}, SwitchEnabled = {}, SwitchSize = {}, SwitchAt = {}; // The last two of no size where no code sizes one
+	uint32 PlaceType = PURR_UNREAL_NONE;         // None where the code moves none. Else each of SwitchType has it too
+	purr_unreal_field SwitchWhich = {}, SwitchEnabled = {}, SwitchSize = {}; // The last of no size where no code sizes one
+	purr_unreal_field PlaceWhich = {}, PlaceAt = {}, PlaceTurn = {}, PlaceScale = {}, PlaceKept = {};
 	void ReadSwitch(FTrackedSwitch& To, const uint8* From) const;
+	void ReadPlace(FTrackedSwitch& To, const uint8* From) const;
 	TArray<FWheelStep> WheelSteps, MarkSteps;
 	TArray<FLate>* Late = nullptr;               // Where Copy says them, of what stays where it is
 	bool bHides = false;         // Simulated code hides something, so a level's Actor with no entity may have one yet

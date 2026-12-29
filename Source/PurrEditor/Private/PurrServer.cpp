@@ -7,6 +7,7 @@
 #include "Interfaces/ITargetPlatformManagerModule.h"
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MonitoredProcess.h"
 #include "Misc/Paths.h"
@@ -157,9 +158,12 @@ bool FPurrServerAuth::Place(const FString& Program, bool bPackaged, bool bLinux)
 	}
 	if (!bPackaged && !bLinux)
 	{
-		// The build of this editor, which caches nothing for the little it loads
-		return Write(Program, FString::Printf(TEXT("%s\n%s\n%s-NoShaderCompile\n-NoZenAutoLaunch\n-DDC=%s\n"), *FUnrealEdMisc::Get().GetExecutableForCommandlets(),
-			*FPaths::ConvertRelativePathToFull(FPaths::GetProjectFilePath()), Quiet, FApp::IsEngineInstalled() ? TEXT("InstalledNoZenLocalFallback") : TEXT("NoZenLocalFallback")));
+		// The build of this editor, which starts no cache server for the little it loads. Unreal 5.9 has no cache without one
+		const TCHAR* const Graph = FApp::IsEngineInstalled() ? TEXT("InstalledNoZenLocalFallback") : TEXT("NoZenLocalFallback");
+		FString Stores;
+		const bool bNoZen = GConfig->GetString(TEXT("DerivedDataCacheGraphs"), Graph, Stores, GEngineIni);
+		return Write(Program, FString::Printf(TEXT("%s\n%s\n%s-NoShaderCompile\n%s"), *FUnrealEdMisc::Get().GetExecutableForCommandlets(),
+			*FPaths::ConvertRelativePathToFull(FPaths::GetProjectFilePath()), Quiet, bNoZen ? *FString::Printf(TEXT("-NoZenAutoLaunch\n-DDC=%s\n"), Graph) : TEXT("")));
 	}
 	const TCHAR* const System = bLinux ? TEXT("Linux") : Here;
 	FString Help;

@@ -13,8 +13,8 @@ class UWorld;
 class FPurrWhole
 {
 public:
-	/** The simulated Actors, which the level's match begins with. bScenery: and all a body may meet, but the Actors that FPurrBodies::Knows. */
-	explicit FPurrWhole(UWorld* Level, bool bScenery = false);
+	/** The simulated Actors, which the level's match begins with. bScenery: and all a body may meet, but the Actors that FPurrBodies::Knows. bGround: and the cells of its NavMeshes. */
+	explicit FPurrWhole(UWorld* Level, bool bScenery = false, bool bGround = false);
 	~FPurrWhole();
 	FPurrWhole(const FPurrWhole&) = delete;
 
