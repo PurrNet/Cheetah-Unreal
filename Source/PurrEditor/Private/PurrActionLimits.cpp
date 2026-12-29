@@ -5,6 +5,7 @@
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "Misc/EngineVersionComparison.h"
 #include "PurrNames.h"
 #include "UObject/UnrealType.h"
 
@@ -115,14 +116,19 @@ FString FPurrActionLimits::Text() const
 	{
 		if (const UInputMappingContext* Context = Cast<UInputMappingContext>(One.GetAsset()))
 		{
-			Context->ForEachKeyMapping([&Mapped](const FEnhancedActionKeyMapping& Mapping)
+			const auto Take = [&Mapped](const FEnhancedActionKeyMapping& Mapping)
 			{
 				if (Mapping.Action)
 				{
 					bool& bAll = Mapped.FindOrAdd(Mapping.Action, true);
 					bAll &= Bounded(Mapping.Key) && Keeps(Mapping.Modifiers);
 				}
-			});
+			};
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+			for (const FEnhancedActionKeyMapping& Mapping : Context->GetMappings()) Take(Mapping);
+#else
+			Context->ForEachKeyMapping(Take);
+#endif
 		}
 	}
 	FString Out = TEXT("// How far each Input Action's value goes: 1 where every key mapped to it is a button, a stick or a trigger\nnamespace UnrealActionLimits\n{\n");

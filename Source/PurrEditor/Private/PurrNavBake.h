@@ -4,6 +4,7 @@
 #include "PurrSaid.h"
 
 class ARecastNavMesh;
+class UPurrPathFollowing;
 class UWorld;
 
 /**
@@ -20,6 +21,8 @@ public:
 	FString Of(UWorld* Level);
 	/** The match has one of the class: what it asks is held to its NavMeshes. */
 	void Has(const FString& Class) { Classes.Add(Class); }
+	/** ...and this one, which walks its agent's. In: the level's Actor that has it, or the class whose Actors code may spawn. */
+	void Walks(const UPurrPathFollowing& Path, const UObject& In, const FString& Called);
 	/** The NavMeshes go to Files, as purr bakes them. After every level. Gives the Purr the match has besides: the areas code names. */
 	FString Text();
 
@@ -30,7 +33,8 @@ public:
 private:
 	struct FAsk // A call that asks one
 	{
-		FString Class, Agent, Said, At;
+		FString Class, Agent, Said, At; // Its line, or the level or Blueprint it's in
+		bool bWalks = false;            // A Purr Path Following, and not code
 	};
 	struct FNamed // An area's class, by who
 	{
@@ -40,7 +44,7 @@ private:
 	{
 		FString Name, Agent, Called;
 		bool bFirst = false;
-		double Step = 0;
+		double Step = 0, Radius = 0, Height = 0;
 		TArray<FVector> Points;
 		TArray<int32> Corners;       // Three a triangle
 		TArray<const UClass*> Areas; // One a triangle
@@ -51,6 +55,7 @@ private:
 	const UClass* AreaOf(const ARecastNavMesh& Nav, int32 Area, const FString& Called);
 
 	TArray<FAsk> Asks;
+	TArray<FString> Grounds;               // Those whose code gives Actors ground it makes, which answers any ask (FMatchNavigation::SetGround)
 	TSet<FString> Classes;                 // Those in the match, and what they derive from
 	TArray<FNamed> Named;                  // The areas code names
 	TArray<FMesh> All;

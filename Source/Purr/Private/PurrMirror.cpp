@@ -253,6 +253,35 @@ void FPurrMirror::StreamShown(int32 Stream, const ULevel& Shown)
 	}
 }
 
+void FPurrMirror::StreamAgain(const purr_unreal_api& InApi, purr_unreal_match* InMatch, int32 Stream, const ULevel& Shown)
+{
+	bUnclaimed = true;
+	TMap<uint64, TWeakObjectPtr<ASimulatedActor>>& Unclaimed = Streams.FindOrAdd(Stream);
+	for (auto It = SlotOf.CreateIterator(); It; ++It)
+	{
+		const uint32 Slot = It->Value;
+		const AActor* Plain = Plains.IsValidIndex(int32(Slot)) && Plains[Slot].Entity == It->Key ? Plains[Slot].Actor.Get() : nullptr;
+		if (Slots[Slot].From == Stream)
+		{
+			if (Slots[Slot].Actor.IsValid())
+			{
+				Unclaimed.Add(Slots[Slot].Key, Slots[Slot].Actor);
+			}
+			Slots[Slot] = {};
+		}
+		else if (Plain && Plain->GetLevel() == &Shown)
+		{
+			Plains[Slot] = {};
+		}
+		else
+		{
+			continue;
+		}
+		InApi.let_go(InMatch, Slot); // The last scene's go with nothing to show them, and one the match still has comes again
+		It.RemoveCurrent();
+	}
+}
+
 void FPurrMirror::InstanceShown(const ULevel& Shown)
 {
 	for (AActor* Actor : Shown.Actors)

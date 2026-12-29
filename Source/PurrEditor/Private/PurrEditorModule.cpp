@@ -6,6 +6,7 @@
 #include "IPlacementModeModule.h"
 #include "Misc/App.h"
 #include "Misc/CoreDelegates.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PropertyEditorModule.h"
@@ -41,6 +42,15 @@
 
 #define LOCTEXT_NAMESPACE "Purr"
 
+static FSimpleMulticastDelegate& PostEngineInit()
+{
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+	return FCoreDelegates::OnPostEngineInit;
+#else
+	return FCoreDelegates::GetOnPostEngineInit();
+#endif
+}
+
 /** Builds the match as Play is pressed, and fetches the plugin's purr as the editor opens, with its progress in the status bar. */
 class FPurrEditorModule : public IModuleInterface
 {
@@ -65,7 +75,7 @@ public:
 		UPurrMatch::Edits = IsRunningCommandlet() ? nullptr : &Edits;
 		if (!IsRunningCommandlet())
 		{
-			FCoreDelegates::GetOnPostEngineInit().AddRaw(this, &FPurrEditorModule::Begin);
+			PostEngineInit().AddRaw(this, &FPurrEditorModule::Begin);
 		}
 		if (!IsRunningCommandlet() && FSlateApplication::IsInitialized())
 		{
@@ -112,7 +122,7 @@ public:
 		FEditorDelegates::EndPIE.RemoveAll(this);
 		Reload.End();
 		Shared.End();
-		FCoreDelegates::GetOnPostEngineInit().RemoveAll(this);
+		PostEngineInit().RemoveAll(this);
 		FTSTicker::RemoveTicker(Ticker);
 		if (bBegan)
 		{

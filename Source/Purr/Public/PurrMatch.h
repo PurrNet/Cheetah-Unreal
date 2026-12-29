@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "PurrSettings.h"
 #include "Simulated.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Tickable.h"
@@ -173,6 +174,7 @@ struct FPurrStatus
 	uint16 Match = 0;                    // Which: another once one is started, joined or taken over
 	int32 Player = 0, PingMs = 0, Tick = 0, DelayTicks = 0;
 	int32 AheadTicks = 0;                // Run past the last confirmed one
+	float JoinProgress = 0;              // On its way into the match, 0 to 1
 	uint32 Desyncs = 0;                  // Worlds sent again, in this match so far
 	uint32 SentRate = 0, ReceivedRate = 0, AgainRate = 0; // Bytes, bytes and ticks run again after a correction, a second
 	FString Room, Message;               // The message: why the last match ended, or why there is no room
@@ -319,9 +321,27 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
 	int32 GetPing() const;
 
+	/** How far this machine is on its way into the match, from 0 to 1, for a loading bar: 1 once it's in, and 0 outside a match. It never goes back during a join. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
+	float GetJoinProgress() const;
+
 	/** Whether this machine runs the match's server. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
 	bool IsServer() const;
+
+	/** How this machine joins a Consensus match that's under way. It applies to the next join, so a game can always check its ranked matches and never those among friends. Starts as Project Settings > Plugins > PurrNet Cheetah > Late Joiners. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	void SetLateJoiners(EPurrLateJoiners LateJoiners);
+
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
+	EPurrLateJoiners GetLateJoiners() const;
+
+	/** With Late Joiners at Checked, how many seconds this machine may take to play the match from its start before it takes a player's copy instead: 1 to 3600. The others have no limit, so call SetLateJoiners first where the game's is one of them. Starts as Project Settings > Plugins > PurrNet Cheetah > Late Join Limit. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Session")
+	void SetLateJoinLimit(int32 Seconds);
+
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Session")
+	int32 GetLateJoinLimit() const;
 
 	/** How softly Actors move to their right place after a wrong prediction. 1 adapts to the player's ping, 2 takes twice as long, 0 jumps at once. Changes only what this machine shows. Starts as Project Settings > Plugins > PurrNet Cheetah > Correction Smoothing. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
@@ -329,6 +349,13 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
 	float GetCorrectionSmoothing() const;
+
+	/** Runs the simulation on its own thread, so a slow tick doesn't hold up the frame. What you see is one frame later, or more while ticks are slow. Starts as Project Settings > Plugins > PurrNet Cheetah > Separate Thread. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match")
+	void SetSeparateThread(bool bOn);
+
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Match")
+	bool GetSeparateThread() const;
 
 	/** Turns the desync check on or off for this match: Project Settings > Plugins > PurrNet Cheetah > Desync Check says what it does, and starts every match with it. Does nothing in a Shipping game. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Debug")
@@ -441,6 +468,7 @@ public:
 
 	/** Steps the match by hand, for a test or a program with no world to tick it. */
 	void Advance(float DeltaSeconds);
+	void ShowFrame(bool bRead, double Began); // What the match's frame made
 
 	/** The Actor that shows an entity of a simulated class. Null where none does. */
 	ASimulatedActor* GetActor(const FPurrEntity& Entity) const;
@@ -482,6 +510,16 @@ public:
 
 	// What SetCorrectionSmoothing was last given, which later matches of this subsystem start with too
 	TOptional<float> CorrectionSmoothing;
+
+	// What SetLateJoiners and SetLateJoinLimit were last given, the same
+	TOptional<EPurrLateJoiners> LateJoiners;
+	TOptional<int32> LateJoinLimit;
+	void SayLateJoin();
+
+	// As SetSeparateThread was last given
+	TOptional<bool> SeparateThread;
+	bool bStepping = false; // A frame of the match runs on the simulation's own thread
+	float Owed = 0;         // Seconds since the last one began
 
 	/** Whether matches time their systems and views: the editor's Profiler window sets it. */
 	static bool bProfiled;
@@ -653,6 +691,7 @@ private:
 	struct FStreamed
 	{
 		TWeakObjectPtr<ULevelStreamingDynamic> Level;
+		FPurrEntity Scene; // The match's that it shows
 		bool bShown = false; // Its Actors are the mirror's
 		bool bMissing = false; // The project has no such level, which was said once
 	};

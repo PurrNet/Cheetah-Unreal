@@ -13,9 +13,9 @@ extern "C" {
 
 // The table below as it's written by hand: one more whenever that changes. What tools/embed_api.mjs writes of it changes
 // with the embed's own number, so the whole's version has both
-#define PURR_UNREAL_TABLE 29u
+#define PURR_UNREAL_TABLE 30u
 // <embed_api version>
-#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 67u)
+#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 70u)
 // </embed_api>
 
 typedef struct purr_unreal_match purr_unreal_match;
@@ -45,6 +45,7 @@ typedef struct purr_unreal_status {
     uint32_t delay_ticks;                       // Ticks this machine's input waits before it's used
     uint32_t sent_rate, received_rate, again_rate; // Bytes, bytes and ticks run again a second, of this match
     uint32_t ahead_ticks;                       // Ticks this machine has run past the last confirmed one
+    float join_progress;                        // How far it is on its way into the match, 0 to 1, for a loading bar
 } purr_unreal_status;
 
 typedef struct purr_unreal_entity {
@@ -229,6 +230,12 @@ typedef enum purr_unreal_hosting {
 // `number` of a PURR_UNREAL_START: this machine runs the match with no player of its own in it (PURR_START_UNPLAYED)
 #define PURR_UNREAL_UNPLAYED 1u
 
+typedef enum purr_unreal_ready {
+    PURR_UNREAL_RUNNING,    // It isn't done
+    PURR_UNREAL_SHOWN,
+    PURR_UNREAL_UNREADABLE, // What the match shows can't be read (last_error says why)
+} purr_unreal_ready;
+
 typedef struct purr_unreal_api {
     uint32_t version; // PURR_UNREAL_VERSION
 
@@ -245,6 +252,11 @@ typedef struct purr_unreal_api {
     // One frame of `seconds`, for a screen of `width` by `height`. False where what the match shows can't be read
     // (last_error says why): the rows below are then none.
     bool (*frame)(purr_unreal_match *match, float seconds, float width, float height, const purr_unreal_input *input);
+    // The same frame on the simulation's own thread (purr_embed_frame_begin): what's read of the match is the last frame's
+    // until frame_ready says that this one is shown. False where there's no thread for it, and `frame` is to be called
+    bool (*frame_begin)(purr_unreal_match *match, float seconds, float width, float height, const purr_unreal_input *input);
+    // The frame begun, shown where it's done; `wait`: waits until it is
+    purr_unreal_ready (*frame_ready)(purr_unreal_match *match, bool wait);
     // What the game's own Session calls do. `text`: a room's code to join, or an address to connect to (`<address>/0` has
     // a dedicated server make a match, `<address>/<id>` joins one). Who's kicked or banned reads
     // it. `number`: the port to open on or connect to, 0 for the default, or the player to kick, ban or let in again. 0
@@ -338,7 +350,10 @@ typedef struct purr_unreal_api {
     void (*desync_check)(purr_unreal_match *match, bool on);
     void (*correction_smoothing)(purr_unreal_match *match, float scale);
     void (*timeout)(purr_unreal_match *match, uint32_t seconds);
+    void (*late_join)(purr_unreal_match *match, int32_t how);
     void (*network_says_lost)(purr_unreal_match *match, bool says);
+    void (*network_reliable)(purr_unreal_match *match, uint32_t serial, bool reliable);
+    void (*network_takes_codes)(purr_unreal_match *match, bool takes);
     void (*consensus_registers)(purr_unreal_match *match, bool registers);
     bool (*proof_wanted)(purr_unreal_match *match);
     // </embed_api>

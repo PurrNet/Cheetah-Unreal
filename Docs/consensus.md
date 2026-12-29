@@ -6,14 +6,48 @@ In a Consensus room, **every player is a client**. The relay runs the clock and 
 same set of inputs for everyone. Each machine predicts its own actions, then corrects its simulation if
 the agreed inputs differ. The person who created the room can leave and everyone else can keep playing.
 
+## Late joiners
+
+Someone who joins a match under way has to get its state from somewhere. If another player simply sent theirs, a cheater
+could send a changed one. So the late joiner's machine plays the match again from its start, in the background and much
+faster than it was played, and gets the right one by itself. In a long match that takes a while. You choose what matters
+more:
+
+| Late Joiners | What a late joiner does | Good for |
+|---|---|---|
+| **Checked**, the default | Plays the match from its start. If that would take longer than the **Late Join Limit**, 20 seconds unless you change it, takes a player's copy instead. If two or more players have the same state, takes that right away | Most games |
+| **Always Checked** | Plays the match from its start, however long it takes. Never takes a copy | Competitive games |
+| **Never Checked** | Takes a player's copy right away | The fastest joins, among friends |
+
+Each player's own game decides, so a cheater who opens the room can't loosen it for the others.
+
+Set it in **Project Settings > Plugins > PurrNet Cheetah**. Code can change it before a join.
+
+For example, a game can always check its ranked matches, and show how far the join is:
+
+```cpp
+UPurrMatch* Match = GetGameInstance()->GetSubsystem<UPurrMatch>(); // Blueprint nodes too
+Match->SetLateJoiners(EPurrLateJoiners::AlwaysChecked);
+Match->Join(Code);
+
+// Each frame: 0 to 1, and 1 once this player is in
+Bar->SetPercent(Match->GetJoinProgress());
+```
+
+With **Always Checked**, a join can fail, and the player [is told why](who-joins.md#show-why-a-join-failed):
+
+- **The match has gone on too long.** The relay keeps a match's inputs for hours, not forever: about two and a half hours
+  for 16 players who aim all the time, and many more with fewer players or with keys alone.
+- **Their machine is too slow** to ever catch up with the match.
+
 ## Watch a match again
 
-purrnet.dev can play a room's match again, on your project's **Matches** page. It needs the simulation of the build that was
-played, which is sent for you when you make a build with your project linked: the match's code and the data it reads,
-never your art, view code or source files. One build for any platform is enough. A match you play while developing can't
-be watched until you make a build of the same simulation. If its code was changed while it ran, it plays up to the change.
+purrnet.dev can play a room's match again, on your project's **Matches** page. It needs a build of the same simulation, made
+with your project linked. One build for any platform is enough. If the match's code was changed while it ran, it plays up to
+the change.
 
-If the file can't be sent, a warning says why, and your build is still made. Build again to send it.
+That build sends us the match's code, compiled and as Purr, so we can validate matches and hotfix broken ones. Nothing else
+in your project is sent. If it can't be sent, a warning says why, and your build is still made. Build again to send it.
 
 ## When a player's Wi-Fi stalls
 
@@ -35,6 +69,8 @@ while their ping is low, try a cable, or turn off what makes the Wi-Fi stall, su
   [hitting what a player saw](physics.md#hitting-what-a-player-saw) and
   [your own check of who joins](who-joins.md) need a Player Hosted game or a dedicated server.
 - No [native functions](native-functions.md) while the match starts.
+- C of your own (`extern` functions) that both the match and your frames call has to be thread safe. Whoever joins
+  late runs the ticks they missed on another thread, so their game doesn't stutter.
 - Every player's machine has the whole match, so a changed game could read what another player should not see.
 
 A game that asks for more hears which limit it met when it opens a room.

@@ -11,6 +11,7 @@
 #include "EnhancedPlayerInput.h"
 #include "InputAction.h"
 #include "InputCoreTypes.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/FileHelper.h"
 #include "PurrMatch.h"
 #include "PurrModule.h"
@@ -23,6 +24,18 @@
 #include "Null/NullPlatformApplicationMisc.h"
 #include "Windows/WindowsApplication.h"
 #endif
+
+// A finger on the screen: where it is in the viewport, and how hard it presses
+static TPair<FVector2f, float> TouchOf(const UPlayerInput& Input, int32 Finger)
+{
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+	const FVector& Touch = Input.Touches[Finger];
+	return { FVector2f(float(Touch.X), float(Touch.Y)), float(Touch.Z) };
+#else
+	const UE::FTouchState& Touch = Input.GetTouchStates()[Finger];
+	return { Touch.ViewportRelativeLocation, Touch.Pressure };
+#endif
+}
 
 // Slate gives no one but the focused widget a character, and Unreal's game viewport keeps it to itself (InputChar):
 // Windows' own messages are heard instead, as Windows sends them, beside Slate
@@ -146,6 +159,45 @@ namespace
 
 void FPurrInput::Read(const APlayerController* Player, purr_unreal_input& Out)
 {
+	ReadDevices(Player, Out);
+	if (!Missed)
+	{
+		return;
+	}
+	const purr_unreal_input Was = *Missed;
+	Missed.Reset();
+	for (int32 i = 0; i < UE_ARRAY_COUNT(Out.keys); i++)
+	{
+		Out.keys[i] |= Was.keys_pressed[i]; // Let go since: held for this frame all the same
+		Out.keys_pressed[i] |= Was.keys_pressed[i];
+	}
+	Out.mouse_buttons |= Was.mouse_pressed;
+	Out.mouse_pressed |= Was.mouse_pressed;
+	Out.gamepad_buttons |= Was.gamepad_pressed;
+	Out.gamepad_pressed |= Was.gamepad_pressed;
+	Out.wheel_x += Was.wheel_x;
+	Out.wheel_y += Was.wheel_y;
+	Out.moved_x += Was.moved_x;
+	Out.moved_y += Was.moved_y;
+	for (int32 i = 0; i < PURR_UNREAL_TOUCHES; i++)
+	{
+		Out.touches[i].ended |= Was.touches[i].ended && !Out.touches[i].began;
+		Out.touches[i].began |= Was.touches[i].began;
+		Out.touches[i].moved |= Was.touches[i].moved;
+	}
+	uint32 Text[UE_ARRAY_COUNT(Out.text)];
+	const uint32 Typed = FMath::Min(Out.text_count, uint32(UE_ARRAY_COUNT(Text)));
+	FMemory::Memcpy(Text, Out.text);
+	FMemory::Memcpy(Out.text, Was.text);
+	Out.text_count = Was.text_count;
+	for (uint32 i = 0; i < Typed && Out.text_count < UE_ARRAY_COUNT(Out.text); i++)
+	{
+		Out.text[Out.text_count++] = Text[i];
+	}
+}
+
+void FPurrInput::ReadDevices(const APlayerController* Player, purr_unreal_input& Out)
+{
 	FMemory::Memzero(Out);
 	const UPlayerInput* Input = Player ? Player->PlayerInput.Get() : nullptr;
 	if (!Input)
@@ -208,11 +260,10 @@ void FPurrInput::Read(const APlayerController* Player, purr_unreal_input& Out)
 		Out.right_trigger || (FSlateApplication::IsInitialized() && FSlateApplication::Get().IsGamepadAttached());
 
 	Out.touchscreen = FPlatformMisc::SupportsTouchInput();
-	const TArrayView<const UE::FTouchState> Touches = Input->GetTouchStates();
-	for (int32 i = 0; i < FMath::Min<int32>(PURR_UNREAL_TOUCHES, Touches.Num()); i++)
+	for (int32 i = 0; i < FMath::Min<int32>(PURR_UNREAL_TOUCHES, EKeys::NUM_TOUCH_KEYS); i++)
 	{
-		const FVector2f At = Touches[i].ViewportRelativeLocation;
-		const bool bDown = Touches[i].Pressure > 0.0f, bJust = Input->WasJustPressed(EKeys::TouchKeys[i]);
+		const auto [At, Pressure] = TouchOf(*Input, i);
+		const bool bDown = Pressure > 0.0f, bJust = Input->WasJustPressed(EKeys::TouchKeys[i]);
 		purr_unreal_touch& Touch = Out.touches[i];
 		Touch.began = !bTouching[i] && (bDown || bJust);
 		Touch.ended = !bDown && (bTouching[i] || bJust);
@@ -312,12 +363,12 @@ void FPurrInput::ReadScreen(const purr_unreal_api& Api, purr_unreal_match* Match
 		{
 			continue;
 		}
-		const bool bDown = Input && Input->GetTouchStates()[i].Pressure > 0, bJust = Input && Input->WasJustPressed(EKeys::TouchKeys[i]);
+		const bool bDown = Input && TouchOf(*Input, i).Value > 0, bJust = Input && Input->WasJustPressed(EKeys::TouchKeys[i]);
 		Finger.bHeld |= bDown || bJust;
 		Write(Finger.Held, uint8(Finger.bHeld));
 		if (bDown || bJust)
 		{
-			const FVector2f At = Input->GetTouchStates()[i].ViewportRelativeLocation;
+			const FVector2f At = TouchOf(*Input, i).Key;
 			Write(Finger.At, FIntPoint(FMath::TruncToInt32(At.X) - Seen.Min.X, FMath::TruncToInt32(At.Y) - Seen.Min.Y));
 		}
 	}
@@ -430,6 +481,17 @@ const UInputAction* FPurrInput::AssetOf(FAction& Action, UWorld* World)
 	return Found;
 }
 
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+// Only what's derived from it is given its mappings there
+struct FMappingsOf : UEnhancedPlayerInput
+{
+	static const TArray<FEnhancedActionKeyMapping>& Get(const UEnhancedPlayerInput& Input)
+	{
+		return (Input.*&FMappingsOf::GetEnhancedActionMappings)();
+	}
+};
+#endif
+
 // Whether a mouse's movement or its wheel is what drives the action now: how far since the last frame, not where something is
 static bool Moves(const UEnhancedPlayerInput& Input, const UInputAction* Action)
 {
@@ -438,7 +500,12 @@ static bool Moves(const UEnhancedPlayerInput& Input, const UInputAction* Action)
 	{
 		return false;
 	}
-	for (const FEnhancedActionKeyMapping& One : Input.GetEnhancedActionMappingsView())
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+	const TConstArrayView<FEnhancedActionKeyMapping> Mappings = FMappingsOf::Get(Input);
+#else
+	const TConstArrayView<FEnhancedActionKeyMapping> Mappings = Input.GetEnhancedActionMappingsView();
+#endif
+	for (const FEnhancedActionKeyMapping& One : Mappings)
 	{
 		if (One.Action == Action && ((bX && (One.Key == EKeys::MouseX || One.Key == EKeys::Mouse2D)) || (bY && (One.Key == EKeys::MouseY || One.Key == EKeys::Mouse2D)) || (bWheel && One.Key == EKeys::MouseWheelAxis)))
 		{
@@ -469,6 +536,11 @@ void FPurrInput::ReadActions(const purr_unreal_api& Api, purr_unreal_match* Matc
 		if (Action.Moved != PURR_UNREAL_NONE && !Value.IsZero() && Moves(*Input, Asset))
 		{
 			Swap(Value, Moved);
+		}
+		Moved += Action.Missed;
+		Action.Missed = FVector3f::ZeroVector;
+		if (!Moved.IsZero())
+		{
 			Api.local(Match, Type, Action.Moved, &Moved, sizeof Moved); // The match adds up the frames' for its next tick
 		}
 		Action.bHeld |= Is && Is->GetTriggerEvent() == ETriggerEvent::Triggered;
@@ -485,18 +557,70 @@ void FPurrInput::ReadActions(const purr_unreal_api& Api, purr_unreal_match* Matc
 	Search = Search ? Search - 1 : 15;
 }
 
+void FPurrInput::Miss(const APlayerController* Player, UWorld* World, bool bDevices)
+{
+	const UPlayerInput* Any = Player ? Player->PlayerInput.Get() : nullptr;
+	for (int32 i = 0; Any && i < PURR_UNREAL_TOUCHES; i++)
+	{
+		Fingers[i].bLater |= TouchOf(*Any, i).Value > 0 || Any->WasJustPressed(EKeys::TouchKeys[i]);
+	}
+	if (!bDevices)
+	{
+		return;
+	}
+	purr_unreal_input Devices{};
+	Read(Player, Devices);
+	Missed = Devices;
+	const UEnhancedPlayerInput* Input = Cast<UEnhancedPlayerInput>(Any);
+	for (FAction& Action : Actions)
+	{
+		const UInputAction* Asset = Input && World ? AssetOf(Action, World) : nullptr;
+		const FInputActionInstance* Is = Asset ? Input->FindActionInstanceData(Asset) : nullptr;
+		if (!Is)
+		{
+			continue;
+		}
+		Action.bLater |= Is->GetTriggerEvent() == ETriggerEvent::Triggered;
+		if (const FVector3f Value(Is->GetValue().Get<FVector>()); Action.Moved != PURR_UNREAL_NONE && !Value.IsZero() && Moves(*Input, Asset))
+		{
+			Action.Missed += Value;
+		}
+	}
+}
+
+// What was held while a frame ran is held in the next one, whichever tick that came to
+void FPurrInput::Begun()
+{
+	for (FAction& Action : Actions)
+	{
+		Action.bLater = false;
+	}
+	for (FFinger& Finger : Fingers)
+	{
+		Finger.bLater = false;
+	}
+}
+
 void FPurrInput::Sent(uint32 Tick)
 {
+	for (FAction& Action : Actions)
+	{
+		Action.bHeld |= Action.bLater;
+	}
+	for (FFinger& Finger : Fingers)
+	{
+		Finger.bHeld |= Finger.bLater;
+	}
 	if (Tick != LastTick)
 	{
 		LastTick = Tick;
 		for (FAction& Action : Actions)
 		{
-			Action.bHeld = false;
+			Action.bHeld = Action.bLater;
 		}
 		for (FFinger& Finger : Fingers)
 		{
-			Finger.bHeld = false;
+			Finger.bHeld = Finger.bLater;
 		}
 	}
 }

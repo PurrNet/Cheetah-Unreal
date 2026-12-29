@@ -53,7 +53,7 @@ joining. Then read [Simulated scripts](scripts.md).
 | [Physics](physics.md) and [2D physics](physics2d.md) | Bodies, colliders, joints, queries and characters, the same on every machine |
 | [Animation the match depends on](animator.md) | Animations every machine agrees on, with their events and bones |
 | [Behavior trees](behavior-trees.md) | AI that decides the same on every machine |
-| [Navigation](navigation.md) | Paths over walkable ground, rays along it, the nearest walkable point |
+| [Navigation](navigation.md) | Agents that walk where you send them, paths over walkable ground, the nearest walkable point |
 | [Procedural geometry](geometry.md) | Meshes made in code, and colliders made from them |
 | [Endless worlds](chunks.md) | Chunks streamed to the players near them |
 
@@ -64,6 +64,7 @@ joining. Then read [Simulated scripts](scripts.md).
 | [Where a match is played](network.md) | Rooms on the relay, your own network, dedicated servers, the host leaving |
 | [A game's settings](settings.md) | How fast it ticks, how many play, how clients keep up, host migration |
 | [Playing together with Consensus](consensus.md) | A match with no player server |
+| [Cheating: what works and what doesn't](cheating.md) | What a cheater can do in your game, and what stops them |
 | [Check a finished match](check-match.md) | Who really won, from purrnet.dev instead of a player's machine |
 | [Check every match automatically](check-every-match.md) | A call to your server when a match ends |
 | [Run the check yourself](run-checks-yourself.md) | Replaying matches on your own machines |

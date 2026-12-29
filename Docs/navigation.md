@@ -5,8 +5,8 @@
 Simulated code finds paths over walkable ground: the shortest path between two points, the nearest walkable point, and
 whether a straight walk along the ground is blocked. Every machine gets the same path, to the bit.
 
-The ground is the navigation mesh you bake in your editor, or, for a level made in code,
-[triangles your code gives](#a-navigation-mesh-made-in-code).
+The ground is the navigation mesh you bake in your editor, or [what your code gives](#ground-your-code-gives). An
+[agent](#an-agent) walks it for you.
 
 ## The ground you bake
 
@@ -78,18 +78,92 @@ public:
 In a Blueprint they are nodes under Cheetah > Match > Navigation, with the agent and the area mask as pins. World Partition's
 levels and sublevels have their ground in the match whole.
 
-A search costs far more than a step. With many walkers, keep the corners in a field, and ask again when the goal has moved.
+A search costs far more than a step. With many walkers, use agents, which search only when they have to.
 
-What it doesn't do yet:
+## An agent
 
+A **Purr Path Following** component walks its Actor to where you send it, with the names of an AI Controller's moves. It walks
+the Actor's **Purr Character Movement**, so add both.
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/CapsuleComponent.h"
+#include "PurrPathFollowing.h"
+#include "Chaser.generated.h"
+
+UCLASS()
+class AChaser : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere) TObjectPtr<AChaser> Target;
+	UPROPERTY() int32 Bites = 0;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UPurrCharacterMovement> Movement;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UPurrPathFollowing> Path;
+
+	AChaser()
+	{
+		RootComponent = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Capsule"));
+		Movement = CreateDefaultSubobject<UPurrCharacterMovement>(TEXT("Movement"));
+		Path = CreateDefaultSubobject<UPurrPathFollowing>(TEXT("Path"));
+	}
+
+	SIMULATE() void Chase()
+	{
+		if (Target) Path->MoveToActor(Target, 150);
+	}
+
+	ON(MoveCompleted) void Arrived(const FMoveCompleted& Move)
+	{
+		if (Move.Result == EMoveResult::Success) Bites++;
+	}
+};
+```
+
+- **Asking for the same goal each tick goes on with the move**, so a chase asks every tick. `MoveToLocation` goes to a place,
+  and `StopMovement`, `PauseMove` and `ResumeMove` do as an AI Controller's do.
+- **The path is there in the tick you ask.** It walks the ground of the agent its capsule fits, as Unreal's AI does, or of
+  the one you name in `Agent`.
+- **In a Blueprint** its calls are nodes of the component, and Move Completed is an event of the Actor.
+
+- **A HUD or an animation reads it** on any machine as simulated code does. To send it somewhere from there, send a
+  [command](commands.md).
+
+What agents don't do yet:
+
+- **They pass through each other.** None steers round another.
+- **They don't cross links**: a jump, a ladder or a door between two pieces of ground.
 - **The ground is as it was baked.** An obstacle or a new wall doesn't cut into it while the match plays.
-- **Links aren't walked**: a jump, a ladder or a door between two pieces of ground.
-- **Nothing walks by itself or steers round others.** Your code follows the corners.
 
-## A navigation mesh made in code
+## Ground your code gives
 
-A level made in code gives its walkable triangles itself, to a `Navigation.NavMesh`. Up is +Y, and the triangles face up.
-Build one from a mesh (see [Procedural geometry](geometry.md)), keep it in a field, and query it each tick.
+A level made in code, a raft or a lift gives its own ground to walk. Agents walk it, and `FMatchNavigation::FindPath` finds paths
+over it. It moves and turns with its object, and goes when that is destroyed.
+
+```cpp
+UCLASS()
+class ARaft : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	ON(Spawned) void Build()
+	{
+		FMatchMesh Floor;
+		Floor.AddGrid(FVector::ZeroVector, FVector2D(1000, 400), FIntPoint(1, 1));
+		FMatchNavigation::SetGround(this, FMatchNavMesh::FromMesh(Floor));
+	}
+};
+```
+
+Its points are the object's own, so the mesh above lies round the raft wherever that is. Give it another mesh to change it, and
+an empty one to take it away. For what a mesh is made of, see [Procedural geometry](geometry.md).
+
+## A navigation mesh of your own
+
+To ask one mesh and no other ground, keep a `Navigation.NavMesh` in a field and query that. Up is +Y, and the triangles face
+up.
 
 In Unreal it is `FMatchNavMesh`, over an `FMatchMesh`, with Z up and lengths in centimeters. Only triangles that face up are
 walked on, so a box is its top.

@@ -17,7 +17,7 @@ public:
 
 	/**
 	 * Registers the match purr built in Built from Source for a packaged game on System (Windows, Linux, Mac), and sends the
-	 * file it's watched with. Waits. Empty, or why not: bRegistered says whether only that file is missing.
+	 * file it's watched with and the code it's made of. Waits. Empty, or what went wrong: bRegistered says whether its rooms open all the same.
 	 */
 	static FString RegisterPackaged(const FString& Project, const FString& Built, const FString& Source, const FString& System, bool& bRegistered);
 };

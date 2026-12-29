@@ -31,6 +31,18 @@ enum class EPurrPrediction : uint8
 	Owned,
 };
 
+/** How a player who joins a Consensus match under way gets its state. */
+UENUM(BlueprintType)
+enum class EPurrLateJoiners : uint8
+{
+	/** Their machine plays every tick since the start itself, so a cheater can't give them a false state. If that would take longer than Late Join Limit, they take a player's copy instead. */
+	Checked,
+	/** The same with no time limit: they never take a copy, however long the join takes. */
+	AlwaysChecked,
+	/** They take a player's copy right away, for the fastest joins. */
+	NeverChecked,
+};
+
 /** The games that the start flags name. A game neither names is in no match until its own code calls UPurrMatch. */
 UENUM(meta = (Bitflags, UseEnumValuesAsMaskValuesInEditor = "true"))
 enum class EPurrStartFlags : uint8
@@ -67,6 +79,14 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "2", ClampMax = "3600", UIMin = "2", UIMax = "60", Units = "s"))
 	int32 Timeout = 5;
 
+	/** How a player who joins a Consensus match under way gets its state. Each player's machine goes by its own. UPurrMatch::SetLateJoiners changes it for the next join. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (EditCondition = "HostingMode == EPurrHostingMode::Consensus"))
+	EPurrLateJoiners LateJoiners = EPurrLateJoiners::Checked;
+
+	/** With Late Joiners at Checked, how many seconds a joining player's machine may take to play the match from its start. If it would take longer, they take a player's copy of the match instead. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "1", ClampMax = "3600", UIMin = "5", UIMax = "120", Units = "s", EditCondition = "HostingMode == EPurrHostingMode::Consensus && LateJoiners == EPurrLateJoiners::Checked"))
+	int32 LateJoinLimit = 20;
+
 	/** When the host leaves, another player's machine takes the match over. It can only restore what that player could see, so leave it off in a game that hides state from players. */
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (EditCondition = "HostingMode == EPurrHostingMode::PlayerHosted"))
 	bool bHostMigration = false;
@@ -90,6 +110,10 @@ public:
 	/** How softly Actors move to their right place after a wrong prediction. 1 adapts to the player's ping, 2 takes twice as long, 0 jumps at once. Changes only what this machine shows. UPurrMatch::SetCorrectionSmoothing changes it while playing. */
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "0", UIMin = "0", UIMax = "4"))
 	float CorrectionSmoothing = 1;
+
+	/** Runs the simulation on its own thread, so a slow tick doesn't hold up the frame. What you see is one frame later, or more while ticks are slow. UPurrMatch::SetSeparateThread changes it while playing. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match")
+	bool bSeparateThread = false;
 
 	/** Keeps Unreal's own collision on simulated Actors, beside the match's. Off, many of them cost Unreal far less to move, and your own line traces, overlaps and clicks don't hit them: the match's still do. A component can turn its own back on from BeginPlay, as a ragdoll does. */
 	UPROPERTY(Config, EditAnywhere, Category = "Match")

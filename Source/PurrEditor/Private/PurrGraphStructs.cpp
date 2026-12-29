@@ -9,7 +9,12 @@
 #include "K2Node_MatchResult.h"
 #include "K2Node_StructOperation.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Misc/EngineVersionComparison.h"
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+#include "Misc/CoreMisc.h"
+#else
 #include "Misc/StringOutputDevice.h"
+#endif
 #include "PurrCurves.h"
 #include "PurrGraphForms.h"
 #include "PurrNames.h"

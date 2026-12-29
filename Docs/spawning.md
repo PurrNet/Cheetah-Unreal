@@ -47,12 +47,15 @@ public:
 ```
 
 `Match::Spawn` takes a `TSubclassOf` set in Details, or the C++ class itself (`Match::Spawn<ABullet>(At)`), where it goes and
-how it's turned (`Match::Spawn<ABullet>(At, GetActorRotation())`), or an `FTransform`. What it gives is a simulated
-Actor: set its fields, its scale and its owner on the lines right after it, before anything else happens. A Blueprint's
-Details, and what a class's constructor sets, are what it starts with.
+how it's turned (`Match::Spawn<ABullet>(At, GetActorRotation())`), or an `FTransform`. A Blueprint graph spawns with
+**Match Spawn**. A Blueprint's Details, and what a class's constructor sets, are what the Actor starts with.
 
-It's in the match from the end of the tick, so its methods, its place and what it touches can't be asked before that: an
-`ON(Spawned)` method of its own does what it starts with. A Blueprint graph spawns with **Match Spawn**.
+For the rest of its run, the code that spawned an Actor can keep it in a field, and read and set its fields, its place, its
+owner and its body (`Puck->Body->SetPhysicsLinearVelocity(Aim * 1200)`). All of that is part of the spawn.
+
+Its own methods can't be called before its `ON(EarlySpawned)` has run, at the end of the tick, and its wheels, colliders and
+constraints can't be used before that either (PUE0010). `co_await Match::NextTick();`, or a Blueprint's **Delay Until Next
+Tick**, waits for it.
 
 ## Removing it when they leave
 
@@ -139,6 +142,55 @@ simulated code reads that player's input too, with nothing to write.
 
 Children here are the Actors [attached](#changing-the-parent) to it. To give each one its own owner instead, turn off
 **Project Settings > Plugins > PurrNet Cheetah > Propagate Ownership** ([A game's settings](settings.md)).
+
+### A player's own object
+
+To get the Actor that stands for a player, look through its class for the one whose `OwnerId` is that player:
+
+```cpp
+UCLASS()
+class AWalletPlayer : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY() int32 Coins = 100;
+};
+```
+
+The shop then takes the buyer's coins:
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Simulated.h"
+#include "WalletPlayer.h"
+#include "Shop.generated.h"
+
+UCLASS()
+class AShop : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY() int32 Sold = 0;
+
+	COMMAND(WithSender) void Buy(FPlayerID Sender, int32 Price)
+	{
+		for (AWalletPlayer* Buyer : Match::FindAll<AWalletPlayer>())
+		{
+			if (Buyer->OwnerId != Sender) continue;
+			if (Buyer->Coins >= Price)
+			{
+				Buyer->Coins -= Price;
+				Sold++;
+			}
+			return;
+		}
+	}
+};
+```
 
 A player takes or hands back an object by sending a command: see [Commands](commands.md).
 

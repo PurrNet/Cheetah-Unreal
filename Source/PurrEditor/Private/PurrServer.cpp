@@ -8,6 +8,7 @@
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MonitoredProcess.h"
 #include "Misc/Paths.h"
@@ -127,12 +128,19 @@ namespace
 	{
 		const UPlatformsMenuSettings* Menu = GetDefault<UPlatformsMenuSettings>(); // What Platforms > Package Project packages, so its code is compiled once
 		const UProjectPackagingSettings* Project = GetDefault<UProjectPackagingSettings>();
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+		// It has them for each platform there
+		EProjectPackagingBuildConfigurations As = Menu->GetBuildConfigurationForPlatform(Cooked(System));
+		const FString Picked = Menu->GetBuildTargetForPlatform(Cooked(System));
+#else
 		EProjectPackagingBuildConfigurations As = Menu->GetPackageBuildConfiguration();
+		const FString Picked = Menu->PackageBuildTarget;
+#endif
 		if (As == EProjectPackagingBuildConfigurations::PPBC_MAX)
 		{
 			As = Project->BuildConfiguration;
 		}
-		const FString Target = Menu->PackageBuildTarget.IsEmpty() ? Project->BuildTarget : Menu->PackageBuildTarget;
+		const FString Target = Picked.IsEmpty() ? Project->BuildTarget : Picked;
 		FString Cooks = FString(TEXT("-NoDefaultMaps -NoGameAlwaysCook ")) + FPurrPackage::NoMatches, Cache;
 		if (FParse::Value(FCommandLine::Get(), TEXT("-DDC="), Cache)) // How this editor was told to keep what it makes
 		{

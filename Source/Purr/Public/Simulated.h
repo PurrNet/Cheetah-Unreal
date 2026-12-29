@@ -406,6 +406,50 @@ struct FMatchNavigation
 	static FMatchNavAgent For(FName Agent) { return Purr::Outside<FMatchNavAgent>(TEXT("FMatchNavigation::For")); }
 	/** The bit an AreaMask has for an area: MaskOf(UNavArea_Road::StaticClass()) for its ground alone, and ~MaskOf(...) for all the rest. */
 	static int32 MaskOf(TSubclassOf<UNavAreaBase> Area) { return Purr::Outside<int32>(TEXT("FMatchNavigation::MaskOf")); }
+	/**
+	 * Gives an Actor ground made in simulated code, in the Actor's own space, from the next tick on: FMatchNavigation::SetGround(this, FMatchNavMesh::FromMesh(Floor)).
+	 * It goes where the Actor does and with it, and a Purr Path Following and the calls above walk it as they do the level's. An empty one takes away what it had.
+	 */
+	static void SetGround(ASimulatedActor* Actor, const FMatchNavMesh& Ground) { Purr::OnlySimulated(TEXT("FMatchNavigation::SetGround")); }
+};
+
+/** The path of an FPurrWay: in the space of the ground it's on, in meters and with Y up. */
+USTRUCT()
+struct FPurrRoute
+{
+	GENERATED_BODY()
+
+	UPROPERTY() EPathStatus Status = EPathStatus::Invalid;
+	UPROPERTY() TArray<FVector> Corners;
+};
+
+/** The way a Purr Path Following goes, as the match has it: that component's alone. */
+USTRUCT()
+struct FPurrWay
+{
+	GENERATED_BODY()
+
+	UPROPERTY() FPurrRoute Route;
+	UPROPERTY() FName Type; // Whose ground it walks
+	UPROPERTY() FVector GroundPosition = FVector::ZeroVector;
+	UPROPERTY() FQuat GroundRotation = FQuat::Identity;
+
+	/** None is the agent whose ground fits one of this size. */
+	void WalksFor(FName Agent, float Radius, float Height) { Purr::OnlySimulated(TEXT("FPurrWay::WalksFor")); }
+	void WalksOver(int32 AreaMask) { Purr::OnlySimulated(TEXT("FPurrWay::WalksOver")); }
+	void Sends(const FVector& To) { Purr::OnlySimulated(TEXT("FPurrWay::Sends")); }
+	/** Takes it on from where its Actor's feet are: false where there's no ground under it, or no way. */
+	bool Heads(const FVector& Feet, float Height, float Near) { return Purr::Outside<bool>(TEXT("FPurrWay::Heads")); }
+	FVector NextPoint() const { return Purr::Outside<FVector>(TEXT("FPurrWay::NextPoint")); }
+	FVector LastPoint() const { return Purr::Outside<FVector>(TEXT("FPurrWay::LastPoint")); }
+	/** Where it was sent, which goes with the ground it's on. */
+	FVector Goal() const { return Purr::Outside<FVector>(TEXT("FPurrWay::Goal")); }
+	/** Where it stands, in its ground's own space. */
+	FVector StandsAt() const { return Purr::Outside<FVector>(TEXT("FPurrWay::StandsAt")); }
+	/** How long its path is past the next point. */
+	float LeftPastNext() const { return Purr::Outside<float>(TEXT("FPurrWay::LeftPastNext")); }
+	/** Its corners in the world, or none: in simulated code and in this machine's own. */
+	PURR_API TArray<FVector> Points(bool bGoes) const;
 };
 
 /**
@@ -729,6 +773,10 @@ namespace Purr
 	inline bool StepsNow() { return Outside<bool>(TEXT("Purr::StepsNow")); }
 	/** Match::FloorMotion, and the weight in kilograms of who asks presses down on a body there: UPurrCharacterMovement's. */
 	inline FVector FloorMotion(float Weight) { return Outside<FVector>(TEXT("Purr::FloorMotion")); }
+	/** An Actor's own capsule: its radius, half its height, and how far its feet are under the Actor's place. All 0 for one with none. UPurrPathFollowing's. */
+	inline FVector CapsuleOf(const AActor* Actor) { return Outside<FVector>(TEXT("Purr::CapsuleOf")); }
+	/** Says why a UPurrPathFollowing has no way: the match's ground, and how far off it stands. */
+	inline void SayNoWay(FName Agent, int32 AreaMask, const FVector& Feet, const FVector& To) { OnlySimulated(TEXT("Purr::SayNoWay")); }
 	/** Pushes the body this Actor's capsule is beside, that way: UPurrCharacterMovement's, whose push factors it takes. bGoes: it did the tick before. */
 	inline void PushBeside(const FVector& Way, bool bGoes, float Initial, float Force, bool bScaledToMass, bool bUsingZOffset, float PointZOffsetFactor) { OnlySimulated(TEXT("Purr::PushBeside")); }
 }

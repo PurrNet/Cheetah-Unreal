@@ -140,6 +140,8 @@ public:
 	bool IsFalling() const { return !bOnGround; }
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Character Movement")
 	bool IsCrouching() const { return StandingHalfHeight > 0; }
+	/** Half the height of its capsule where it stands, which may be crouching now. */
+	float StandingOf(float HalfHeight) const { return IsCrouching() ? StandingHalfHeight : HalfHeight; }
 
 	SIMULATE() virtual void Move();
 

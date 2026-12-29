@@ -3,13 +3,16 @@
 #include "AI/NavigationSystemConfig.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
+#include "Detour/DetourCommon.h"
 #include "Detour/DetourNavMesh.h"
 #include "Engine/Blueprint.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/WorldSettings.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/PackageName.h"
+#include "Misc/Paths.h"
 #include "NavAreas/NavArea.h"
 #include "NavAreas/NavArea_Default.h"
 #include "NavMesh/RecastHelpers.h"
@@ -17,7 +20,9 @@
 #include "NavMesh/RecastNavMeshDataChunk.h"
 #include "NavigationSystem.h"
 #include "PurrNames.h"
+#include "PurrPathFollowing.h"
 #include "PurrText.h"
+#include "SourceCodeNavigation.h"
 #include "WorldPartition/NavigationData/NavigationDataChunkActor.h"
 
 using namespace PurrText;
@@ -111,7 +116,30 @@ FPurrNavBake::FPurrNavBake(TConstArrayView<FString> Fields)
 		{
 			Named.Add({ Words[1], Words[2], Words[3] });
 		}
+		else if (Count == 2 && Words[0] == TEXT("navground"))
+		{
+			Grounds.Add(Words[1]);
+		}
 	}
+}
+
+void FPurrNavBake::Walks(const UPurrPathFollowing& Path, const UObject& In, const FString& Called)
+{
+	const FString Agent = Path.Agent.IsNone() ? FString() : Path.Agent.ToString();
+	if (Asks.ContainsByPredicate([&Agent](const FAsk& One) { return One.bWalks && One.Agent == Agent; })) // Who's first says it for the rest
+	{
+		return;
+	}
+	const UClass* Class = Cast<UClass>(&In);
+	const AActor* Actor = Cast<AActor>(&In); // A World Partition's has a package of its own
+	const FString Package = UWorld::RemovePIEPrefix((Actor ? Actor->GetLevel()->GetOutermost() : In.GetOutermost())->GetName());
+	FString File;
+	if (!(Class && Class->HasAnyClassFlags(CLASS_Native) ? FSourceCodeNavigation::FindClassHeaderPath(Class, File)
+		: FPackageName::TryConvertLongPackageNameToFilename(Package, File, Class ? FPackageName::GetAssetPackageExtension() : FPackageName::GetMapPackageExtension())))
+	{
+		File = Package;
+	}
+	Asks.Add({ TEXT("*"), Agent, Called + TEXT(" has a Purr Path Following that"), FPaths::ConvertRelativePathToFull(File) + TEXT(":0"), true });
 }
 
 FString FPurrNavBake::Of(UWorld* Level)
@@ -157,6 +185,10 @@ void FPurrNavBake::Read(ARecastNavMesh& Nav, const UWorld& Level, FMesh& Out)
 		return;
 	}
 	Out.Step = Nav.GetAgentMaxStepHeight(ENavigationDataResolution::Default) / 100;
+	const UNavigationSystemV1* const System = FNavigationSystem::GetCurrent<UNavigationSystemV1>(&Level);
+	const bool bAnyHeight = (System ? System : GetDefault<UNavigationSystemV1>())->bSkipAgentHeightCheckWhenPickingNavData;
+	Out.Radius = Nav.GetConfig().AgentRadius / 100;
+	Out.Height = bAnyHeight ? 0 : Nav.GetConfig().AgentHeight / 100;
 	TMap<FIntVector, const dtMeshTile*> Tiles;
 	const auto Add = [&Tiles](const dtNavMesh& Of)
 	{
@@ -239,7 +271,11 @@ void FPurrNavBake::Read(ARecastNavMesh& Nav, const UWorld& Level, FMesh& Out)
 					if (Point == INDEX_NONE)
 					{
 						dtReal At[3];
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+						dtVcopy(At, Corner < Head.vertCount ? &Tile.verts[Corner * 3] : &Tile.detailVerts[(Corner - Head.vertCount) * 3]);
+#else
 						(Corner < Head.vertCount ? Tile.verts[Corner] : Tile.detailVerts[Corner - Head.vertCount]).toWorld(Head.bmin, At);
+#endif
 						Point = Out.Points.Add(Recast2UnrealPoint(At));
 					}
 					Out.Corners.Add(Point);
@@ -360,7 +396,7 @@ FString FPurrNavBake::Text()
 			Its.Appendf(TEXT("%s%d"), Its.Len() ? TEXT(",") : TEXT(""), Areas.IndexOfByKey(One));
 		}
 		FString Row = FString::Printf(TEXT("{ \"name\": %s, \"called\": %s, \"agent\": %s, "), *Quoted(Mesh.Name), *Quoted(Mesh.Called), *Quoted(Mesh.Agent));
-		Row += (Mesh.bFirst ? TEXT("\"first\": true, ") : TEXT("")) + FString::Printf(TEXT("\"step\": %s"), *Number(Mesh.Step));
+		Row += (Mesh.bFirst ? TEXT("\"first\": true, ") : TEXT("")) + FString::Printf(TEXT("\"radius\": %s, \"height\": %s, \"step\": %s"), *Number(Mesh.Radius), *Number(Mesh.Height), *Number(Mesh.Step));
 		Row += bCosts ? TEXT(", \"costs\": [") + FString::Join(Costs, TEXT(", ")) + TEXT("]") : FString();
 		Row += bEntering ? TEXT(", \"entering\": [") + FString::Join(Entering, TEXT(", ")) + TEXT("]") : FString();
 		Row += FString(TEXT(",\n\"vertices\": [")) + Points.ToView() + TEXT("],\n\"indices\": [") + Corners.ToView() + TEXT("]");
@@ -378,11 +414,11 @@ FString FPurrNavBake::Text()
 		if (Ask.At.Split(TEXT(":"), &Path, &Line, ESearchCase::CaseSensitive, ESearchDir::FromEnd))
 		{
 			Asked.Add(FString::Printf(TEXT("{ \"agent\": %s, \"said\": %s, \"at\": %d%s }"), *Quoted(Ask.Agent), *Quoted(Ask.Said), Asked.Num() + 1,
-				Ask.Class == TEXT("*") ? TEXT(", \"anyone\": true") : TEXT("")));
+				Ask.bWalks ? TEXT(", \"walks\": true") : Ask.Class == TEXT("*") ? TEXT(", \"anyone\": true") : TEXT("")));
 			Map += FString::Printf(TEXT("%d\t%s\t%s\t1\n"), Asked.Num(), *Path, *Line);
 		}
 	}
-	const FString Whole = TEXT("{ \"purrbake\": 1, \"host\": \"unreal\", \"navmeshes\": {\n\"meshes\": [\n") + FString::Join(Rows, TEXT(",\n")) + TEXT("\n],\n\"asks\": [\n") + FString::Join(Asked, TEXT(",\n")) + TEXT("\n] } }\n");
+	const FString Whole = TEXT("{ \"purrbake\": 1, \"host\": \"unreal\", \"navmeshes\": {\n\"meshes\": [\n") + FString::Join(Rows, TEXT(",\n")) + TEXT("\n],\n\"asks\": [\n") + FString::Join(Asked, TEXT(",\n")) + TEXT("\n]") + (Grounds.ContainsByPredicate([this](const FString& One) { return IsIn(One); }) ? TEXT(", \"ground\": true") : TEXT("")) + TEXT(" } }\n");
 	Files.Add(TEXT("navmeshes.purrbake"), Utf8(Whole));
 	Files.Add(TEXT("navmeshes.purrbake.map"), Utf8(Map));
 	return Out;

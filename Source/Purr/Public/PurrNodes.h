@@ -361,6 +361,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Match|Navigation", meta = (Keywords = "path AI nav mesh area filter"))
 	static int32 MatchNavigationAreaMask(TSubclassOf<UNavAreaBase> Area) { return FMatchNavigation::MaskOf(Area); }
 
+	/** Gives an Actor ground made in the match, in the Actor's own space, from the next tick on (Match Nav Mesh From Mesh). It goes where the Actor does and with it, and a Purr Path Following and the nodes above walk it as they do the level's. An empty one takes away what it had. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Navigation", meta = (Keywords = "path AI nav mesh runtime dynamic surface", DefaultToSelf = "Actor"))
+	static void MatchNavigationSetGround(ASimulatedActor* Actor, const FMatchNavMesh& Ground) { FMatchNavigation::SetGround(Actor, Ground); }
+
 	/** What the match's AI walks over: the mesh's triangles that face up. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Match|Navigation", meta = (Keywords = "path AI nav mesh"))
 	static FMatchNavMesh MatchNavMeshFromMesh(const FMatchMesh& Mesh) { return FMatchNavMesh::FromMesh(Mesh); }

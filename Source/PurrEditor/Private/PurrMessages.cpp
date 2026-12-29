@@ -3,6 +3,7 @@
 #include "Async/Async.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
+#include "Editor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "IMessageLogListing.h"
 #include "Kismet2/BlueprintEditorUtils.h"
@@ -10,12 +11,14 @@
 #include "Logging/TokenizedMessage.h"
 #include "MessageLogInitializationOptions.h"
 #include "MessageLogModule.h"
+#include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PurrModule.h"
 #include "PurrPlaces.h"
 #include "PurrSaid.h"
 #include "SourceCodeNavigation.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 
 #define LOCTEXT_NAMESPACE "Purr"
 
@@ -40,6 +43,12 @@ namespace
 
 	TSharedRef<IMessageToken> LinkTo(const FString& File, int32 Line, int32 Column)
 	{
+		FString Package;
+		if (FPackageName::IsPackageFilename(File) && FPackageName::TryConvertFilenameToLongPackageName(File, Package)) // A level or a Blueprint, which has no lines
+		{
+			return FActionToken::Create(FText::FromString(FPaths::GetBaseFilename(File)), FText::FromString(Package),
+				FOnActionTokenExecuted::CreateLambda([Package] { GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->OpenEditorForAsset(Package); }));
+		}
 		return FActionToken::Create(FText::FromString(FString::Printf(TEXT("%s:%d"), *FPaths::GetCleanFilename(File), Line)), FText::FromString(File),
 			FOnActionTokenExecuted::CreateLambda([File, Line, Column] { FSourceCodeNavigation::OpenSourceFile(File, Line, Column); }));
 	}

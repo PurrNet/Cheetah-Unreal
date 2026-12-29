@@ -63,6 +63,8 @@ public:
 	void StreamShown(int32 Stream, const ULevel& Shown);
 	/** A level Unreal has shown, which may be a Level Instance's: the next Update finds the match's Actors that are in one there. */
 	void InstanceShown(const ULevel& Shown);
+	/** The match has another scene of a level Unreal shows already: its Actors show that one's. Between Updates. */
+	void StreamAgain(const purr_unreal_api& InApi, purr_unreal_match* InMatch, int32 Stream, const ULevel& Shown);
 	/** Unreal let go of it: its scene's Actors wait for it again. */
 	void StreamGone(int32 Stream);
 	/** Another match begins in this level: its Actors show that one's. */

@@ -39,13 +39,19 @@ namespace
 			bPublishes ? TEXT("") : TEXT(" --token-stdin")), bPublishes ? FString() : AccountKey() + TEXT("\n"));
 	}
 
-	// Empty once the build is registered, or why it isn't: purr's Word for it, and what to do, by the settings' own names
+	FString Words(const FPurrSaid& One)
+	{
+		return One.Notes.Num() ? One.Text + TEXT("\n") + FString::Join(One.Notes, TEXT("\n")) : One.Text;
+	}
+
+	// Why the build isn't registered: purr's Word for it, and what to do, by the settings' own names. Word is empty once it
+	// is, and this is what purr warns of, empty for nothing
 	FString Said(FPurrProgram& Program, FString& Word)
 	{
 		FString Output;
 		if (Program.End(Output))
 		{
-			return FString();
+			return FString::JoinBy(Program.Messages(), TEXT("\n"), Words);
 		}
 		const FPurrSaid* Why = Program.Messages().FindByPredicate([](const FPurrSaid& One) { return One.bError && !One.Code.IsEmpty(); });
 		Word = Why ? Why->Code : FString(TEXT("purr"));
@@ -56,7 +62,7 @@ namespace
 		return Word == TEXT("sign-in") ? HowToSignIn()
 			: Word == TEXT("project") ? FString(TEXT("Put the public key of your purrnet.dev project in Project Settings > Plugins > PurrNet Cheetah > Project Key. It starts with pk_pub_."))
 			: Word == TEXT("players") ? FString(TEXT("Consensus takes 2 to 64 players. Set Project Settings > Plugins > PurrNet Cheetah > Max Players to a number from 2 to 64 and build the game again, or set Hosting Mode there to Player Hosted."))
-			: Why->Notes.Num() ? Why->Text + TEXT("\n") + FString::Join(Why->Notes, TEXT("\n")) : Why->Text;
+			: Words(*Why);
 	}
 
 	const TCHAR* const NotStarted = TEXT("purr, which registers it, couldn't be started. The Output Log says how to set it.");
@@ -77,7 +83,8 @@ void FPurrConsensus::Register(const FString& Project, const FString& Build, int3
 			return true;
 		}
 		FString Word;
-		Then(Said(*Program, Word));
+		const FString Why = Said(*Program, Word);
+		Then(Word.IsEmpty() ? FString() : Why);
 		return false;
 	});
 }

@@ -50,6 +50,7 @@
 #include "K2Node_Knot.h"
 #include "K2Node_VariableGet.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Misc/EngineVersionComparison.h"
 
 using EMode = FPurrAnimGraph::EMode;
 using EMeasure = FPurrAnimGraph::EMeasure;
@@ -1111,10 +1112,12 @@ void FPurrAnimReader::Follow(const UAnimStateTransitionNode* By, const UAnimStat
 	{
 		Fail(By, TEXT("The match blends from a state to the next by a time and a curve. Set this transition's Blend Logic to Standard Blend, and pick its Mode."));
 	}
+#if !UE_VERSION_OLDER_THAN(5, 7, 0)
 	if (By->MinTimeBeforeReentry >= 0)
 	{
 		Fail(By, TEXT("The match doesn't have a transition's Min Time Before Re-entry. Set it to -1, and count the time in simulated code: a bool it sets for the rule to use says when."));
 	}
+#endif
 	if (By->BlendProfileWrapper.GetBlendProfile())
 	{
 		Warn(By, TEXT("The match blends every bone in the transition's Duration, and leaves its Blend Profile out. Clear it, so that the editor shows the same."));
@@ -1470,13 +1473,20 @@ int32 FPurrAnimReader::BlendMotion(const UAnimGraphNode_Base* Node, FTiming& How
 	for (const int32 i : Order)
 	{
 		const FBlendSample& Sample = Samples[i];
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
 		if (Sample.bMirror)
 		{
 			Fail(Node, FString::Printf(TEXT("%s has a mirrored sample, and the match doesn't mirror animations. Give it one that was mirrored in the editor."), *Space->GetName()));
 		}
+#endif
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+		const int32 Frame = INDEX_NONE;
+#else
+		const int32 Frame = Sample.bUseSingleFrameForBlending ? int32(Sample.FrameIndexToSample) : INDEX_NONE;
+#endif
 		Of[i] = New.Children.Num();
 		FPurrAnimGraph::FChild Its;
-		Its.Motion = ClipMotion(Sample.Animation, bLoop, Node, Sample.bUseSingleFrameForBlending ? int32(Sample.FrameIndexToSample) : INDEX_NONE, Round);
+		Its.Motion = ClipMotion(Sample.Animation, bLoop, Node, Frame, Round);
 		New.bLed |= !Space->bShouldMatchSyncPhases && Into.Motions[Its.Motion].Marks.Num();
 		Its.Place = FVector2D(Sample.SampleValue.X, Sample.SampleValue.Y);
 		Its.Rate = Sample.RateScale * Sample.Animation->RateScale;

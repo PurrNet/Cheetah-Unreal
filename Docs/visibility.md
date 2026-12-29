@@ -286,12 +286,24 @@ objects move. What a guest's machine couldn't work out has to be sent:
 | Something hidden changes something the guest sees | The changed object |
 | A [command](commands.md#who-runs-a-command) a guest runs too | The command, as it was called |
 | A command a guest doesn't run | What it changed, where the guest sees that |
+| A player's [input](input.md) | The input, unless it works on something hidden (below) |
 | Code that waits, on an object the guest sees | Nothing if the guest saw it start, or what it goes on with, once |
 | An event sent to the whole match by an object the guest can't see | That tick's events |
 
 Send an event to the object it is about rather than to the whole match. Only the players who see that object then
 receive it. Keep the whole match for what everyone should hear, such as the end of a round. See
 [events](events.md).
+
+A guest isn't sent a player's input while something that player owns is hidden from the guest, and the code that reads
+the input:
+
+- runs on it
+- changes it, or uses a hidden part of it
+- changes who sees what
+
+What the input moved is then corrected on that guest's machine, many times a second. Anything else a player owns can be
+hidden at no such cost. So read the input on the objects everyone sees, and use a
+[command](commands.md#who-runs-a-command) for what a player does to something hidden.
 
 ## Comparing hashes
 

@@ -52,6 +52,18 @@ TArray<int32> FMatchMesh::GetTriangles() const
 	return Out;
 }
 
+TArray<FVector> FPurrWay::Points(bool bGoes) const
+{
+	TArray<FVector> Out;
+	for (const FVector& Corner : Route.Corners)
+	{
+		if (!bGoes) break;
+		const FVector At = GroundRotation.RotateVector(Corner) + GroundPosition;
+		Out.Emplace(At.X * 100, At.Z * 100, At.Y * 100);
+	}
+	return Out;
+}
+
 void Purr::PackActor(FArgument& To, const ASimulatedActor* Actor)
 {
 	const uint64 Key[2] = { Actor ? Actor->Birth : 0, Actor ? Actor->Lineage : 0 };

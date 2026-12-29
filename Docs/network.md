@@ -252,7 +252,9 @@ Every machine in a match needs a build with the same number. The game's other se
 
 Call `Match->Open()` to open a room on PurrNet's relay.
 
-A player anywhere can join with the room code. Nobody needs to forward a port.
+A player anywhere can join with the room code. Nobody needs to forward a port. The match goes through the relay, so
+players don't see each other's IP address. They reach it over WebRTC, or over a secure WebSocket where a network blocks
+WebRTC.
 
 Until you [link your PurrNet project](link-project.md), Player Hosted rooms are on PurrNet's shared test relay, which is
 not for a released game.

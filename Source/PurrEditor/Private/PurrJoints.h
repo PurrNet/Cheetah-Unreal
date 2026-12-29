@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "PurrBodies.h"
 
+class UPhysicsConstraintComponent;
+
 /** A level's Physics Constraints as the match's joints: what each leaves free is which of Box3D's it is. */
 namespace PurrJoints
 {

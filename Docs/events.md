@@ -115,6 +115,7 @@ leaving, bodies touching.
 | `ON(Shown, Local)`, `ON(Hidden, Local)` | This machine starts showing it (made, or there as it joined) / stops without its destruction (a rollback took it back) |
 | `ON(PlayerJoined)`, `ON(PlayerLeft)` | A player (`FPlayerID Player`) joined or left. A join's method may take a second parameter, `bool bRejoined`: whether they [were here before](#a-player-who-comes-back) |
 | `ON(Touched)`, `ON(Parted)`, `ON(Hit)` | Bodies start touching, stop, meet fast (see [Physics](physics.md)) |
+| `ON(MoveCompleted)` | The Actor's [Purr Path Following](navigation.md#an-agent) ended a move: it arrived, was blocked or was stopped |
 
 Unreal's own `BeginPlay`, `EndPlay` and `Tick` stay Unreal's, on this machine. So are `NotifyHit` and
 `OnComponentBeginOverlap`, which come of Unreal's own physics: the match's bodies are heard by `ON(Hit)` and `ON(Touched)`.

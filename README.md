@@ -3,7 +3,7 @@
 Your game's C++ or Blueprints run as a multiplayer match inside Unreal, with prediction and rollback done for you. You
 write ordinary Actors, and mark what the match runs.
 
-You need Unreal Engine 5.8 and its C++ build tools. On Windows, install **Game development with C++** in Visual Studio.
+You need Unreal Engine 5.8 or 5.9 and its C++ build tools. On Windows, install **Game development with C++** in Visual Studio.
 
 **Docs**: [purrnet.dev/docs/cheetah](https://purrnet.dev/docs/cheetah)
 

@@ -200,6 +200,7 @@ bool UPurrMatch::Load(const FString& Folder)
 	}
 	SetDesyncCheck(GetDefault<UPurrSettings>()->bDesyncCheck);
 	Native().correction_smoothing(Match, GetCorrectionSmoothing());
+	SayLateJoin();
 	bChecksJoins = !GetDefault<UPurrSettings>()->Authenticator.IsNull();
 	if (bChecksJoins)
 	{
@@ -397,6 +398,57 @@ float UPurrMatch::GetCorrectionSmoothing() const
 	return CorrectionSmoothing.Get(GetDefault<UPurrSettings>()->CorrectionSmoothing);
 }
 
+void UPurrMatch::SetLateJoiners(EPurrLateJoiners How)
+{
+	LateJoiners = How;
+	SayLateJoin();
+}
+
+EPurrLateJoiners UPurrMatch::GetLateJoiners() const
+{
+	return LateJoiners.Get(GetDefault<UPurrSettings>()->LateJoiners);
+}
+
+void UPurrMatch::SetLateJoinLimit(int32 Seconds)
+{
+	if (Seconds < 1 || Seconds > 3600)
+	{
+		UE_LOG(LogPurr, Error, TEXT("SetLateJoinLimit takes 1 to 3600 seconds, not %d. For no limit, call SetLateJoiners with AlwaysChecked."), Seconds);
+		return;
+	}
+	if (GetLateJoiners() != EPurrLateJoiners::Checked)
+	{
+		UE_LOG(LogPurr, Error, TEXT("SetLateJoinLimit is only used with Late Joiners at Checked, and it's %s. Call SetLateJoiners with Checked first."), GetLateJoiners() == EPurrLateJoiners::AlwaysChecked ? TEXT("Always Checked") : TEXT("Never Checked"));
+		return;
+	}
+	LateJoinLimit = Seconds;
+	SayLateJoin();
+}
+
+int32 UPurrMatch::GetLateJoinLimit() const
+{
+	return LateJoinLimit.Get(FMath::Clamp(GetDefault<UPurrSettings>()->LateJoinLimit, 1, 3600));
+}
+
+void UPurrMatch::SayLateJoin()
+{
+	if (Match && (LateJoiners.IsSet() || LateJoinLimit.IsSet())) // Else the build's own, which has the settings
+	{
+		const EPurrLateJoiners How = GetLateJoiners();
+		Native().late_join(Match, How == EPurrLateJoiners::Checked ? GetLateJoinLimit() : How == EPurrLateJoiners::AlwaysChecked ? -1 : -2); // As purr_embed_late_join takes it
+	}
+}
+
+void UPurrMatch::SetSeparateThread(bool bOn)
+{
+	SeparateThread = bOn;
+}
+
+bool UPurrMatch::GetSeparateThread() const
+{
+	return SeparateThread.Get(GetDefault<UPurrSettings>()->bSeparateThread);
+}
+
 void UPurrMatch::SetDesyncCheck(bool bOn)
 {
 #if !UE_BUILD_SHIPPING
@@ -545,6 +597,8 @@ void UPurrMatch::Stop()
 		Given.Reset(); // They may point at that match's Actors
 	}
 	Match = nullptr;
+	bStepping = false;
+	Owed = 0;
 	Opening.Reset();
 	Authenticator = nullptr;
 	Mirror.Reset();
@@ -897,6 +951,34 @@ void UPurrMatch::Advance(float DeltaSeconds)
 		WaitEarly(DeltaSeconds);
 		return;
 	}
+	Owed += DeltaSeconds;
+	if (bStepping)
+	{
+		constexpr float BehindMost = 0.1f; // Seconds: a match farther behind is waited for
+		const purr_unreal_ready Ready = Native().frame_ready(Match, !GetSeparateThread() || Owed > BehindMost);
+		if (Ready == PURR_UNREAL_RUNNING)
+		{
+			const APlayerController* Player = InputOf.Get();
+			if (!Player && GetGameInstance())
+			{
+				Player = GetGameInstance()->GetFirstLocalPlayerController();
+			}
+			bool bDevices = true;
+#if !UE_BUILD_SHIPPING
+			const UGameViewportClient* Client = GetGameInstance() ? GetGameInstance()->GetGameViewportClient() : nullptr;
+			bDevices = !Client || !Client->ViewportConsole || !Client->ViewportConsole->ConsoleActive();
+#endif
+			Input->Miss(Player, GetTickableGameObjectWorld(), bDevices);
+			return;
+		}
+		bStepping = false;
+		++ViewFrame;
+		ShowFrame(Ready == PURR_UNREAL_SHOWN, 0);
+		if (!Match) // A handler stopped it
+		{
+			return;
+		}
+	}
 	FollowServer();
 	if (Early.IsSet() && !IsTravelling()) // With this level's match, before its first frame
 	{
@@ -953,7 +1035,22 @@ void UPurrMatch::Advance(float DeltaSeconds)
 	}
 	const bool bTimed = bProfiling; // No clock is read otherwise
 	const double Began = bTimed ? FPlatformTime::Seconds() : 0;
-	const bool bRead = Api.frame(Match, DeltaSeconds, float(Screen.X), float(Screen.Y), &Devices);
+	const float Seconds = Owed;
+	Owed = 0;
+	if (GetSeparateThread() && Api.frame_begin(Match, Seconds, float(Screen.X), float(Screen.Y), &Devices))
+	{
+		bStepping = true;
+		Input->Begun();
+		return;
+	}
+	const bool bRead = Api.frame(Match, Seconds, float(Screen.X), float(Screen.Y), &Devices);
+	ShowFrame(bRead, Began);
+}
+
+void UPurrMatch::ShowFrame(bool bRead, double Began)
+{
+	const purr_unreal_api& Api = Native();
+	const bool bTimed = bProfiled && Began > 0; // One on its own thread takes none of this one's
 	const double Shows = bTimed ? FPlatformTime::Seconds() : 0;
 #if !UE_BUILD_SHIPPING
 	// A live edit can add, rename or remove commands. Keep Unreal's completion list in sync.
@@ -1157,7 +1254,12 @@ void UPurrMatch::FollowStreams(const purr_unreal_api& Api)
 	{
 		return;
 	}
-	TSet<int32> Wanted;
+	const purr_unreal_status Now = StatusNow();
+	if (!Now.in_match && (Now.start_held || Now.consensus == 1 || EPurrSessionState(Now.state) == EPurrSessionState::Connecting))
+	{
+		return; // Another match is on its way, and those it has too stay
+	}
+	TMap<int32, FPurrEntity> Wanted; // By their numbers, the scene of each
 	purr_unreal_rows Section;
 	purr_unreal_field Which;
 	if (Api.rows(Match, Type, &Section) && Section.values && Api.field(Match, Type, "which", &Which) && Which.size == sizeof(int32)
@@ -1166,10 +1268,13 @@ void UPurrMatch::FollowStreams(const purr_unreal_api& Api)
 		for (uint32 k = 0; k < Section.count; k++)
 		{
 			int32 Number = 0;
+			uint32 Row = 0;
+			purr_unreal_entity Entity = {};
 			FMemory::Memcpy(&Number, Section.values + SIZE_T(k) * Section.stride + Which.offset, sizeof Number);
-			if (Streams.IsValidIndex(Number) && Number > 0)
+			FMemory::Memcpy(&Row, Section.rows + SIZE_T(k) * sizeof Row, sizeof Row);
+			if (Streams.IsValidIndex(Number) && Number > 0 && Api.entity(Match, Row, &Entity))
 			{
-				Wanted.Add(Number);
+				Wanted.Add(Number, { Entity.birth, Entity.lineage });
 			}
 		}
 	}
@@ -1186,8 +1291,9 @@ void UPurrMatch::FollowStreams(const purr_unreal_api& Api)
 		}
 	}
 	UWorld* World = GetTickableGameObjectWorld();
-	for (const int32 Number : Wanted)
+	for (const TPair<int32, FPurrEntity>& One : Wanted)
 	{
+		const int32 Number = One.Key;
 		FStreamed& Its = StreamsLoaded.FindOrAdd(Number);
 		if (!Its.Level.IsValid() && !Its.bMissing && World)
 		{
@@ -1208,6 +1314,11 @@ void UPurrMatch::FollowStreams(const purr_unreal_api& Api)
 			Mirror->StreamShown(Number, *Loaded);
 			Its.bShown = true;
 		}
+		else if (Its.bShown && Loaded && !(One.Value == Its.Scene)) // Another match's, or the match let go of it and loaded it again at once
+		{
+			Mirror->StreamAgain(Api, Match, Number, *Loaded);
+		}
+		Its.Scene = One.Value;
 	}
 }
 
@@ -1675,6 +1786,7 @@ FPurrStatus UPurrMatch::ReadStatus() const
 	Out.PingMs = int32(Now.ping_ms);
 	Out.Tick = int32(Now.predicted_tick);
 	Out.AheadTicks = int32(Now.ahead_ticks);
+	Out.JoinProgress = Now.join_progress;
 	Out.DelayTicks = int32(Now.delay_ticks);
 	Out.Desyncs = Now.resyncs;
 	Out.SentRate = Now.sent_rate;
@@ -1713,6 +1825,11 @@ TArray<FPlayerID> UPurrMatch::GetPlayers() const
 EPurrSessionState UPurrMatch::GetState() const
 {
 	return EPurrSessionState(StatusNow().state);
+}
+
+float UPurrMatch::GetJoinProgress() const
+{
+	return StatusNow().join_progress;
 }
 
 int32 UPurrMatch::GetPing() const
@@ -1778,7 +1895,7 @@ bool UPurrMatch::Ask(const FAsked& Asked)
 	const purr_unreal_api& Api = Native();
 	const uint32 Request = Api.request(Match, purr_unreal_ask(What), TCHAR_TO_UTF8(*Asked.Text), uint32(Asked.Number));
 	const FString Why = Request ? FString() : FString(UTF8_TO_TCHAR(Api.refused(Match)));
-	if (StatusNow().start_held == 2) // The next request would start it as well as the next frame
+	if (StatusNow().start_held) // The next request would start it as well as the next frame
 	{
 		SayOpening(Api);
 	}

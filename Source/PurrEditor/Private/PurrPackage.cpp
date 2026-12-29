@@ -5,7 +5,9 @@
 #include "Engine/World.h"
 #include "HAL/FileManager.h"
 #include "Interfaces/ITargetPlatform.h"
+#include "Misc/App.h"
 #include "Misc/CommandLine.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -24,11 +26,16 @@ namespace
 	FDelegateHandle Finished;
 
 	// The levels that went into the game, from the registry the cook has just written
-	TArray<FString> LevelsOf(const UE::Cook::ICookInfo& Cook, const ITargetPlatform* Platform)
+	TArray<FString> LevelsOf(UE::Cook::ICookInfo& Cook, const ITargetPlatform* Platform)
 	{
 		TArray<FString> Levels;
 		FAssetRegistryState Cooked;
-		const FString File = Cook.GetCookMetadataOutputFolder(Platform) / GetDevelopmentAssetRegistryFilename();
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+		const FString Metadata = Cook.GetCookOutputFolder(Platform) / FApp::GetProjectName() / TEXT("Metadata");
+#else
+		const FString Metadata = Cook.GetCookMetadataOutputFolder(Platform);
+#endif
+		const FString File = Metadata / GetDevelopmentAssetRegistryFilename();
 		if (!FAssetRegistryState::LoadFromDisk(*File, FAssetRegistryLoadOptions(), Cooked))
 		{
 			UE_LOG(LogPurr, Error, TEXT("Can't read %s, which says what levels the game has, so none of their matches were built. Package the game again."), *File);
