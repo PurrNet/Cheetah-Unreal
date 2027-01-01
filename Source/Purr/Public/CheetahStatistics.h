@@ -7,6 +7,7 @@
 class STextBlock;
 class SWidget;
 
+/** The corner of the screen the statistics are drawn in, or None. */
 UENUM(BlueprintType)
 enum class ECheetahPlacement : uint8
 {
@@ -54,9 +55,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Statistics")
 	bool bInBuilds = true;
 
+	/** How big the text is. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Statistics", meta = (ClampMin = 1))
 	int32 FontSize = 13;
 
+	/** The color of the text. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Statistics")
 	FLinearColor TextColor = FLinearColor::White;
 

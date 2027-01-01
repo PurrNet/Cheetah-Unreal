@@ -33,11 +33,13 @@ public:
 	UPROPERTY(BlueprintReadWrite, Category = "Pedals")
 	bool bHandbrake = false;
 
+	/** Which wheels the motor turns. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Engine")
 	EPurrCarDrive Drive = EPurrCarDrive::Rear;
 	/** 4000 is 144 kilometers an hour. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Engine", meta = (ClampMin = 0, Units = "cm/s"))
 	float TopSpeed = 4000;
+	/** How fast it goes backward at most. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Engine", meta = (ClampMin = 0, Units = "cm/s"))
 	float ReverseSpeed = 1000;
 	/** In cm/s, each second, while its tires hold. Less and less near its top speed. */

@@ -34,10 +34,12 @@ namespace
 	}
 }
 
-// The round of markers sequences are matched by: that of the one with the most of them, and it keeps time. None where they
-// have no marker in common, or one has them in another order. bAlike: ...or another number of them, as a blend space asks
+// The round of markers sequences are matched by. The one with the most of them keeps time. None where they have no marker in
+// common, or one has them in another order: a walk of Left Right Left Right and a run of three such steps are alike.
+// bAlike: ...or one has a marker others haven't, as a blend space asks
 FPurrAnimReader::FRound FPurrAnimReader::RoundOf(const TArray<const UAnimSequenceBase*>& All, bool bLoop, bool bAlike)
 {
+	constexpr int64 Longest = 4096; // Past it they have no steps in common to speak of
 	TSet<FName> Shared;
 	bool bAny = false;
 	for (const UAnimSequenceBase* One : All)
@@ -46,12 +48,17 @@ FPurrAnimReader::FRound FPurrAnimReader::RoundOf(const TArray<const UAnimSequenc
 		for (const FAnimSyncMarker& Marker : MarkersOf(One)) Its.Add(Marker.MarkerName);
 		if (Its.Num())
 		{
+			if (bAlike && bAny && (Its.Num() != Shared.Num() || !Its.Includes(Shared)))
+			{
+				return FRound();
+			}
 			Shared = bAny ? Shared.Intersect(Its) : Its;
 			bAny = true;
 		}
 	}
 	FRound Out;
 	Out.bLoop = bLoop;
+	int32 Many = 1;
 	for (const UAnimSequenceBase* One : All)
 	{
 		FRound Its;
@@ -63,14 +70,35 @@ FPurrAnimReader::FRound FPurrAnimReader::RoundOf(const TArray<const UAnimSequenc
 				Its.At.Add(Part(Marker, One));
 			}
 		}
-		if (bAlike && Its.Names.Num() && Out.Names.Num() && Its.Names.Num() != Out.Names.Num())
+		if (Its.Names.IsEmpty())
+		{
+			continue;
+		}
+		if (bAlike && !bLoop && Out.Names.Num() && Its.Names.Num() != Out.Names.Num())
 		{
 			return FRound();
 		}
+		const int64 Together = int64(Many) / FMath::GreatestCommonDivisor(Many, Its.Names.Num()) * Its.Names.Num();
+		if (Together > Longest)
+		{
+			return FRound();
+		}
+		Many = int32(Together);
 		if (Its.Names.Num() > Out.Names.Num())
 		{
 			Out.Names = MoveTemp(Its.Names);
 			Out.At = MoveTemp(Its.At);
+		}
+	}
+	if (const int32 Has = Out.Names.Num(); bLoop && Has)
+	{
+		const TArray<double> Its = MoveTemp(Out.At);
+		Out.Turns = Many / Has;
+		Out.At.Reset();
+		for (int32 k = 0; k < Many; k++)
+		{
+			if (k >= Has) Out.Names.Add(FName(Out.Names[k % Has]));
+			Out.At.Add(Around(Its, k) / Out.Turns);
 		}
 	}
 	for (const UAnimSequenceBase* One : All)
@@ -121,7 +149,7 @@ TArray<FVector2D> FPurrAnimReader::MarksOf(const UAnimSequenceBase* Of, const FR
 	{
 		bool bSame = true;
 		for (int32 k = 0; k < Many && bSame; k++) bSame = Names[(i + k) % Names.Num()] == Round.Names[k];
-		double Off = At[i] - Round.At[0];
+		double Off = At[i] - Round.At[0] * Round.Turns;
 		Off = FMath::Abs(Off - FMath::RoundToDouble(Off));
 		if (bSame && (First == INDEX_NONE || Off < Nearest))
 		{

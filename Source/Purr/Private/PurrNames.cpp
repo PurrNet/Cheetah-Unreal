@@ -33,6 +33,11 @@ FString Purr::CodeName(const UClass& Class)
 	return WithPath(Class, Name);
 }
 
+FString Purr::AreaName(const UClass& Area)
+{
+	return (Area.HasAnyClassFlags(CLASS_Native) ? TEXT("") : TEXT("UNavArea_")) + CodeName(Area);
+}
+
 FString Purr::FaceName(const UClass& Interface, const TCHAR* First)
 {
 	return First + (Interface.HasAnyClassFlags(CLASS_Native) ? CodeName(Interface).Mid(1) : CodeName(Interface));

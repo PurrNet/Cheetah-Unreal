@@ -119,7 +119,13 @@ namespace
 		To->GravityScale = Is.bEnableGravity ? 1 : 0;
 		To->LinearDamping = Is.LinearDamping;
 		To->AngularDamping = Is.AngularDamping;
+		To->bOverrideMaxAngularVelocity = Is.bOverrideMaxAngularVelocity;
+		if (Is.bOverrideMaxAngularVelocity)
+		{
+			To->MaxAngularVelocity = Is.MaxAngularVelocity;
+		}
 		To->bUseCCD = Is.bUseCCD;
+		To->bStartAwake = Is.bStartAwake;
 		const EDOFMode::Type Mode = FBodyInstance::ResolveDOFMode(Is.DOFMode);
 		const int32 Across = Mode == EDOFMode::YZPlane ? 0 : Mode == EDOFMode::XZPlane ? 1 : Mode == EDOFMode::XYPlane ? 2 : INDEX_NONE;
 		// One that never chose stays the project's, which Plane is as it begins. Any other is held by its locks alone

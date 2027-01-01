@@ -1,5 +1,6 @@
 #include "PurrAnimGraph.h"
 #include "PurrAnimReader.h"
+#include "PurrIgnored.h"
 
 #include "AnimGraphNode_ApplyAdditive.h"
 #include "AnimGraphNode_ApplyMeshSpaceAdditive.h"
@@ -56,6 +57,7 @@ using EMode = FPurrAnimGraph::EMode;
 using EMeasure = FPurrAnimGraph::EMeasure;
 using EBlending = FPurrAnimGraph::EBlending;
 using EMotion = FPurrAnimGraph::EMotion;
+using EWay = FPurrAnimGraph::EWay;
 using FPlace = FPurrAnimGraph::FPlace;
 using FTransition = FPurrAnimGraph::FTransition;
 
@@ -102,6 +104,24 @@ namespace
 		const FBoolProperty* Its = Whole ? FindFProperty<FBoolProperty>(Whole->Struct, Name) : nullptr;
 		return Its && Its->GetPropertyValue_InContainer(Whole->ContainerPtrToValuePtr<void>(Node));
 	}
+
+	// Whether some bones go to what a blend space says at a speed of their own
+	bool SmoothsBones(const UBlendSpace* Space)
+	{
+		const UClass* const In = UBlendSpace::StaticClass();
+		const FEnumProperty* const Mode = FindFProperty<FEnumProperty>(In, TEXT("PerBoneBlendMode"));
+		if (Mode && Mode->GetUnderlyingProperty()->GetSignedIntPropertyValue(Mode->ContainerPtrToValuePtr<void>(Space)) != 0) // By a blend profile
+		{
+			const FStructProperty* const Its = FindFProperty<FStructProperty>(In, TEXT("PerBoneBlendProfile"));
+			const void* const At = Its ? Its->ContainerPtrToValuePtr<void>(Space) : nullptr;
+			const FObjectProperty* const Profile = At ? FindFProperty<FObjectProperty>(Its->Struct, TEXT("BlendProfile")) : nullptr;
+			const FFloatProperty* const Speed = At ? FindFProperty<FFloatProperty>(Its->Struct, TEXT("TargetWeightInterpolationSpeedPerSec")) : nullptr;
+			return Profile && Speed && Profile->GetObjectPropertyValue_InContainer(At) && Speed->GetPropertyValue_InContainer(At) > 0;
+		}
+		const FArrayProperty* const Bones = FindFProperty<FArrayProperty>(In, TEXT("ManualPerBoneOverrides"));
+		const TArray<FPerBoneInterpolation>* const All = Bones ? Bones->ContainerPtrToValuePtr<TArray<FPerBoneInterpolation>>(Space) : nullptr;
+		return All && All->ContainsByPredicate([](const FPerBoneInterpolation& One) { return One.InterpolationSpeedPerSec > 0; });
+	}
 }
 
 FPurrAnimReader::FPurrAnimReader(const UAnimBlueprint* InBlueprint, const USkeletalMesh* InMesh, FPurrAnimGraph& InInto)
@@ -141,10 +161,12 @@ bool FPurrAnimReader::Read(const FTransform& OnActor)
 	if (Root)
 	{
 		ReadGroups();
+		Met.Add(Root);
 		Stack(PosesOf(Root)[0], nullptr);
 	}
 	AddBase();
 	SayPassed();
+	SayIgnored();
 	return bRead;
 }
 
@@ -196,6 +218,7 @@ const UAnimGraphNode_Base* FPurrAnimReader::Peel(const UEdGraphPin* Pose, bool b
 		{
 			return nullptr;
 		}
+		if (bSays) Met.AddUnique(Node);
 		const TArray<const UEdGraphPin*> Poses = PosesOf(Node);
 		if (Node->IsA<UAnimGraphNode_Slot>())
 		{
@@ -238,6 +261,7 @@ const UAnimGraphNode_Base* FPurrAnimReader::Peel(const UEdGraphPin* Pose, bool b
 				if (bSays) Fail(Node, TEXT("There's no Save Cached Pose of this one's name in the Animation Blueprint. Pick one that's there."));
 				return nullptr;
 			}
+			if (bSays) Met.AddUnique(Save);
 			if (bCached) *bCached = true;
 			Pose = PosesOf(Save).Num() ? PosesOf(Save)[0] : nullptr;
 			continue;
@@ -284,6 +308,24 @@ void FPurrAnimReader::SayPassed()
 	if (Names.Num())
 	{
 		Warn(Passed[0], FString::Printf(TEXT("The match plays its pose without %s, and so does this machine. Move what only changes how it looks to the Skeletal Mesh's Post Process Animation Blueprint, which goes over the pose the match plays."), *FString::Join(Names, TEXT(", "))));
+	}
+}
+
+void FPurrAnimReader::SayIgnored()
+{
+	for (const UEdGraphNode* One : Met)
+	{
+		const UAnimGraphNode_SequenceEvaluator* Sequence = Cast<UAnimGraphNode_SequenceEvaluator>(One);
+		const UAnimGraphNode_BlendSpaceEvaluator* Space = Cast<UAnimGraphNode_BlendSpaceEvaluator>(One);
+		const FAnimNode_AssetPlayerBase* Put = Sequence ? static_cast<const FAnimNode_AssetPlayerBase*>(&Sequence->Node) : Space ? &Space->Node : nullptr;
+		if (Put && Put->GetGroupMethod() == EAnimSyncMethod::SyncGroup && !Put->GetGroupName().IsNone())
+		{
+			Warn(One, TEXT("The match keeps no evaluator in step with a sync group. Clear its Group Name."));
+		}
+		if (const FString Has = Passed.Contains(One) ? FString() : FPurrIgnored::OfNode(*One, Into.bExtractsRoot); !Has.IsEmpty())
+		{
+			Warn(One, TEXT("This has ") + Has);
+		}
 	}
 }
 
@@ -350,6 +392,9 @@ int32 FPurrAnimReader::AddState(int32 Machine, const FString& Name, const FStrin
 	State.Group = How.Group;
 	State.Leads = How.Leads;
 	State.bJoinsLate = How.bJoinsLate;
+	State.Way = How.Way;
+	State.StartsFrom = How.StartsFrom;
+	State.bWaits = How.bWaits;
 	if (Into.Machines[Machine].Default == INDEX_NONE)
 	{
 		Into.Machines[Machine].Default = Out;
@@ -544,7 +589,7 @@ void FPurrAnimReader::Keep(const FPlace& Place, const UAnimGraphNode_Base* Node,
 	const bool bStates = Node && Node->IsA<UAnimGraphNode_StateMachineBase>();
 	if (Place.State != INDEX_NONE)
 	{
-		Into.States[Place.State].bWaits = !bResets;
+		Into.States[Place.State].bWaits |= !bResets;
 	}
 	else if (Place.Machine != INDEX_NONE)
 	{
@@ -906,6 +951,9 @@ FPlace FPurrAnimReader::Fill(int32 Machine, const FString& Name, const FString& 
 				State.Group = How.Group;
 				State.Leads = How.Leads;
 				State.bJoinsLate = How.bJoinsLate;
+				State.Way = How.Way;
+				State.StartsFrom = How.StartsFrom;
+				State.bWaits |= How.bWaits;
 			}
 			else if (How.SpeedParameter != INDEX_NONE || How.TimeParameter != INDEX_NONE || How.Start != 0 || (State.SpeedParameter != INDEX_NONE && How.Speed != State.Speed))
 			{
@@ -980,6 +1028,7 @@ void FPurrAnimReader::FillStates(int32 Machine, const UAnimGraphNode_StateMachin
 			continue;
 		}
 		States.Add(State);
+		Met.Add(State->GetPoseSinkPinInsideState()->GetOwningNode());
 		const FPlace Place = Fill(Machine, State->GetStateName(), On, State->GetPoseSinkPinInsideState(), Below, State);
 		Its.Add(State, Place);
 		(Place.State != INDEX_NONE ? Into.States[Place.State].bStartsOver : Into.Machines[Place.Machine].bStartsOver) = State->bAlwaysResetOnEntry;
@@ -1092,6 +1141,10 @@ FPurrAnimReader::FClauses FPurrAnimReader::RuleOf(const UAnimStateTransitionNode
 	{
 		return RuleIn(By->BoundGraph);
 	}
+	if (Unasked(From)) // It has nothing to end
+	{
+		return {};
+	}
 	FPurrAnimGraph::FCondition Is;
 	Is.Of = EMeasure::Ending;
 	Is.Mode = EMode::LessOrEqual;
@@ -1118,6 +1171,7 @@ void FPurrAnimReader::Follow(const UAnimStateTransitionNode* By, const UAnimStat
 		Fail(By, TEXT("The match doesn't have a transition's Min Time Before Re-entry. Set it to -1, and count the time in simulated code: a bool it sets for the rule to use says when."));
 	}
 #endif
+	Met.AddUnique(By);
 	if (By->BlendProfileWrapper.GetBlendProfile())
 	{
 		Warn(By, TEXT("The match blends every bone in the transition's Duration, and leaves its Blend Profile out. Clear it, so that the editor shows the same."));
@@ -1156,13 +1210,23 @@ void FPurrAnimReader::Follow(const UAnimStateTransitionNode* By, const UAnimStat
 	{
 		return;
 	}
+	// One to the state it's from is taken only where it says so, which an Unreal without the setting never does. It begins
+	// the state again where that resets as it's entered
+	const FBoolProperty* Again = To == From ? FindFProperty<FBoolProperty>(UAnimStateTransitionNode::StaticClass(), TEXT("bAllowInertializationForSelfTransitions")) : nullptr;
+	const bool bAgain = Again && Again->GetPropertyValue_InContainer(By);
+	const bool bResets = bAgain && CastChecked<UAnimStateNode>(To)->bAlwaysResetOnEntry;
+	if (To == From && !bResets && Place->Machine != INDEX_NONE) // What's in it goes on
+	{
+		return;
+	}
 	for (const FClause& One : When)
 	{
 		FTransition& Is = Out.AddDefaulted_GetRef();
 		Is.To = *Place;
 		Is.When = One;
 		Is.Duration = By->CrossfadeDuration;
-		const bool bInert = By->LogicType == ETransitionLogicType::TLT_Inertialization;
+		const bool bInert = By->LogicType == ETransitionLogicType::TLT_Inertialization || bResets;
+		Is.bAgain = bAgain;
 		Is.Ease = Ease(bInert ? EAlphaBlendOption::HermiteCubic : By->BlendMode, By->CustomBlendCurve);
 		Is.Takes = bInert ? FPurrAnimGraph::ETakes::Whole : By->BlendMode == EAlphaBlendOption::HermiteCubic ? FPurrAnimGraph::ETakes::Cubic : FPurrAnimGraph::ETakes::Part;
 		Is.bEarly = bEnds && !bInert;
@@ -1244,7 +1308,9 @@ void FPurrAnimReader::FillWays(int32 Machine, const UAnimGraphNode_Base* Node, c
 	const EAlphaBlendOption* Mode = Setting<EAlphaBlendOption>(Node, TEXT("BlendType"));
 	const TObjectPtr<UCurveFloat>* Curve = Setting<TObjectPtr<UCurveFloat>>(Node, TEXT("CustomBlendCurve"));
 	const int32 By = Mode ? Ease(*Mode, Curve ? Curve->Get() : nullptr) : INDEX_NONE;
-	if (const TObjectPtr<UBlendProfile>* Profile = Setting<TObjectPtr<UBlendProfile>>(Node, TEXT("BlendProfile")); Profile && *Profile)
+	const TObjectPtr<UBlendProfile>* Profile = Setting<TObjectPtr<UBlendProfile>>(Node, TEXT("BlendProfile"));
+	const TObjectPtr<UBlendProfile>* Other = HasBool(Node, TEXT("bUseSeperateBlendProfileForFalse")) ? Setting<TObjectPtr<UBlendProfile>>(Node, TEXT("BlendProfileForFalse")) : nullptr;
+	if ((Profile && *Profile) || (Other && *Other))
 	{
 		Warn(Node, TEXT("The match blends every bone in the pose's Blend Time, and leaves its Blend Profile out. Clear it, so that the editor shows the same."));
 	}
@@ -1327,7 +1393,8 @@ int32 FPurrAnimReader::ClipMotion(const UAnimSequenceBase* Of, bool bLoop, const
 	Clip.Frame = Frame;
 	const int32 Its = Into.Clips.AddUnique(Clip);
 	const TArray<FVector2D> Marks = Of && Round && Frame == INDEX_NONE ? MarksOf(Of, *Round) : TArray<FVector2D>();
-	const int32 Known = Into.Motions.IndexOfByPredicate([Its, &Marks](const FPurrAnimGraph::FMotion& One) { return One.Kind == EMotion::Clip && One.Clip == Its && One.Marks == Marks; });
+	const int32 By = Marks.Num() ? Rounds.AddUnique(*Round) : 0;
+	const int32 Known = Into.Motions.IndexOfByPredicate([Its, By, &Marks](const FPurrAnimGraph::FMotion& One) { return One.Kind == EMotion::Clip && One.Clip == Its && One.Round == By && One.Marks == Marks; });
 	if (Known != INDEX_NONE)
 	{
 		return Known;
@@ -1335,6 +1402,7 @@ int32 FPurrAnimReader::ClipMotion(const UAnimSequenceBase* Of, bool bLoop, const
 	FPurrAnimGraph::FMotion& New = Into.Motions.AddDefaulted_GetRef();
 	New.Clip = Its;
 	New.Marks = Marks;
+	New.Round = By;
 	return Into.Motions.Num() - 1;
 }
 
@@ -1356,7 +1424,10 @@ int32 FPurrAnimReader::Rated(int32 Motion, double Rate)
 // Whether one of a blend's has markers, whose pace it goes at
 bool FPurrAnimReader::LedBy(const TArray<FPurrAnimGraph::FChild>& Children) const
 {
-	return Children.ContainsByPredicate([this](const FPurrAnimGraph::FChild& One) { return One.Motion != INDEX_NONE && Into.Motions[One.Motion].Marks.Num(); });
+	return Children.ContainsByPredicate([this](const FPurrAnimGraph::FChild& One)
+	{
+		return One.Motion != INDEX_NONE && (Into.Motions[One.Motion].Marks.Num() || LedBy(Into.Motions[One.Motion].Children));
+	});
 }
 
 // A pose inside a blend of poses
@@ -1412,6 +1483,7 @@ int32 FPurrAnimReader::BlendMotion(const UAnimGraphNode_Base* Node, FTiming& How
 	if (Node->IsA<UAnimGraphNode_BlendSpaceEvaluator>())
 	{
 		How.TimeParameter = AsParameter(Value(Node, TEXT("NormalizedTime")));
+		How.Way = HasBool(Node, TEXT("bTeleportToNormalizedTime")) ? EWay::None : bLoop ? EWay::Forwards : EWay::Straight;
 	}
 	else
 	{
@@ -1441,6 +1513,10 @@ int32 FPurrAnimReader::BlendMotion(const UAnimGraphNode_Base* Node, FTiming& How
 	{
 		Warn(Node, FString::Printf(TEXT("The match goes where %s's %s says at once, without the asset's Smoothing Time and Weight Speed. Set those to 0, and smooth the variable in simulated code with SetFloat's damp time."), *Space->GetName(), *Space->GetBlendParameter(0).DisplayName));
 	}
+	else if (SmoothsBones(Space))
+	{
+		Warn(Node, FString::Printf(TEXT("The match goes where %s's %s says at once, without the asset's Per Bone Overrides. Clear them, and smooth the variable in simulated code with SetFloat's damp time."), *Space->GetName(), *Space->GetBlendParameter(0).DisplayName));
+	}
 	FPurrAnimGraph::FMotion New;
 	New.Kind = bFlat ? EMotion::Blend1D : EMotion::Triangles2D;
 	New.X = AsParameter(X);
@@ -1450,6 +1526,11 @@ int32 FPurrAnimReader::BlendMotion(const UAnimGraphNode_Base* Node, FTiming& How
 	New.bPlane = !bFlat || New.bWrapX;
 	New.Low = FVector2D(Space->GetBlendParameter(0).Min, Space->GetBlendParameter(1).Min);
 	New.High = FVector2D(Space->GetBlendParameter(0).Max, Space->GetBlendParameter(1).Max);
+	// An Unreal without the setting blends the lengths, as the setting has it
+	const FBoolProperty* Lengths = FindFProperty<FBoolProperty>(UBlendSpace::StaticClass(), TEXT("bUseLegacySamplePointAnimationLengthCalculations"));
+	New.bPaces = Lengths && !Lengths->GetPropertyValue_InContainer(Space);
+	New.Tells = Space->NotifyTriggerMode == ENotifyTriggerMode::AllAnimations ? FPurrAnimGraph::ETells::All
+		: Space->NotifyTriggerMode == ENotifyTriggerMode::None ? FPurrAnimGraph::ETells::None : FPurrAnimGraph::ETells::Most;
 	FRound Own;
 	const FRound* Round = nullptr;
 	const bool bForward = !Samples.ContainsByPredicate([](const FBlendSample& One) { return One.Animation && One.RateScale * One.Animation->RateScale <= 0; });
@@ -1463,6 +1544,10 @@ int32 FPurrAnimReader::BlendMotion(const UAnimGraphNode_Base* Node, FTiming& How
 		{
 			Own = RoundOf(All, bLoop, true);
 			Round = &Own;
+			if (!bLoop && Own.Names.IsEmpty() && RoundOf(All, true, true).Names.Num())
+			{
+				Warn(Node, FString::Printf(TEXT("%s plays once here, and its animations have different numbers of sync markers, so the match keeps them in step by how far through each is. Give them as many."), *Space->GetName()));
+			}
 		}
 	}
 	else if (Node->IsA<UAnimGraphNode_BlendSpacePlayer>())
@@ -1541,6 +1626,17 @@ int32 FPurrAnimReader::Motion(const UAnimGraphNode_Base* Node, FTiming& How)
 				return INDEX_NONE;
 			}
 			How.TimeParameter = AsParameter(At);
+			const FAnimNode_SequenceEvaluator& Its = CastChecked<UAnimGraphNode_SequenceEvaluator>(Node)->Node;
+			const bool bPut = Its.GetTeleportToExplicitTime() && Its.GetGroupName().IsNone() && Its.GetGroupMethod() != EAnimSyncMethod::Graph;
+			How.Way = bPut ? EWay::None : HasBool(Node, TEXT("bShouldLoop")) ? EWay::Nearest : EWay::Straight;
+			const ESequenceEvalReinit::Type Begins = Its.GetReinitializationBehavior();
+			if (!bPut && Begins != ESequenceEvalReinit::ExplicitTime)
+			{
+				const FValue From = Value(Node, TEXT("StartPosition"));
+				How.bWaits = Begins == ESequenceEvalReinit::NoReset;
+				if (From.Varies() && !How.bWaits) Fail(Node, TEXT("The match starts an animation at a number. Set Start Position to one."));
+				How.StartsFrom = How.bWaits ? 0 : FMath::Clamp(From.Is / Length, 0.0, 1.0);
+			}
 			How.TimeScale = (bFrame ? Frames->GetSamplingFrameRate().AsInterval() : 1) / Length;
 			return ClipMotion(Of, HasBool(Node, TEXT("bShouldLoop")), Node);
 		}

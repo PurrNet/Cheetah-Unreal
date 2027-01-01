@@ -9,7 +9,7 @@ different versions don't get in each other's way, and a Unity, a Godot and a web
 
 ## Installing
 
-You need Unreal Engine 5.8 or 5.9 and its C++ build tools (on Windows, **Game development with C++** in the Visual Studio
+You need Unreal Engine 5.6 to 5.9 and its C++ build tools (on Windows, **Game development with C++** in the Visual Studio
 Installer), since a plugin comes as source.
 
 1. Close the editor. Beside your `.uproject`, make a `Plugins` folder where there is none.
@@ -50,6 +50,69 @@ version or clear it so the plugin uses its own.)
 
 Where you installed the plugin from **Tools > PurrNet > PurrNet Packages**, press **Update** there instead, and restart
 Unreal when it asks.
+
+## From 0.58 and older
+
+Players now hear each other's inputs a little before the tick they're for. A changed client could see an input early and
+answer it. Turn **Early Inputs** off in [the game's settings](settings.md) where that would be unfair, such as in a game
+decided by what two players do in the same tick.
+
+**An object under one that isn't simulated** now has its local place on that one, as in your engine, not the world's: take out what your code did to make up for it.
+
+**Two Physical Materials** now mix as their **Combine Modes** say, as in Unreal. That's the average of the two unless you set
+it, so bodies slide a little differently, and a ball bounces less off a floor of the default material. Set the ball's
+Restitution Combine Mode to **Max** for the bounce it had. A match saved or recorded before the update goes on by the old rule.
+
+**Kill Z** (World Settings) now works: an Actor that physics or its character movement takes below it is destroyed, as in
+Unreal, where it fell on before. A level that doesn't set it has Unreal's own, 10 km down. Untick **Enable World Bounds
+Checks** to let things fall on.
+
+**Generate Overlap Events** now counts, as in Unreal: a trigger hears a component only where both have it on. A Skeletal Mesh
+has it off by default, so hit bones that came into a trigger before no longer do until you turn it on. The build warns of a
+trigger and of hit bones that nothing is told of.
+
+**Which notifies the match hears** is now what the animation says, as in Unreal:
+
+- Of a blend space, those of the animation that shows most. Set its **Notify Trigger Mode** to **All Animations** to hear
+  the others.
+- Of an evaluator, none while its **Teleport to Explicit Time** is on, as it is by default. Turn it off to hear those on the way.
+- A notify's **Trigger Weight Threshold** and **Trigger on Follower** count.
+
+**A transition from a state to itself** is taken where its **Allow Inertialization for Self Transitions** is on. And root motion
+that turns an Actor turns it all the way while its animation blends in, as in Unreal.
+
+**A Landscape with a Collision Mip Level above 0** has its ground exactly where Unreal has it. And hit bones keep their size
+where **Skip Scale from Animation** is on, or where the mesh is scaled differently along its axes.
+
+**A constraint's Angular Rotation Offset and Scale Linear Limits** now count, as in Unreal. So do a collision shape's own
+**Collision Enabled** and **Contribute to Mass**. A linear limit with **Soft Constraint** on and no stiffness or damping holds
+nothing. Untick Soft Constraint to keep the limit.
+
+**The build now warns of every setting you changed that does nothing in the match**, such as a component's **Inertia Tensor
+Scale**. Nothing plays differently.
+
+**A body your code moves** and then lets go with `SetSimulatePhysics(true)` now flies on at the speed it was moved at, as in
+Unreal, where it stopped before. To let it go at rest, call `SetPhysicsLinearVelocity(FVector::ZeroVector)` there too.
+
+**A body spins as fast as the project's Max Angular Velocity lets it** (Project Settings > Physics, 3600 degrees a second in a new
+project), as in Unreal, where each could turn 45 degrees a tick before, 2700 a second at 60 ticks. To hold one to less, tick
+**Max Angular Velocity** on its Purr Body and give it a number.
+
+**`ON(Touched)`, `ON(Parted)` and `ON(Hit)`** now come once for each other Actor, however many components of the two touch,
+where they came for each pair of components before.
+
+**Linear and Angular Damping** now slow a body as much as in Unreal, where they slowed it less before. With a Linear Damping
+of 6, a body that's thrown goes 10% less far and one that falls ends 10% slower. If you raised them to make up for that,
+lower them again. With Unreal's default damping there's next to no difference.
+
+A program of your own in C that runs matches with `purr/session.h` sends packets where it sent local data. Each packet has a
+type, a number you choose:
+
+| Before | Now |
+|---|---|
+| `purr_session_listen_data(s, receive, user)` | `purr_session_hear_packets(s, &type, 1, receive, user)`. `receive` is given the packet's type in place of the sender's connection |
+| `purr_session_send_data(s, data, size)` | `purr_session_send_packet(s, type, NULL, 0, data, size)`, which returns `PURR_PACKET_SENT` or why it wasn't sent |
+| `purr_session_data_generation(s)` | `purr_session_generation(s)` |
 
 ## From 0.55 and older
 

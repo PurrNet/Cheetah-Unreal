@@ -31,7 +31,8 @@ calls.
 
 - `co_await Match::Wait(Seconds)` waits in the match's time;
 - `co_await Match::NextTick()` waits one tick;
-- `co_await Match::WaitUntil([this] { return bReady; })` waits until that is so, asked once a tick, and `WaitWhile` while it is;
+- `co_await Match::WaitUntil([this] { return bReady; })` waits until that is so, asked once a tick, and `WaitWhile` while it is. Where it is
+  so already, it goes on a tick later;
 - `co_await Reload(4)` runs another such method and goes on when it ends.
 
 Called without `co_await`, one runs on by itself while the caller goes on. A `SIMULATE` or `COMMAND` method can't wait: have

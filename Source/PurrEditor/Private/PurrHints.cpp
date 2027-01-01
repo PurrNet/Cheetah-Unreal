@@ -9,20 +9,29 @@
 #include "DetailLayoutBuilder.h"
 #include "DetailWidgetRow.h"
 #include "Editor.h"
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/MovementComponent.h"
 #include "IDetailCustomization.h"
 #include "ISceneOutlinerColumn.h"
 #include "Modules/ModuleManager.h"
+#include "EngineUtils.h"
+#include "NavLinkComponent.h"
+#include "NavLinkCustomComponent.h"
+#include "NavModifierComponent.h"
+#include "Navigation/NavLinkProxy.h"
 #include "PhysicsEngine/PhysicsConstraintComponent.h"
 #include "PropertyEditorModule.h"
 #include "PurrAnimator.h"
 #include "PurrBodies.h"
 #include "PurrBody.h"
 #include "PurrCharacterMovement.h"
+#include "PurrCuts.h"
 #include "PurrEditorSettings.h"
 #include "PurrJoints.h"
+#include "PurrLinks.h"
+#include "PurrMatch.h"
 #include "PurrWheel.h"
 #include "SceneOutlinerModule.h"
 #include "Simulated.h"
@@ -37,6 +46,7 @@ namespace
 {
 	TMap<TWeakObjectPtr<const AActor>, FPurrHint> Worked;
 	TMap<TWeakObjectPtr<const UWorld>, bool> Physics; // Whether a level's match has any, so that scenery is in it
+	TMap<TWeakObjectPtr<const UWorld>, bool> Matches; // Whether a level has a match, whose agents go over its links
 	FDelegateHandle Changed, Listed, Undone;
 
 	const TCHAR* Word(EPurrHint Is)
@@ -58,6 +68,12 @@ namespace
 		return Physics.Add(World, FPurrBodies::Any(World));
 	}
 
+	bool HasMatch(const UWorld* World)
+	{
+		const bool* Known = Matches.Find(World);
+		return Known ? *Known : Matches.Add(World, World && TActorIterator<ASimulatedActor>(World));
+	}
+
 	FPurrHint Work(const AActor* Actor)
 	{
 		FPurrHint Out;
@@ -70,6 +86,17 @@ namespace
 		const bool bScenery = !Top && !Actor->IsA<APawn>() && !Actor->IsEditorOnly() && HasPhysics(Actor->GetWorld());
 		const UPurrBodyComponent* Body = Actor->FindComponentByClass<UPurrBodyComponent>();
 		TInlineComponentArray<UActorComponent*> Parts(Actor);
+		const bool bLinks = !Actor->IsEditorOnly() && HasMatch(Actor->GetWorld());
+		const ANavLinkProxy* Proxy = bLinks ? Cast<ANavLinkProxy>(Actor) : nullptr;
+		if (Proxy && Proxy->PointLinks.Num())
+		{
+			Out.bLinks = true;
+			Out.Rows.Add({ nullptr, TEXT("Simple Links"), EPurrHint::Simulated, TEXT("the match's agents go over them") });
+		}
+		for (const FString& Note : Proxy ? FPurrLinks::Own(*Proxy) : TArray<FString>())
+		{
+			Out.Rows.Add({ nullptr, GetNameSafe(Proxy->GetClass()->ClassGeneratedBy), EPurrHint::NotTaken, Note });
+		}
 		for (const UActorComponent* Part : Parts)
 		{
 			if (Part->IsEditorOnly() || Part->IsVisualizationComponent())
@@ -94,6 +121,20 @@ namespace
 					Why = TEXT("a joint of the match's");
 				}
 			}
+			else if (Out.bSimulated && Part->IsA<UNavModifierComponent>())
+			{
+				Is = EPurrHint::Simulated;
+				Why = TEXT("it changes the match's NavMeshes where its Actor's collision is");
+			}
+			else if (Part->IsA<UNavLinkComponent>() || Part->IsA<UNavLinkCustomComponent>())
+			{
+				if (bLinks && (!Proxy || Proxy->bSmartLinkIsRelevant))
+				{
+					Out.bLinks = true;
+					Is = EPurrHint::Simulated;
+					Why = Part->IsA<UNavLinkComponent>() ? TEXT("the match's agents go over its links") : TEXT("the match's agents go over it, and hear On Smart Link Reached as they come to it");
+				}
+			}
 			else if (Out.bSimulated && Part->IsA<UMovementComponent>())
 			{
 				Notes.Add(TEXT("it moves this machine's copy alone, which the match puts back. Move the Actor in a simulated graph or a SIMULATE() method, or with a Purr Character Movement"));
@@ -104,6 +145,11 @@ namespace
 				{
 					Is = EPurrHint::Simulated;
 					Why = Out.bSimulated ? TEXT("its collision is the match's") : TEXT("scenery: the match's bodies meet it");
+				}
+				if (Out.bSimulated && Purr::CutsAs(*Shape) == Purr::ECut::Modifier)
+				{
+					Is = EPurrHint::Simulated;
+					Why += Why.IsEmpty() ? TEXT("it's in the way of the match's agents") : TEXT(", and it's in the way of the match's agents");
 				}
 				if (Shape->BodyInstance.bSimulatePhysics && !Body)
 				{
@@ -130,6 +176,7 @@ namespace
 		{
 			Worked.Remove(Actor);
 			Physics.Reset();
+			Matches.Reset();
 			// A joint says whether what it holds has a body
 			for (auto It = Worked.CreateIterator(); It; ++It)
 			{
@@ -146,6 +193,7 @@ namespace
 	{
 		Worked.Reset();
 		Physics.Reset();
+		Matches.Reset();
 	}
 
 	/** A dot beside what the match has, with what it takes of it as the tip. Off in the Outliner's header menu, like any column. */
@@ -182,7 +230,7 @@ namespace
 		}
 	};
 
-	/** What the match takes of each component, in the Details of the Actor. */
+	/** What the match takes of each component, in the Details of the Actor. In Play, why the match's values are greyed too. */
 	class FPurrDetails : public IDetailCustomization
 	{
 	public:
@@ -191,11 +239,29 @@ namespace
 			TArray<TWeakObjectPtr<UObject>> All;
 			Layout.GetObjectsBeingCustomized(All);
 			const AActor* Actor = All.Num() == 1 ? Cast<AActor>(All[0].Get()) : nullptr;
-			if (!Actor || Actor->IsTemplate() || !GetDefault<UPurrEditorSettings>()->bHintInDetails)
+			if (!Actor || Actor->IsTemplate())
 			{
 				return;
 			}
 			IDetailCategoryBuilder* Category = nullptr;
+			const UWorld* World = Actor->GetWorld();
+			const TWeakObjectPtr<UPurrMatch> Match = World && World->IsPlayInEditor() && World->GetGameInstance() ? World->GetGameInstance()->GetSubsystem<UPurrMatch>() : nullptr;
+			if (Match.IsValid() && Match->IsRunning() && !Match->WhyFixed().IsEmpty())
+			{
+				const FText Name = LOCTEXT("Fixed", "Can't be changed now");
+				Category = &Layout.EditCategory("PurrNetCheetah", LOCTEXT("Category", "In the Match"), ECategoryPriority::Uncommon);
+				Category->AddCustomRow(Name)
+					.NameContent()[SNew(STextBlock).Text(Name).Font(IDetailLayoutBuilder::GetDetailFont())]
+					.ValueContent().MinDesiredWidth(200).MaxDesiredWidth(600)
+					[
+						SNew(STextBlock).Text_Lambda([Match] { return Match.IsValid() ? FText::FromString(Match->WhyFixed()) : FText(); }).AutoWrapText(true)
+							.Font(IDetailLayoutBuilder::GetDetailFont())
+					];
+			}
+			if (!GetDefault<UPurrEditorSettings>()->bHintInDetails)
+			{
+				return;
+			}
 			for (const FPurrHint::FRow& Row : PurrHints::Of(Actor).Rows)
 			{
 				if (Row.Is == EPurrHint::Unreal)
@@ -221,7 +287,7 @@ namespace
 
 FString FPurrHint::Tip() const
 {
-	FString Out = bSimulated ? TEXT("In the match, on every machine") : TEXT("Scenery of the match");
+	FString Out = bSimulated ? TEXT("In the match, on every machine") : bLinks ? TEXT("Links of the match") : TEXT("Scenery of the match");
 	FString Rest;
 	for (const FRow& Row : Rows)
 	{

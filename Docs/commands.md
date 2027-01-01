@@ -95,6 +95,7 @@ and a `TArray` of them, in the struct too: several orders as a `TArray<FOrder>`,
 
 Use [input](input.md) for a held control such as throttle. The match samples it every tick.
 For a discrete action such as switching tracks, send one command when the player presses the button.
+For voice chat or a cursor, which no rule of the game depends on, send a [packet](packets.md).
 
 You can send many commands at once, like one for each object a player places from a blueprint. They all arrive, in
 the order you sent them: the match runs up to 16 of a player's commands in a channel each tick, and the rest wait

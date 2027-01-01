@@ -61,7 +61,7 @@ emoji is one, where Unreal counts two.
 
 An `FName` is a name to compare: `UPROPERTY() FName Clan = TEXT("Wild");`, `Clan == TEXT("wild")`, `Clan.ToString()`, `FName(*Text)`,
 `IsNone()`, a `TMap`'s key, a command's argument. The match compares its text, so a field that holds one of a few choices is
-better an enum.
+better an enum. One read back from a map's keys or a set is in small letters: `Wild` comes back as `wild`.
 
 ## What is refused, and what to write
 

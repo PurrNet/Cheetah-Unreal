@@ -8,8 +8,10 @@
 // UPurrMatch's Open, Join and ConnectTo as Blueprint nodes that go on once it's known how they went. Unreal gives both ends
 // of such a node the same pins: Room has the code where it went well, and Reason and Message why it didn't.
 
+/** How it went: Room is the match's code where it went well, and Reason and Message why it didn't. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FPurrSessionNodeDone, const FString&, Room, EPurrDisconnectReason, Reason, const FString&, Message);
 
+/** What Join Match, Connect To Match and Open Match have in common. */
 UCLASS(Abstract)
 class PURR_API UPurrSessionNode : public UBlueprintAsyncActionBase
 {
@@ -33,6 +35,7 @@ protected:
 	}
 };
 
+/** Join Match and Connect To Match: nodes that go on once this machine is in the match, or isn't. */
 UCLASS()
 class PURR_API UPurrJoinMatch : public UPurrSessionNode
 {
@@ -62,6 +65,7 @@ protected:
 	virtual void Over(const FPurrSessionResult& Result) override { (Result.bOk ? OnJoined : OnFailed).Broadcast(Result.Room, Result.Reason, Result.Message); }
 };
 
+/** Open Match: a node that goes on once others can join, or can't. */
 UCLASS()
 class PURR_API UPurrOpenMatch : public UPurrSessionNode
 {

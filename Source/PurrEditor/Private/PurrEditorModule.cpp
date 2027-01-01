@@ -20,6 +20,7 @@
 #include "PurrMakeSimulated.h"
 #include "PurrMessages.h"
 #include "PurrModule.h"
+#include "PurrObstacles.h"
 #include "PurrOptimizedPlay.h"
 #include "PurrPackage.h"
 #include "PurrPlayerSpawner.h"
@@ -27,6 +28,7 @@
 #include "PurrResume.h"
 #include "PurrShared.h"
 #include "PurrStyle.h"
+#include "PurrTelemetry.h"
 #include "PurrToolchain.h"
 #include "PurrMatch.h"
 #include "SPurrProfiler.h"
@@ -67,10 +69,12 @@ public:
 		{
 			FPurrConsensus::Register(Project, Build, Players, MoveTemp(Then));
 		};
+		FPurrModule::SayAt = &FPurrPlaces::Say;
 		UPurrMatch::BuildLevel = [this](const FString& Level) { return Builds(Level); };
 		UPurrMatch::Starting = [this](UPurrMatch& Match, bool bAlone) { Starts(Match, bAlone); };
 		UPurrMatch::LocalServer = IsRunningCommandlet() ? nullptr : &LocalServer;
 		FEditorDelegates::PrePIEEnded.AddRaw(this, &FPurrEditorModule::Ending);
+		Edited = FCoreUObjectDelegates::OnObjectPropertyChanged.AddStatic(&FPurrObstacles::Edited);
 		Reload.OnBuilt = [this] { Built(); };
 		UPurrMatch::Edits = IsRunningCommandlet() ? nullptr : &Edits;
 		if (!IsRunningCommandlet())
@@ -98,6 +102,7 @@ public:
 		}
 		Messages.End();
 		UPurrMatch::Register = nullptr;
+		FPurrModule::SayAt = nullptr;
 		UPurrMatch::BuildLevel = nullptr;
 		UPurrMatch::Starting = nullptr;
 		FEditorDelegates::PrePIEEnded.RemoveAll(this);
@@ -114,6 +119,7 @@ public:
 				FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(Tab);
 			}
 		}
+		FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(Edited);
 		FCoreUObjectDelegates::OnObjectPropertyChanged.RemoveAll(this);
 		USelection::SelectionChangedEvent.RemoveAll(this);
 		FTSTicker::RemoveTicker(Greys);
@@ -234,12 +240,14 @@ private:
 		}
 	}
 
-	// They work out what's greyed as they're filled, so they're filled again once that is otherwise
-	bool FollowGreyed(float)
+	// They work out what's greyed as they're filled, so they're filled again once that is otherwise: a little later, as a
+	// player who joins is in no editor until their machine says so
+	bool FollowGreyed(float DeltaSeconds)
 	{
 		const UPurrMatch* Match = MatchOf(GEditor->PlayWorld);
-		const int32 Now = !Match || !Match->IsRunning() ? 0 : Match->CanChange() ? 1 : 2;
-		if (Now != Greyed)
+		const int32 Now = !Match || !Match->IsRunning() ? 0 : Match->WhyFixed().IsEmpty() ? 1 : 2;
+		GreyedFor = Now == Greyed ? 0 : GreyedFor + DeltaSeconds;
+		if (Now != Greyed && (Now != 2 || Greyed != 1 || GreyedFor >= 0.5f))
 		{
 			Greyed = Now;
 			Selected(nullptr);
@@ -391,6 +399,7 @@ private:
 			Placed.RegisterPlacementCategory(FPlacementCategoryInfo(LOCTEXT("Placed", "PurrNet Cheetah"), FSlateIcon("PurrStyle", "ClassIcon.SimulatedActor"), Category, TEXT("PMPurrNetCheetah"), 45));
 			Placed.RegisterPlaceableItem(Category, MakeShared<FPlaceableItem>(static_cast<UActorFactory*>(nullptr), FAssetData(APurrPlayerSpawner::StaticClass())));
 		}
+		SayStarted();
 		// Whoever chose a purr of their own needs no other
 		if (FPurrToolchain::IsNamed())
 		{
@@ -399,6 +408,24 @@ private:
 		bBegan = true;
 		FPurrToolchain::The().Begin();
 		Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FPurrEditorModule::FollowFetch), 0.2f);
+	}
+
+	static void SayStarted()
+	{
+		if (!FPurrTelemetry::IsOn())
+		{
+			return;
+		}
+		const TCHAR* const Section = TEXT("PurrNetCheetah");
+		const TCHAR* const Told = TEXT("TelemetryNotice");
+		bool bTold = false;
+		if (!GConfig->GetBool(Section, Told, bTold, GEditorPerProjectIni) || !bTold)
+		{
+			GConfig->SetBool(Section, Told, true, GEditorPerProjectIni);
+			UE_LOG(LogPurr, Display, TEXT("PurrNet Cheetah sends anonymous usage data, such as its version and how many players a match has. "
+				"Turn it off in Project Settings > Plugins > PurrNet Cheetah > Privacy. What is sent: https://purrnet.dev/docs/cheetah/telemetry"));
+		}
+		FPurrTelemetry::Started();
 	}
 
 	bool FollowFetch(float)
@@ -429,7 +456,9 @@ private:
 
 	const FName Category = "PurrNetCheetah"; // Of Place Actors
 	FTSTicker::FDelegateHandle Ticker, Greys;
+	FDelegateHandle Edited;
 	int32 Greyed = 0; // As FollowGreyed last found it
+	float GreyedFor = 0; // Seconds it has been otherwise since
 	FProgressNotificationHandle Bar;
 	bool bBegan = false;
 	bool bFailed = false;

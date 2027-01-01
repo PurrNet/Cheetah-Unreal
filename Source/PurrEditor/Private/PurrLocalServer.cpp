@@ -148,8 +148,9 @@ IPurrLocalServer::EState FPurrLocalServer::Follow(FString& Why)
 		return bListens ? EState::Listens : EState::Starts;
 	}
 	int32 Code = 0;
-	FPlatformProcess::GetProcReturnCode(Process, &Code);
-	Why = Last.Num() ? FString::Join(Last, TEXT("\n")) : FString::Printf(TEXT("it exited with code %d and gave no reason."), Code);
+	const bool bEnded = FPlatformProcess::GetProcReturnCode(Process, &Code); // On Linux one that was killed or crashed has no code
+	Why = Last.Num() ? FString::Join(Last, TEXT("\n")) : bEnded ? FString::Printf(TEXT("it exited with code %d and gave no reason."), Code)
+		: FString(TEXT("it crashed, or the system ended it, as it does when the computer runs out of memory."));
 	Forget();
 	return EState::Ended;
 }

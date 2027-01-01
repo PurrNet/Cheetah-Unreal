@@ -7,6 +7,9 @@ namespace Purr
 	/** What a class is called in the match: a C++ one's own name, a Blueprint's with which one it is, as two may share a name. */
 	PURR_API FString CodeName(const UClass& Class);
 
+	/** ...and an area's of a NavMesh, UNavArea_Road: a Blueprint's begins as that does too, so that simulated code knows it for one. */
+	PURR_API FString AreaName(const UClass& Area);
+
 	/** ...what reaches an interface, IDamageable of UDamageable, and with "U" that one: a Blueprint Interface's has neither. */
 	PURR_API FString FaceName(const UClass& Interface, const TCHAR* First = TEXT("I"));
 

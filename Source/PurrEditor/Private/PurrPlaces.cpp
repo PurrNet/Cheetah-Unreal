@@ -10,6 +10,8 @@
 #include "Misc/Paths.h"
 #include "PurrBlueprints.h"
 #include "PurrMatch.h"
+#include "PurrModule.h"
+#include "PurrSaid.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "SourceCodeNavigation.h"
@@ -58,6 +60,60 @@ FPurrPlace FPurrPlaces::At(const FString& File, int32 Line, int32 Column)
 	Place.Line = Line;
 	Place.Column = Column;
 	return Place;
+}
+
+// The C++ that a line of the lowered match came from, by the map beside it: its own entry, or the nearest before it, which
+// has no file where the lowering's own code is
+static void Unlowered(FString& File, int32& Line)
+{
+	FString Map;
+	const FString Name = File + TEXT(".map");
+	if (!FPaths::FileExists(Name) || !FFileHelper::LoadFileToString(Map, *Name))
+	{
+		return;
+	}
+	TArray<FString> Entries, Parts, Best;
+	Map.ParseIntoArrayLines(Entries);
+	int32 At = 0;
+	for (const FString& One : Entries)
+	{
+		One.ParseIntoArray(Parts, TEXT("\t"), false);
+		const int32 Its = Parts.Num() == 4 ? FCString::Atoi(*Parts[0]) : 0;
+		if (Its >= FMath::Max(At, 1) && Its <= Line)
+		{
+			At = Its;
+			Best = Parts;
+		}
+	}
+	if (At && !Best[1].IsEmpty())
+	{
+		File = Best[1];
+		Line = FCString::Atoi(*Best[2]);
+	}
+}
+
+void FPurrPlaces::Say(const FString& Text, const FString& Lowered, int32 LoweredLine)
+{
+	FString File = Lowered;
+	int32 Line = LoweredLine;
+	Unlowered(File, Line);
+	const FPurrPlace Place = At(File, Line, 1);
+	const UEdGraphNode* Node = Place.Blueprint.IsEmpty() ? nullptr : FPurrBlueprints::NodeAt(FPaths::GetCleanFilename(File), Line);
+	if (Node)
+	{
+		FPurrBlueprints::SayOf(Node, Text, true);
+		return;
+	}
+	if (!Place.Blueprint.IsEmpty()) // Written before this editor opened
+	{
+		UE_LOG(LogPurr, Error, TEXT("%s: %s"), *Place.ToString(), *Text);
+		return;
+	}
+	FPurrSaid Is(Text, true);
+	Is.File = File;
+	Is.Line = Line;
+	Is.Column = 1;
+	Is.Log();
 }
 
 // The list `Name` the JSON `Text` has at its top, as its text: empty where it has none. The rest is passed over unread

@@ -101,7 +101,9 @@ void FPurrGraphWriter::RunMachine(const UK2Node_StateMachine* Node)
 TArray<FPurrGraphWriter::FLine> FPurrGraphWriter::Part(const UEdGraphNode* Node, const UEdGraphPin* Exec, const FString& Head)
 {
 	bApart = true;
+	Root = Exec;
 	Run(Exec, {});
+	Missed(Exec);
 	const TArray<FLine> After = Finish();
 	TArray<FLine> All;
 	All.Add({ Head + TEXT("()"), Node });

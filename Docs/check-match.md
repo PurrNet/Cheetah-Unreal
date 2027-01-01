@@ -52,7 +52,7 @@ Only give rewards when the status is `finished`.
 |---|---|
 | `finished` | The game ended normally. The result is final. |
 | `unfinished` | The room closed before the game ended. The result shows how things stood. |
-| `changed` | Someone edited the game's code during the match, so it can't be checked. |
+| `changed` | Someone edited the game's code, or a value in the Inspector, during the match, so it can't be checked. |
 | `unknown-build` | purrnet.dev doesn't have this build. Build the game with its project linked. |
 | `failed` | The replay didn't work. `reason` tells you why. |
 

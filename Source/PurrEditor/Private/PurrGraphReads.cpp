@@ -13,6 +13,7 @@
 #include "K2Node_MapForEach.h"
 #include "K2Node_MatchCommand.h"
 #include "K2Node_MatchEvent.h"
+#include "K2Node_PacketEvent.h"
 #include "K2Node_SetFieldsInStruct.h"
 #include "K2Node_SetForEach.h"
 #include "K2Node_StateMachine.h"
@@ -29,8 +30,8 @@ bool FPurrGraphWriter::IsRun(const UEdGraphNode* Node)
 }
 
 // The nodes a pin's wire runs, added to Runs, and the pins of others that those read, to Reads. What a State Machine node's
-// states and a Timeline's own pins run is walked from there
-void FPurrGraphWriter::Walk(const UEdGraphPin* Exec, TSet<const UEdGraphNode*>& Runs, TSet<const UEdGraphPin*>& Reads)
+// states and a Timeline's own pins run is walked from there. Body: a loop's, left out, and what the rest reads of that loop is in Reads
+void FPurrGraphWriter::Walk(const UEdGraphPin* Exec, TSet<const UEdGraphNode*>& Runs, TSet<const UEdGraphPin*>& Reads, const UEdGraphPin* Body)
 {
 	TArray<const UEdGraphPin*> Open = { Exec }, Takes;
 	auto Has = [&Takes](const UEdGraphNode* Node)
@@ -59,7 +60,7 @@ void FPurrGraphWriter::Walk(const UEdGraphPin* Exec, TSet<const UEdGraphNode*>& 
 		Has(Node);
 		for (const UEdGraphPin* Pin : Node->Pins)
 		{
-			if (Pin->Direction == EGPD_Output && IsExec(Pin) && !Node->IsA<UK2Node_Timeline>() && (!Node->IsA<UK2Node_StateMachine>() || Pin->PinName == S::PN_Then))
+			if (Pin->Direction == EGPD_Output && IsExec(Pin) && Pin != Body && !Node->IsA<UK2Node_Timeline>() && (!Node->IsA<UK2Node_StateMachine>() || Pin->PinName == S::PN_Then))
 			{
 				Open.Add(Pin);
 			}
@@ -98,7 +99,7 @@ void FPurrGraphWriter::Walk(const UEdGraphPin* Exec, TSet<const UEdGraphNode*>& 
 				Has(Node);
 			}
 		}
-		else if (!Runs.Contains(Node) && !Node->IsA<UK2Node_Timeline>())
+		else if ((!Runs.Contains(Node) || (Body && Node == Body->GetOwningNode())) && !Node->IsA<UK2Node_Timeline>())
 		{
 			Reads.Add(From);
 		}
@@ -135,9 +136,13 @@ FString FPurrGraphWriter::Before(const UEdGraphPin* Pin)
 	{
 		return Fail(Node, TEXT("What reads its Input runs in other ticks too, each with an input of its own. Set a variable to the part of Input you need, and read the variable there."));
 	}
-	if (!StandardMacro(Node).IsNone() || Node->IsA<UK2Node_MapForEach>() || Node->IsA<UK2Node_SetForEach>() || Node->IsA<UK2Node_ForEachElementInEnum>())
+	if (Node->IsA<UK2Node_PacketEvent>())
 	{
-		return Fail(Node, FString::Printf(TEXT("'%s' is there while this loop's own body runs. Set a variable to it in the loop, and read that."), *Name));
+		return Fail(Node, FString::Printf(TEXT("A packet is outside the match and only some machines have it, so a simulated graph can't read its '%s'. What the match should have, a player sends it: wire a Custom Event to a Match Command node, and call that event here."), *Name));
+	}
+	if (IsLoop(Node))
+	{
+		return Looped(Node, Pin);
 	}
 	if (!Node->IsA<UK2Node_CallFunction>() && !Node->IsA<UK2Node_DynamicCast>() && !Node->IsA<UK2Node_GetDataTableRow>() && !Node->IsA<UK2Node_Event>() && !Node->IsA<UK2Node_MatchEvent>() && !Node->IsA<UK2Node_MatchCommand>())
 	{
@@ -147,6 +152,59 @@ FString FPurrGraphWriter::Before(const UEdGraphPin* Pin)
 	Owner.Reads.Add(Pin); // One this very method runs further on stores it there, for the next time
 	Owner.Wants.Add(Pin);
 	return Type.IsEmpty() ? FString(TEXT("0")) : Stored(Pin, Type);
+}
+
+bool FPurrGraphWriter::IsLoop(const UEdGraphNode* Node)
+{
+	return !StandardMacro(Node).IsNone() || Node->IsA<UK2Node_MapForEach>() || Node->IsA<UK2Node_SetForEach>() || Node->IsA<UK2Node_ForEachElementInEnum>();
+}
+
+bool FPurrGraphWriter::GoesThrough(const UEdGraphNode* Node, const UEdGraphPin*& Array, const UEdGraphPin*& Item, const UEdGraphPin*& Index)
+{
+	const FName Macro = StandardMacro(Node);
+	const bool bBack = Macro == TEXT("ReverseForEachLoop");
+	if (!bBack && Macro != TEXT("ForEachLoop") && Macro != TEXT("ForEachLoopWithBreak"))
+	{
+		return false;
+	}
+	Array = Node->FindPin(TEXT("Array"), EGPD_Input);
+	Item = Node->FindPin(bBack ? TEXT("ArrayElement") : TEXT("Array Element"), EGPD_Output);
+	Index = Node->FindPin(bBack ? TEXT("ArrayIndex") : TEXT("Array Index"), EGPD_Output);
+	return true;
+}
+
+bool FPurrGraphWriter::ReadAfter(const UEdGraphPin* Body, TConstArrayView<const UEdGraphPin*> Any) const
+{
+	TSet<const UEdGraphNode*> Runs;
+	TSet<const UEdGraphPin*> Reads;
+	if (Body)
+	{
+		Walk(Root, Runs, Reads, Body);
+	}
+	return Any.ContainsByPredicate([&Reads](const UEdGraphPin* One) { return Reads.Contains(One); });
+}
+
+void FPurrGraphWriter::KeepRound(const UEdGraphPin* Gives, const FString& Name, bool bAfter)
+{
+	Kept.Add(Gives, Name);
+	if (bAfter)
+	{
+		Held.Add(Name);
+		Use(Name, Gives);
+	}
+	else
+	{
+		Methods[Current].Own.Add(Name);
+	}
+}
+
+// As in Unreal, an array's Element is what's at the last Index now
+FString FPurrGraphWriter::Looped(const UEdGraphNode* Node, const UEdGraphPin* Gives)
+{
+	const UEdGraphPin *Array, *Item, *Index;
+	const FString* At = GoesThrough(Node, Array, Item, Index) && Gives == Item ? Kept.Find(Index) : nullptr;
+	return At ? FString::Printf(TEXT("%s[%s]"), *Wrapped(Looped(Array)), *Use(*At, Index))
+		: Fail(Node, FString::Printf(TEXT("'%s' is there while this loop's own body runs. Set a variable to it in the loop, and read that."), *Gives->GetDisplayName().ToString()));
 }
 
 // An event, which has what it's handed while it runs. What others read of it is stored first

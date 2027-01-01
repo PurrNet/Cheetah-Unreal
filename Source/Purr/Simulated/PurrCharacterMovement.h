@@ -26,13 +26,18 @@ class PURR_API UPurrCharacterMovement : public USimulatedComponent
 	GENERATED_BODY()
 
 public:
+	/** How fast it walks. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walking", meta = (ClampMin = 0, Units = "cm/s"))
 	float MaxWalkSpeed = 600;
+	/** How quickly it comes to that speed: in cm/s, each second. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walking", meta = (ClampMin = 0))
 	float MaxAcceleration = 2048;
 	/** How fast it turns the way it's told, and slows with nothing told. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walking", meta = (ClampMin = 0))
 	float GroundFriction = 8;
+	/**
+	 * How quickly it stops with nothing told, on the ground: in cm/s, each second. Ground Friction slows it besides.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walking", meta = (ClampMin = 0))
 	float BrakingDecelerationWalking = 2048;
 	/** It walks up a step this high, and down one without falling. */
@@ -42,12 +47,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walking", meta = (ClampMin = 0, ClampMax = 90, Units = "deg"))
 	float WalkableFloorAngle = 44.765f;
 
+	/** How fast it walks while it crouches. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crouching", meta = (ClampMin = 0, Units = "cm/s"))
 	float MaxWalkSpeedCrouched = 300;
 	/** Half of how tall its capsule is while it crouches. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Crouching", meta = (ClampMin = 0, Units = "cm"))
 	float CrouchedHalfHeight = 40;
 
+	/** How fast it goes up as it jumps. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jumping and Falling", meta = (ClampMin = 0, Units = "cm/s"))
 	float JumpZVelocity = 420;
 	/** How many jumps it has before it lands: 2 jumps once more in the air. Walking off a ledge spends the first. */
@@ -62,8 +69,10 @@ public:
 	/** How much of MaxAcceleration it has in the air: 0 is none, 1 all of it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jumping and Falling", meta = (ClampMin = 0, ClampMax = 1))
 	float AirControl = 0.05f;
+	/** Ground Friction, for the air: 0 is none. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jumping and Falling", meta = (ClampMin = 0))
 	float FallingLateralFriction = 0;
+	/** How quickly it stops with nothing told, in the air: in cm/s, each second. It isn't how fast it falls. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jumping and Falling", meta = (ClampMin = 0))
 	float BrakingDecelerationFalling = 0;
 
@@ -107,9 +116,31 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Physics Interaction", meta = (EditCondition = "bEnablePhysicsInteraction"))
 	float StandingDownwardForceScale = 1;
 
+	/** Goes around the others that have this on, as they do around it. Simulated code turns it on and off with
+	 * SetAvoidanceEnabled. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character Movement: Avoidance")
+	bool bUseRVOAvoidance = false;
+	/** It goes around those as near as this. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character Movement: Avoidance", meta = (ClampMin = 0, Units = "cm", EditCondition = "bUseRVOAvoidance"))
+	float AvoidanceConsiderationRadius = 500;
+	/** How much of going around each other it leaves to the other. With 0.5 on both, each does half. With 1 it goes straight
+	 * on, and the others go around it: a player's. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character Movement: Avoidance", meta = (ClampMin = 0, ClampMax = 1, EditCondition = "bUseRVOAvoidance"))
+	float AvoidanceWeight = 0.5f;
+	/** The groups it's in. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Character Movement: Avoidance", meta = (EditCondition = "bUseRVOAvoidance"))
+	FNavAvoidanceMask AvoidanceGroup = Purr::Groups(1);
+	/** It goes around who is in any of these. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Character Movement: Avoidance", meta = (EditCondition = "bUseRVOAvoidance"))
+	FNavAvoidanceMask GroupsToAvoid = Purr::Groups(-1);
+	/** ...but around nobody who is in any of these. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Character Movement: Avoidance", meta = (EditCondition = "bUseRVOAvoidance"))
+	FNavAvoidanceMask GroupsToIgnore;
+
 	/** In cm/s. Over the ground, where it stands on something that moves. */
 	UPROPERTY(BlueprintReadOnly, Category = "Cheetah|Character Movement")
 	FVector Velocity = FVector(0, 0, 0);
+	/** Whether it stands on ground it can walk on. */
 	UPROPERTY(BlueprintReadOnly, Category = "Cheetah|Character Movement")
 	bool bOnGround = false;
 	/** The jumps since it last stood on the ground. */
@@ -132,12 +163,34 @@ public:
 	/** Throws it: Speed is added to its own, or takes its place where an override is on. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
 	void Launch(FVector Speed, bool bXYOverride = false, bool bZOverride = false);
+	/** Stands still from this tick: its Velocity is 0, in the air too. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
 	void StopMovement();
+	/** Turns Use RVOAvoidance on or off. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
+	void SetAvoidanceEnabled(bool bEnable) { bUseRVOAvoidance = bEnable; }
+	/** The groups it's in. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
+	void SetAvoidanceGroupMask(const FNavAvoidanceMask& GroupMask) { AvoidanceGroup = GroupMask; }
+	void SetAvoidanceGroupMask(int32 GroupFlags) { AvoidanceGroup.Packed = GroupFlags; }
+	int32 GetAvoidanceGroupMask() const { return AvoidanceGroup.Packed; }
+	/** The groups it goes around. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
+	void SetGroupsToAvoidMask(const FNavAvoidanceMask& GroupMask) { GroupsToAvoid = GroupMask; }
+	void SetGroupsToAvoidMask(int32 GroupFlags) { GroupsToAvoid.Packed = GroupFlags; }
+	int32 GetGroupsToAvoidMask() const { return GroupsToAvoid.Packed; }
+	/** The groups it doesn't go around, whatever Groups To Avoid has. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Character Movement")
+	void SetGroupsToIgnoreMask(const FNavAvoidanceMask& GroupMask) { GroupsToIgnore = GroupMask; }
+	void SetGroupsToIgnoreMask(int32 GroupFlags) { GroupsToIgnore.Packed = GroupFlags; }
+	int32 GetGroupsToIgnoreMask() const { return GroupsToIgnore.Packed; }
+	/** Whether it stands or walks on the ground. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Character Movement")
 	bool IsMovingOnGround() const { return bOnGround; }
+	/** Whether it's in the air, by a jump or a fall. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Character Movement")
 	bool IsFalling() const { return !bOnGround; }
+	/** Whether it's crouched. It stays so after UnCrouch until there's room over it. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Character Movement")
 	bool IsCrouching() const { return StandingHalfHeight > 0; }
 	/** Half the height of its capsule where it stands, which may be crouching now. */

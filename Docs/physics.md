@@ -34,10 +34,10 @@ public:
 
 	ACrate()
 	{
-		UBoxComponent* Box = CreateDefaultSubobject<UBoxComponent>(TEXT("Box"));
+		UBoxComponent* Box = CreateDefaultSubobject<UBoxComponent>(TEXT("Box"));   // #include "Components/BoxComponent.h"
 		Box->SetCollisionProfileName(TEXT("BlockAllDynamic"));
 		RootComponent = Box;
-		Body = CreateDefaultSubobject<UPurrBodyComponent>(TEXT("Body"));
+		Body = CreateDefaultSubobject<UPurrBodyComponent>(TEXT("Body"));   // #include "PurrBody.h"
 	}
 
 	SIMULATE() void Jump()
@@ -56,28 +56,36 @@ from the body after each step.
 
 | In the editor | In the match |
 |---|---|
-| A Purr Body, its **Type** Dynamic or Kinematic | the body, with its Mass (0: what its shapes weigh), Gravity Scale, damping, Use CCD and locks |
+| A Purr Body, its **Type** Dynamic or Kinematic | the body, with its Mass (0: what its shapes weigh), Gravity Scale, damping, Max Angular Velocity, Start Awake, Use CCD and locks |
+| **Max Angular Velocity** (Project Settings > Physics) | how fast a dynamic body may spin where it has no Max Angular Velocity of its own |
 | A simulated Actor with collision and no Purr Body | a kinematic body, or a static one where its root is Static |
 | Box, Sphere, Capsule and convex collision, at the component's scale | the same shapes, sized with the Actor: `SetActorScale3D` on it or on one it's attached to sizes them from the next step |
 | Collision Presets: the Object Type and what it blocks | what meets what ([below](#layers)) |
 | A component that blocks no kind of object | a trigger |
 | A Physical Material's Friction, Restitution and Density | the shape's |
+| A Physical Material's **Combine Modes** | how its friction and restitution mix with the other's, as in Unreal: averaged unless it says otherwise |
 | A mesh set to **Use Complex Collision As Simple** | its triangles, on scenery and on a simulated Actor with no Purr Body |
 | A Landscape | the ground its collision has, its holes too |
+| **Kill Z** (World Settings), and **Enable World Bounds Checks** | what falls below it is [destroyed](spawning.md#removing-it-when-they-leave) |
 
 The build says what would be fallen through: a mesh that blocks and has no simple collision (Static Mesh Editor >
-Collision > Add Box Simplified Collision), and a Purr Body with no collision.
+Collision > Add Box Simplified Collision), and a Purr Body with no collision. It also warns of each setting you changed
+that does nothing in the match, such as a component's **Inertia Tensor Scale** or a constraint's **Projection**.
+
+Sub-stepping and the solver's options in Project Settings > Physics are for Unreal's own physics alone.
 
 In simulated code the Purr Body has Unreal's names: `AddImpulse`, `AddAngularImpulseInRadians` (both with `bVelChange`),
 `AddForce` and `AddTorqueInRadians` (for this tick: call them each tick they push; with `bAccelChange`, whatever it
 weighs), `SetPhysicsLinearVelocity`, `GetPhysicsLinearVelocity`, `GetMass`, `SetMassOverrideInKg`, `SetEnableGravity`,
-`SetLinearDamping`, `SetUseCCD`, `SetSimulatePhysics` (dynamic, or else kinematic), `WakeAllRigidBodies` and the rest;
-[a blast](#a-blast) has those that push at a point. In a Blueprint they're nodes of the Purr Body. Units are Unreal's:
-centimeters, kilograms, Z up. `Tick` can't ask a body its speed: keep it in a `UPROPERTY` from simulated code.
+`SetLinearDamping`, `SetPhysicsMaxAngularVelocityInDegrees` (and `InRadians`), `SetUseCCD`, `SetSimulatePhysics`
+(dynamic, or else kinematic, which stops it), `WakeAllRigidBodies` and the rest; [a blast](#a-blast) has those that push at a
+point. In a Blueprint they're nodes of the Purr Body. Units are
+Unreal's: centimeters, kilograms, Z up. `Tick` can't ask a body its speed: keep it in a `UPROPERTY` from simulated code.
 
 `SetActorLocation` puts a dynamic body there. A kinematic one goes there over the physics step and pushes what is in its
-way, so a lift is a kinematic body whose method calls `AddActorWorldOffset`. `SetActorEnableCollision(false)` takes a
-body out of the match until it's true again: nothing meets it and no trace finds it.
+way, so a lift is a kinematic body whose method calls `AddActorWorldOffset`. Let go with `SetSimulatePhysics(true)`, it
+flies on at the speed it was moved at. `SetActorEnableCollision(false)` takes a body out of the match until it's true
+again: nothing meets it and no trace finds it.
 
 ## A blast
 
@@ -112,7 +120,8 @@ public:
 - `AddImpulseAtLocation(Impulse, Location)` and `AddForceAtLocation` push at a point of the level and turn the body about
   its center of mass. `GetPhysicsLinearVelocityAtPoint(Point)` says how fast a point that turns with it goes.
 - `GetCenterOfMass()` is where its weight is centered. **Center Of Mass Offset** in the Purr Body's Details moves that, in
-  the Actor's own axes, and so does `SetCenterOfMass`: lower, and a car tips over less.
+  the Actor's own axes, and so does `SetCenterOfMass`: lower, and a car tips over less. It and `GetMass()` answer for a
+  body that doesn't simulate too.
 - Each answers from the physics as the last step left it, and the method runs before the step: what it pushes moves in
   this tick's step.
 - In a Blueprint they're nodes of the Purr Body, by the same names.
@@ -189,6 +198,9 @@ public:
 	COMMAND(WithOwnership) void Drop() { Rope->BreakConstraint(); }
 };
 ```
+
+A `nullptr` in place of either is the one it had, as in Unreal, or the world once that's destroyed. An Actor is there until
+the tick that destroys it ends, so the code that destroys a hook ties its load to the world in the next one.
 
 Limits (`SetAngularSwing1Limit(ACM_Limited, 45)`), motors (`SetAngularVelocityTarget`, `SetAngularDriveParams`) and what
 it breaks at change the same way, and `GetCurrentSwing1`, `GetConstraintForce` and `IsBroken` read it, with Unreal's
@@ -501,14 +513,18 @@ public:
 };
 ```
 
-`ON(Touched)` and `ON(Parted)` give the `Other` (null for scenery, or for an Actor that is gone) and `bSensor`, true where
-one of the two is a trigger. `ON(Hit)` gives `Other`, `ImpactPoint`, `ImpactNormal` (the way this Actor was pushed) and
-`Speed` in centimeters a second, for two that meet faster than 1 m a second. `ON(Touched, Local) UFUNCTION()` hears it on
-this machine alone, for a sound or a spark.
+`ON(Touched)` and `ON(Parted)` give the `Other` (null for scenery, or for an Actor that is gone) and `bSensor`, true
+where one of the two is a trigger. Each comes once for each other Actor, however many components of the two touch: as
+the first two do, and as the last two let go. What one component blocks and another overlaps is told as two. `ON(Hit)`
+gives `Other`, `ImpactPoint`, `ImpactNormal` (the way this Actor was pushed) and `Speed` in centimeters a second, for
+two that meet faster than 1 m a second, where they met fastest. `ON(Touched, Local) UFUNCTION()` hears it on this
+machine alone, for a sound or a spark.
 
 A component that blocks some kinds of object and overlaps others does both. Two triggers don't sense each other: one of
-the two has to block something. **Generate Overlap Events** must be on for a component that also blocks to hear what it
-overlaps.
+the two has to block something.
+
+A trigger and what comes into it both need **Generate Overlap Events** on, as in Unreal. A Skeletal Mesh has it off until you
+turn it on, and so has a Static Mesh Actor. What two components block is told either way.
 
 In a Blueprint: **On Touched (Simulated)**, **On Parted (Simulated)** and **On Hit (Simulated)**. Unreal's own Begin
 Overlap and Event Hit are this machine's.
@@ -550,13 +566,15 @@ Acceleration, Ground Friction, Max Step Height, Walkable Floor Angle, Jump Z Vel
 Orient Rotation To Movement and more), on any simulated Actor whose root is a Capsule Collision. It accelerates, jumps
 (held up to Jump Max Hold Time), crouches with `Crouch` and `UnCrouch`, is thrown by `Launch`, and goes where the lift it
 stands on goes. `Velocity`, `IsMovingOnGround()`, `IsFalling()` and `IsCrouching()` read it, and `ON(Landed)` hears how
-fast it landed. In a Blueprint: Add > Purr Character Movement, and its nodes.
+fast it landed. With Use RVOAvoidance they [go around each other](navigation.md#going-around-each-other). In a Blueprint:
+Add > Purr Character Movement, and its nodes.
 
 `ACharacter` isn't simulated. Put its Skeletal Mesh and Animation Blueprint on the simulated Actor ([Animation](animator.md)).
 
 For a movement of your own, derive from it and override `NextVelocity` or `Move`, or call what it walks by:
 `Match::MoveCapsule(Motion, 45, 45)` takes the Actor's capsule as far along `Motion` as it can go, up steps of 45 cm and
-slopes of 45 degrees, and says what it met (`bFloor`, `bCeiling`, `bSide`).
+slopes of 45 degrees, and says what it met (`bFloor`, `bCeiling`, `bSide`). Steeper ground is a side and no floor: it
+slides down it, as `ACharacter` does.
 
 It pushes the bodies it walks into and presses down on the one it stands on, as `ACharacter` does and by its settings
 (**Physics Interaction** in its Details: Push Force Factor, Initial Push Force Factor, Push Force Scaled To Mass, Mass,
@@ -641,9 +659,13 @@ public:
 
 ## Where it behaves differently from Unreal
 
-- **Chaos doesn't move a simulated body**, so its materials' combine modes, its Raise Mass to Power and its sub-stepping
+- **Chaos doesn't move a simulated body**, so its materials' Raise Mass to Power and its sub-stepping
   aren't there. A body weighs its size times its density: an impulse copied from another project may need another number,
   the Purr Body's `Mass`, or `bVelChange`.
+- **A falling body is a little behind Unreal's**: it has Unreal's speed, but the physics takes four steps a tick. After 2
+  seconds it's 12 cm less far.
+- **A body turns at most a quarter of a turn a tick.** A higher Max Angular Velocity is kept, but turns it no faster: Unreal's
+  own 3600 degrees a second is 60 a tick at 60 ticks a second, and at 30 it would be 120, where the body turns 90.
 - **An Actor with a Purr Body doesn't have a mesh's triangles.** It needs simple collision, as Unreal's simulated bodies do.
   A simulated Actor with no Purr Body has them, and code may move it, but it doesn't carry what stands on it: a lift needs
   simple collision.

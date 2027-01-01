@@ -2,7 +2,8 @@
 // Target Point, a mesh dragged in (compiler/unreal/plain.inc). Each is an entity with a PurrPlainActor, which the level's own
 // Actor shows: its place, its tags and that it's there are the match's, and everything else is Unreal's.
 //
-// One is found by its name in the level of the simulated Actor that points at it, which game.fields says a line for.
+// One is found by its name in the level of the simulated Actor that points at it, which game.fields says a line for. A Nav Link
+// Proxy with a smart link the match has with nobody to point at it, and that one is found by its name and its place.
 
 #include "Components/PrimitiveComponent.h"
 #include "Engine/Level.h"
@@ -12,16 +13,21 @@
 #include "PurrNames.h"
 #include "Simulated.h"
 
-// plain <stream> <key> <key of who points at it> <its name> <that one's name> <level>
+// plain <stream> <key> <key of who points at it> <its name> <that one's name> <level> <its place, where nobody does>
 void FPurrMirror::LearnPlains(TConstArrayView<FString> Lines)
 {
 	PlainLines.Reset();
 	for (const FString& Line : Lines)
 	{
 		TArray<FString> Words;
-		if (Line.StartsWith(TEXT("plain\t")) && Line.ParseIntoArray(Words, TEXT("\t")) == 7)
+		if (Line.StartsWith(TEXT("plain\t")) && Line.ParseIntoArray(Words, TEXT("\t")) >= 7)
 		{
-			PlainLines.Add({ FCString::Atoi(*Words[1]), FCString::Strtoui64(*Words[2], nullptr, 10), FCString::Strtoui64(*Words[3], nullptr, 10), FName(*Words[4]), FName(*Words[5]), Words[6] });
+			FPlainLine& One = PlainLines.Add_GetRef({ FCString::Atoi(*Words[1]), FCString::Strtoui64(*Words[2], nullptr, 10), FCString::Strtoui64(*Words[3], nullptr, 10), FName(*Words[4]), FName(*Words[5]), Words[6] });
+			TArray<FString> At;
+			if (Words.IsValidIndex(7) && Words[7].ParseIntoArray(At, TEXT(",")) == 3)
+			{
+				One.At = FVector(FCString::Atod(*At[0]), FCString::Atod(*At[1]), FCString::Atod(*At[2]));
+			}
 		}
 	}
 	PlainType = PlainLines.Num() ? Api->type(Match, "PurrPlainActor") : PURR_UNREAL_NONE;
@@ -41,6 +47,7 @@ void FPurrMirror::Home(int32 Stream, const ASimulatedActor& Actor)
 void FPurrMirror::StreamGone(int32 Stream)
 {
 	Streams.Remove(Stream);
+	StreamLevels.Remove(Stream);
 	for (auto It = Homes.CreateIterator(); It; ++It)
 	{
 		if (It->Key.Key == Stream)
@@ -50,9 +57,42 @@ void FPurrMirror::StreamGone(int32 Stream)
 	}
 }
 
+// The levels of a world may have Actors of one name, and one that a World Partition has of a Level Instance has the instance in its own:
+// Gate_1 is Gate_<instance>_1 there. None stands where another of its name does
+AActor* FPurrMirror::PlainNear(const FPlainLine& Line) const
+{
+	const UWorld* Whole = World.Get();
+	const ULevel* Only = Line.Stream > 0 ? StreamLevels.FindRef(Line.Stream).Get() : nullptr;
+	if (!Whole || (Line.Stream > 0 && !Only))
+	{
+		return nullptr;
+	}
+	const FString Called = Line.Name.GetPlainNameString();
+	for (const ULevel* There : Whole->GetLevels())
+	{
+		for (AActor* One : There && (!Only || There == Only) ? TArrayView<const TObjectPtr<AActor>>(There->Actors) : TArrayView<const TObjectPtr<AActor>>())
+		{
+			if (!IsValid(One) || One->GetFName().GetNumber() != Line.Name.GetNumber() || One->IsA<ASimulatedActor>())
+			{
+				continue;
+			}
+			// A streamed level may be put elsewhere than it was made, and has one of a name
+			if (Only ? One->GetFName() == Line.Name : Purr::PlainPlace(*One).Equals(Line.At, 1) && One->GetFName().GetPlainNameString().StartsWith(Called, ESearchCase::IgnoreCase))
+			{
+				return One;
+			}
+		}
+	}
+	return nullptr;
+}
+
 // Null where Unreal has it no longer, or not yet
 AActor* FPurrMirror::PlainOf(const FPlainLine& Line) const
 {
+	if (!Line.By)
+	{
+		return PlainNear(Line);
+	}
 	const FHome* Of = Homes.Find({ Line.Stream, Line.By });
 	if (!Of && Line.Stream == Purr::Instances)
 	{

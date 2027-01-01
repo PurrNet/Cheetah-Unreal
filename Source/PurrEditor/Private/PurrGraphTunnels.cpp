@@ -9,9 +9,7 @@
 #include "EdGraphSchema_K2.h"
 #include "EdGraphUtilities.h"
 #include "Engine/Blueprint.h"
-#include "K2Node_CallFunction.h"
 #include "K2Node_Composite.h"
-#include "K2Node_GetArrayItem.h"
 #include "K2Node_MacroInstance.h"
 #include "K2Node_MultiGate.h"
 #include "K2Node_TemporaryVariable.h"
@@ -176,27 +174,6 @@ FString FPurrGraphWriter::Temporary(const UK2Node_TemporaryVariable* Node)
 	return Remembered(Node, FString(), Type);
 }
 
-// An array's item that's a copy, or what a pure function gives
-bool FPurrGraphWriter::IsCopy(const UEdGraphPin* Pin)
-{
-	const UEdGraphPin* From = Past(Pin);
-	const UK2Node_GetArrayItem* Item = From ? Cast<UK2Node_GetArrayItem>(From->GetOwningNode()) : nullptr;
-	const UK2Node_CallFunction* Calls = From ? Cast<UK2Node_CallFunction>(From->GetOwningNode()) : nullptr;
-	return !From || (Item && !From->PinType.bIsReference) || (Calls && Calls->IsNodePure());
-}
-
-// What a node changes by reference. A copy is changed in a local, as in Unreal
-FString FPurrGraphWriter::Place(const UEdGraphPin* Pin)
-{
-	if (!IsCopy(Pin))
-	{
-		return In(Pin);
-	}
-	const FString Is = In(Pin), Name = Keep(Pin);
-	Put(Pin->GetOwningNode(), Name + TEXT(" = ") + Is + TEXT(";"));
-	return Name;
-}
-
 // Each time it's come to, another of its outputs runs: in order from Start Index or, with Is Random, any that hasn't
 const UEdGraphPin* FPurrGraphWriter::RunGate(const UK2Node_MultiGate* Node, const UEdGraphPin* By, const FStops& Stops)
 {
@@ -254,6 +231,10 @@ const UEdGraphPin* FPurrGraphWriter::RunGate(const UK2Node_MultiGate* Node, cons
 			Put(Node, FString::Printf(TEXT("%sif (%s == %d)"), Else, *Gate, i));
 			RunBlock(Node, Arms[i], Stops);
 			Else = TEXT("else ");
+		}
+		else
+		{
+			Follow(Arms[i]);
 		}
 	}
 	return nullptr; // What two of them come to is written in each, as with none left nothing after it runs

@@ -53,6 +53,7 @@ private:
 	TArray<uint8> Said;
 	FPurrHeard Heard;
 	int32 Code = 1;
+	bool bKilled = false; // It has no exit code of its own
 };
 
 /** A match being built, a step at a time: Play waits for one (FPurrBuild), and one goes on beside a match that runs (FPurrReload). */

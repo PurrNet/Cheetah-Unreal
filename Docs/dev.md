@@ -9,6 +9,12 @@ type.
 Unreal lists each command as you type `cheetah.`, with its arguments. **Tab** completes its name, and **Up** brings back the
 lines you ran before.
 
+## Open it with another key
+
+Unreal's own setting has the keys that open its console: **Project Settings > Engine > Input > Console > Console Keys**.
+
+The key that opens the console can't have a [shortcut](#save-a-shortcut).
+
 ## Look around
 
 | Type | What you get |

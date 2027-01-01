@@ -15,12 +15,16 @@ struct FPurrWheelFriction
 {
 	GENERATED_BODY()
 
+	/** How much it slides where it holds hardest. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Friction", meta = (ClampMin = 0))
 	float ExtremumSlip = 0.4f;
+	/** How hard it holds there. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Friction", meta = (ClampMin = 0))
 	float ExtremumValue = 1;
+	/** How much it slides where it holds no less from there on. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Friction", meta = (ClampMin = 0))
 	float AsymptoteSlip = 0.8f;
+	/** How hard it holds from there on. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Friction", meta = (ClampMin = 0))
 	float AsymptoteValue = 0.5f;
 	/** What both values are times: 0 is ice. */
@@ -75,6 +79,7 @@ class PURR_API UPurrWheelComponent : public USceneComponent
 public:
 	UPurrWheelComponent();
 
+	/** From the middle of the wheel to the ground it rolls on. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Wheel", meta = (ClampMin = 0, Units = "cm"))
 	float WheelRadius = 50;
 
@@ -139,14 +144,16 @@ public:
 	/** In newton meters. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel")
 	float GetDriveTorque() const { return Shown.MotorTorque / 10000; }
+	/** How hard it's braked, in newton meters. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel")
 	float GetBrakeTorque() const { return Shown.BrakeTorque / 10000; }
+	/** Whether it stands on something. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel")
 	bool IsGrounded() const { return Shown.bGrounded; }
 	/** How much it slides the way it rolls: above 0 where it turns faster than the ground goes by. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel")
 	float GetForwardSlip() const { return Shown.ForwardSlip; }
-	/** ...and across it. */
+	/** How much it slides across the way it rolls. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel")
 	float GetSidewaysSlip() const { return Shown.SidewaysSlip; }
 	/** How hard it presses on the ground, in newtons. */
@@ -155,12 +162,13 @@ public:
 	/** Where it stands. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel")
 	FVector GetGroundPoint() const { return FVector(Shown.Point); }
+	/** The way the ground faces where it stands. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel")
 	FVector GetGroundNormal() const { return FVector(Shown.Normal); }
 	/** The way it rolls along the ground. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel")
 	FVector GetGroundForwardVector() const { return FVector(Shown.Forward); }
-	/** ...and across it, to its right. */
+	/** The way to its right along the ground. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel")
 	FVector GetGroundRightVector() const { return FVector(FVector3f::CrossProduct(Shown.Normal, Shown.Forward)); }
 	/** The simulated Actor it stands on. Nothing in the air, and on scenery. */
@@ -179,28 +187,40 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel")
 	float GetSprungMass() const { return Shown.SprungMass; }
 
+	/** In centimeters. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	float GetWheelRadius() const { return Shown.Radius / Shown.Scale; }
+	/** In kilograms: what it takes to spin it. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	float GetWheelMass() const { return Shown.Mass; }
+	/** How its spin dies down by itself. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	float GetWheelDampingRate() const { return Shown.DampingRate / 10000; }
+	/** Whether it finds ground and holds its body up. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	bool IsWheelEnabled() const { return Shown.bEnabled; }
+	/** How far it goes up from where it rests, in centimeters. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	float GetSuspensionMaxRaise() const { return Shown.Raise() / Shown.Scale; }
+	/** How far it goes down from where it rests, in centimeters. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	float GetSuspensionMaxDrop() const { return Shown.Drop() / Shown.Scale; }
+	/** How stiff its spring is, in newtons a meter. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	float GetSpringRate() const { return Shown.Spring; }
+	/** How its spring stops bouncing, in newtons for a meter a second. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	float GetSuspensionDamping() const { return Shown.Damper; }
+	/** How far above the bottom of the wheel the body is pushed by it, in centimeters. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	float GetSuspensionForceHeight() const { return Shown.ForceHeight / Shown.Scale; }
+	/** Whether it falls away from its body no faster than its spring and its weight take it. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	bool IsSuspensionExpansionLimited() const { return Shown.bExpansionLimited; }
+	/** How its tire holds the way it rolls. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	FPurrWheelFriction GetForwardFriction() const { return Shown.ForwardFriction; }
+	/** How its tire holds across the way it rolls. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Wheel|Settings")
 	FPurrWheelFriction GetSidewaysFriction() const { return Shown.SidewaysFriction; }
 	/** Where it rests, from its Actor's own place. */
@@ -237,29 +257,43 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel")
 	void ConfigureVehicleSubsteps(float SpeedThreshold, int32 StepsBelow, int32 StepsAbove) { Purr::OnlySimulated(TEXT("ConfigureVehicleSubsteps")); }
 
+	/** In centimeters. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetWheelRadius(float Centimeters) { Purr::OnlySimulated(TEXT("SetWheelRadius")); }
+	/** In kilograms: what it takes to spin it. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetWheelMass(float Kilograms) { Purr::OnlySimulated(TEXT("SetWheelMass")); }
+	/** How its spin dies down by itself. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetWheelDampingRate(float InRate) { Purr::OnlySimulated(TEXT("SetWheelDampingRate")); }
+	/** Off, it finds no ground and holds nothing up. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetWheelEnabled(bool bEnabled) { Purr::OnlySimulated(TEXT("SetWheelEnabled")); }
 	/** Where it rests stays where it is. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetSuspensionMaxRaise(float Centimeters) { Purr::OnlySimulated(TEXT("SetSuspensionMaxRaise")); }
+	/** How far it goes down from where it rests, in centimeters. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetSuspensionMaxDrop(float Centimeters) { Purr::OnlySimulated(TEXT("SetSuspensionMaxDrop")); }
+	/** How stiff its spring is, in newtons a meter. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetSpringRate(float NewtonsPerMeter) { Purr::OnlySimulated(TEXT("SetSpringRate")); }
+	/** How its spring stops bouncing, in newtons for a meter a second. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetSuspensionDamping(float InDamping) { Purr::OnlySimulated(TEXT("SetSuspensionDamping")); }
+	/**
+	 * How far above the bottom of the wheel the body is pushed by it, in centimeters. Higher, and a car leans less in a
+	 * turn.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetSuspensionForceHeight(float Centimeters) { Purr::OnlySimulated(TEXT("SetSuspensionForceHeight")); }
+	/** Whether it falls away from its body no faster than its spring and its weight take it. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetSuspensionExpansionLimited(bool bLimited) { Purr::OnlySimulated(TEXT("SetSuspensionExpansionLimited")); }
+	/** How its tire holds the way it rolls: how a motor and a brake hold. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetForwardFriction(const FPurrWheelFriction& Friction) { Purr::OnlySimulated(TEXT("SetForwardFriction")); }
+	/** How its tire holds across the way it rolls: how it holds in a turn. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetSidewaysFriction(const FPurrWheelFriction& Friction) { Purr::OnlySimulated(TEXT("SetSidewaysFriction")); }
 	/** Where it rests, from its Actor's own place. */
@@ -268,6 +302,7 @@ public:
 	/** ECR_Block, and it stands on what is of the channel, or ECR_Ignore. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetCollisionResponseToChannel(ECollisionChannel Channel, ECollisionResponse NewResponse) { Purr::OnlySimulated(TEXT("SetCollisionResponseToChannel")); }
+	/** ECR_Block, and it stands on everything, or ECR_Ignore, and on nothing. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Wheel|Settings")
 	void SetCollisionResponseToAllChannels(ECollisionResponse NewResponse) { Purr::OnlySimulated(TEXT("SetCollisionResponseToAllChannels")); }
 

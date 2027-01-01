@@ -10,6 +10,7 @@
 #include "Curves/CurveBase.h"
 #include "EdGraph/EdGraph.h"
 #include "Engine/LevelStreaming.h"
+#include "GameFramework/Pawn.h"
 #include "InputAction.h"
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
@@ -39,11 +40,17 @@
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
 #include "Kismet/DataTableFunctionLibrary.h"
+#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetArrayLibrary.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Kismet/KismetStringLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "NavAreas/NavArea.h"
+#include "NavLinkCustomComponent.h"
+#include "NavModifierComponent.h"
+#include "Navigation/NavLinkProxy.h"
+#include "NavigationSystem.h"
 #include "PhysicsEngine/PhysicsConstraintComponent.h"
 #include "PurrAnimator.h"
 #include "PurrAssetRows.h"
@@ -54,6 +61,7 @@
 #include "PurrGraphForms.h"
 #include "PurrNames.h"
 #include "PurrNodes.h"
+#include "PurrPacketNodes.h"
 #include "PurrWheel.h"
 #include "Simulated.h"
 #include "SourceCodeNavigation.h"
@@ -62,10 +70,46 @@ using S = UEdGraphSchema_K2;
 
 namespace
 {
+	const TCHAR* const OverAll = TEXT("In the match a Nav Modifier changes all the ground it's over, and has no Area Class to Replace. For some of that ground alone, have it over that alone.");
+	const TCHAR* const StaysLinked = TEXT("A Nav Link Proxy's simple links stay as they were when paths were built. For one that changes, tick Smart Link Is Relevant on it and use Set Smart Link Enabled, or give an Actor links with Match Navigation Set Links.");
+	const TCHAR* const GoesOn = TEXT("An Actor that comes to a link goes on by itself once it's across. Delete this node.");
+
 	FString Number(const FString& Said)
 	{
 		const FString Out = Said.IsEmpty() ? FString(TEXT("0")) : Said;
 		return Out.Contains(TEXT(".")) || Out.Contains(TEXT("e")) ? Out : Out + TEXT(".0");
+	}
+
+	// The match's own node for one of Unreal's, by the names both have in the graph: Match Line Trace By Channel for Line Trace
+	// By Channel. Nothing where it has none
+	FString OwnNode(const UFunction* Function)
+	{
+		auto Called = [](const UFunction* One)
+		{
+			const FString Its = One->GetMetaData(FBlueprintMetadata::MD_DisplayName);
+			return Its.IsEmpty() ? FName::NameToDisplayString(One->GetName(), false) : Its;
+		};
+		const FString Own = TEXT("Match ") + Called(Function);
+		for (const UClass* Nodes : { UPurrMatchNodes::StaticClass(), UPurrInputNodes::StaticClass() })
+		{
+			for (TFieldIterator<UFunction> It(Nodes, EFieldIteratorFlags::ExcludeSuper); It; ++It)
+			{
+				if (Called(*It) == Own)
+				{
+					return Own;
+				}
+			}
+		}
+		return FString();
+	}
+
+	// ...and for one that gives a time
+	const TCHAR* OwnTime(const FString& Name)
+	{
+		return Name == TEXT("GetWorldDeltaSeconds") ? TEXT("Match Delta Time")
+			: Name == TEXT("GetFrameCount") ? TEXT("Match Tick")
+			: Name == TEXT("GetRealTimeSeconds") ? TEXT("Match Unscaled Time")
+			: Name == TEXT("GetGameTimeInSeconds") || Name == TEXT("GetTimeSeconds") || Name == TEXT("GetUnpausedTimeSeconds") ? TEXT("Match Time") : nullptr;
 	}
 }
 
@@ -140,7 +184,11 @@ FString FPurrGraphWriter::TypeName(const FEdGraphPinType& Type)
 		{
 			Class = ASimulatedActor::StaticClass(); // The match makes no others
 		}
-		if (Class && Kind == S::PC_Object && Class->IsChildOf(AActor::StaticClass()) && !Purr::IsSimulated(Class))
+		if (Class && Kind == S::PC_Object && Class->IsChildOf(ANavLinkProxy::StaticClass()))
+		{
+			Is = TEXT("ANavLinkProxy*"); // Whose smart link it has too (compiler/unreal/links.inc)
+		}
+		else if (Class && Kind == S::PC_Object && Class->IsChildOf(AActor::StaticClass()) && !Purr::IsSimulated(Class))
 		{
 			Is = TEXT("AActor*"); // All the match has of any whose class isn't simulated (compiler/unreal/plain.inc)
 		}
@@ -164,6 +212,18 @@ FString FPurrGraphWriter::TypeName(const FEdGraphPinType& Type)
 		else if (Class && Class->IsChildOf(USceneComponent::StaticClass()) && Kind == S::PC_Object)
 		{
 			Is = FString(FPurrBodies::TypeOf(Class)) + TEXT("*");
+		}
+		else if (Class && Class->IsChildOf(UNavModifierComponent::StaticClass()) && Kind == S::PC_Object)
+		{
+			Is = TEXT("UNavModifierComponent*");
+		}
+		else if (Class && Class->IsChildOf(UNavLinkCustomComponent::StaticClass()) && Kind == S::PC_Object)
+		{
+			Is = TEXT("UNavLinkCustomComponent*");
+		}
+		else if (Class && Class->IsChildOf(UNavAreaBase::StaticClass()) && Kind == S::PC_Class)
+		{
+			Is = TEXT("TSubclassOf<UNavArea>");
 		}
 	}
 	else if (Kind == S::PC_Interface && IsFace(Cast<UClass>(Of)))
@@ -376,7 +436,7 @@ FString FPurrGraphWriter::Literal(const UEdGraphNode* Node, const FEdGraphPinTyp
 		if (!Class) return TEXT("nullptr");
 		if (Purr::IsSimulated(Class)) return NameOf(Class) + TEXT("::StaticClass()");
 		if (IsFace(Class)) return NameOfFace(Class, TEXT("U")) + TEXT("::StaticClass()");
-		if (Class->IsChildOf<UNavAreaBase>()) return Purr::CodeName(*const_cast<UClass*>(Class)->GetAuthoritativeClass()) + TEXT("::StaticClass()"); // Match Navigation Area Mask's
+		if (Class->IsChildOf<UNavAreaBase>()) return Purr::AreaName(*const_cast<UClass*>(Class)->GetAuthoritativeClass()) + TEXT("::StaticClass()");
 	}
 	if (Kind == S::PC_Struct)
 	{
@@ -467,6 +527,14 @@ FString FPurrGraphWriter::Variable(const UEdGraphNode* Node)
 			{ "CapsuleRadius", TEXT("GetUnscaledCapsuleRadius()") }, { "CapsuleHalfHeight", TEXT("GetUnscaledCapsuleHalfHeight()") } };
 		if (const TCHAR* const* Ask = Asks.Find(Is->GetVarName())) return On(Node) + *Ask;
 	}
+	if (Of && Of->IsChildOf(UNavModifierComponent::StaticClass())) // Get Area Class, or Get Area Class to Replace
+	{
+		return Name == TEXT("AreaClass") ? On(Node) + Name : Fail(Node, OverAll);
+	}
+	if (Of && ANavLinkProxy::StaticClass()->IsChildOf(Of) && Of->IsChildOf(ANavLinkProxy::StaticClass())) // Get Point Links
+	{
+		return Fail(Node, StaysLinked);
+	}
 	if (Of == AActor::StaticClass() && Is->GetVarName() == GET_MEMBER_NAME_CHECKED(AActor, Tags))
 	{
 		return On(Node) + Name;
@@ -531,6 +599,7 @@ FString FPurrGraphWriter::Out(const UEdGraphPin* Pin)
 	if (Cast<UK2Node_VariableSet>(Node) || (Cast<UK2Node_VariableGet>(Node) && !Node->FindPin(S::PN_Then))) return Variable(Node);
 	if (const UK2Node_Timeline* Is = Cast<UK2Node_Timeline>(Node)) return TimelineOut(Is, Pin);
 	if (!Ran.Contains(Node) && IsRun(Node)) return Before(Pin);
+	if (IsLoop(Node)) return Looped(Node, Pin); // Its body is over
 	if (const UK2Node_MatchEvent* Is = Cast<UK2Node_MatchEvent>(Node); Is && Is->Hears == EMatchHeard::Input && Current != 0)
 	{
 		return Fail(Node, TEXT("What's after a Delay runs in a later tick, which has an input of its own. Set a variable to the part of Input you need before the Delay, and read the variable after it."));
@@ -741,6 +810,11 @@ FString FPurrGraphWriter::Nothing(const FEdGraphPinType& Type)
 		: FString();
 }
 
+bool FPurrGraphWriter::CanCast(const UClass* Class)
+{
+	return Purr::IsSimulated(Class) || Purr::IsAsset(Class) || IsFace(Class) || Class == ANavLinkProxy::StaticClass();
+}
+
 // `Cast<AHero>(Other)`: an interface's own is what it's of
 FString FPurrGraphWriter::Casts(const UK2Node_DynamicCast* Node)
 {
@@ -883,24 +957,33 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 	}
 	const bool bLibrary = Of == UKismetMathLibrary::StaticClass() || Of == UKismetStringLibrary::StaticClass() || Of == UKismetSystemLibrary::StaticClass()
 		|| Of == UKismetArrayLibrary::StaticClass() || IsMapOrSet(Of) || Of == UPurrMatchNodes::StaticClass() || Of == UPurrInputNodes::StaticClass();
+	const FString Arc = Of == UGameplayStatics::StaticClass() && Name == TEXT("SuggestProjectileVelocity_CustomArc")
+		? FString::Printf(TEXT("UGameplayStatics::SuggestProjectileVelocity_CustomArc(%s, {OutLaunchVelocity}, {1}, {2}, {3}, {4})"), Me) : FString();
 	const bool bBody = Of == UPurrBodyComponent::StaticClass() || Of == UPurrWheelComponent::StaticClass() || Of == UPurrAnimatorComponent::StaticClass();
 	const bool bOwn = IsProjects(Function);
 	const bool bActor = Of == ASimulatedActor::StaticClass() || (!bOwn && Of->IsChildOf(AActor::StaticClass()) && !Of->IsChildOf(ASimulatedActor::StaticClass()));
 	const bool bPart = Of == UActorComponent::StaticClass() && Name == TEXT("GetOwner");
+	if (Of == ANavLinkProxy::StaticClass())
+	{
+		if (Name == TEXT("SetSmartLinkEnabled")) return On(Node) + TEXT("SetSmartLinkEnabled(") + In(Node, TEXT("bEnabled")) + TEXT(")");
+		if (Name == TEXT("IsSmartLinkEnabled") || Name == TEXT("HasMovingAgents")) return On(Node) + Name.ToString() + TEXT("()");
+		return Fail(Node, Name == TEXT("ResumePathFollowing") ? FString(GoesOn)
+			: FString::Printf(TEXT("The match has a Nav Link Proxy's Set Smart Link Enabled, Is Smart Link Enabled and Has Moving Agents. It has no %s."), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString()));
+	}
 	const bool bShared = !bLibrary && Of->IsNative() && Of->HasMetaData(TEXT("Purr")); // A header purr wrote of the project's .purr files has it
 	if (bActor && Name == TEXT("GetComponentByClass"))
 	{
 		const UEdGraphPin* Pin = Node->FindPin(TEXT("ComponentClass"));
 		const UClass* Class = Pin && Pin->LinkedTo.IsEmpty() ? Cast<UClass>(Pin->DefaultObject) : nullptr;
-		const UClass* const Ours[] = { UPurrBodyComponent::StaticClass(), UPurrAnimatorComponent::StaticClass(), UPurrWheelComponent::StaticClass(), UPhysicsConstraintComponent::StaticClass() };
-		const UClass* const* Is = !Class ? nullptr : Algo::FindByPredicate(Ours, [Class, &Ours](const UClass* One) { return Class == One || (One != Ours[2] && One != Ours[3] && Class->IsChildOf(One)); });
+		const UClass* const Ours[] = { UPurrBodyComponent::StaticClass(), UPurrAnimatorComponent::StaticClass(), UPurrWheelComponent::StaticClass(), UPhysicsConstraintComponent::StaticClass(), UNavModifierComponent::StaticClass(), UNavLinkCustomComponent::StaticClass() };
+		const UClass* const* Is = !Class ? nullptr : Algo::FindByPredicate(Ours, [Class, &Ours](const UClass* One) { return Class == One || ((One == Ours[0] || One == Ours[1]) && Class->IsChildOf(One)); });
 		if (Class && !Is && Class->IsChildOf(USceneComponent::StaticClass()))
 		{
 			return Fail(Node, FString::Printf(TEXT("The match knows a component with a place by its name, not its class. Drag the %s itself from the Components panel into the graph, and wire that."), *Class->GetDisplayNameText().ToString()));
 		}
 		if (!Is && !Purr::IsSimulated(Class))
 		{
-			return Fail(Node, TEXT("Choose a simulated component's class in 'Component Class', or Purr Body, Purr Animator, Purr Wheel or Physics Constraint: the match has no other components."));
+			return Fail(Node, TEXT("Choose a simulated component's class in 'Component Class', or Purr Body, Purr Animator, Purr Wheel, Physics Constraint or Nav Modifier: the match has no other components."));
 		}
 		return On(Node) + TEXT("FindComponentByClass<") + (Is ? Purr::CodeName(**Is) : NameOf(Class)) + TEXT(">()");
 	}
@@ -966,6 +1049,13 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 		}
 		return Which + Name.ToString() + TEXT("(") + Takes + TEXT(")");
 	}
+	if (Aims && Aims->IsChildOf(UNavModifierComponent::StaticClass()) && !bPart) // What it cuts the NavMesh by (compiler/unreal/obstacles.inc)
+	{
+		if (Name == TEXT("SetAreaClass")) return On(Node) + TEXT("SetAreaClass(") + In(Node, TEXT("NewAreaClass")) + TEXT(")");
+		if (Name == TEXT("SetNavigationRelevancy")) return On(Node) + TEXT("SetNavigationRelevancy(") + In(Node, TEXT("bRelevant")) + TEXT(")");
+		return Fail(Node, Name == TEXT("SetAreaClassToReplace") ? FString(OverAll)
+			: FString::Printf(TEXT("The match has a Nav Modifier's Area Class, by Set Area Class and Get Area Class, and Set Navigation Relevancy, which turns it off and on. It has no %s."), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString()));
+	}
 	if (Of == USceneComponent::StaticClass() && Aims && Aims->IsChildOf(USceneComponent::StaticClass())) // ...and where it is (compiler/unreal/scenes.inc)
 	{
 		static const TSet<FName> Places = { "K2_GetComponentLocation", "K2_GetComponentRotation", "K2_GetComponentToWorld", "K2_GetComponentScale", "GetForwardVector", "GetRightVector", "GetUpVector", "GetRelativeTransform",
@@ -1013,7 +1103,7 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 			*Node->GetNodeTitle(ENodeTitleType::ListView).ToString()));
 	}
 	const TCHAR* Sign = bLibrary ? Purr::OperatorOf(Name.ToString()) : nullptr;
-	const TCHAR* Form = bLibrary ? Purr::LibraryForm(Name) : bActor ? Purr::ActorForm(Name) : bPart ? TEXT("GetOwner()")
+	const TCHAR* Form = !Arc.IsEmpty() ? *Arc : bLibrary ? Purr::LibraryForm(Name) : bActor ? Purr::ActorForm(Name) : bPart ? TEXT("GetOwner()")
 		: Of == UPurrAnimatorComponent::StaticClass() && Name == TEXT("IsStateName") ? TEXT("({0}).IsName({1})") : nullptr;
 	// These give 0 by 0, and by a vector with a 0 in it, which the match's `/` does for whole numbers alone
 	static const TSet<FName> Divides = { "Divide_DoubleDouble", "Divide_VectorVector", "Divide_VectorFloat", "Divide_VectorInt", "Divide_Vector2DVector2D", "Divide_Vector2DFloat", "Divide_IntPointIntPoint" };
@@ -1034,7 +1124,8 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 				Whole = Whole.IsEmpty() ? One : FString::Printf(TEXT("(%s %s %s)"), *Whole, Sign, *One);
 			}
 		}
-		return Whole;
+		// What two Bytes add up to is a Byte in a graph, and an int32 in C++
+		return CastField<FByteProperty>(Function->GetReturnProperty()) ? TEXT("static_cast<uint8>(") + Whole + TEXT(")") : Whole;
 	}
 	if (!Form && IsMapOrSet(Of))
 	{
@@ -1043,15 +1134,31 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 	if (!Form && !bOwn && !bBody && !bShared)
 	{
 		const FString Said = Name.ToString();
+		const bool bSystem = Of == UKismetSystemLibrary::StaticClass(); // (a Widget has a Set Visibility too, which isn't the match's)
+		const bool bAsks = bSystem || Of == APlayerController::StaticClass() || Of == AController::StaticClass() || Of == APawn::StaticClass() || Of == UNavigationSystemV1::StaticClass();
+		if (const FString Own = bAsks ? OwnNode(Function) : FString(); !Own.IsEmpty())
+		{
+			return Fail(Node, FString::Printf(TEXT("It asks this machine alone. Use %s, which asks the match."), *Own));
+		}
+		if (const TCHAR* Own = bSystem || Of == UGameplayStatics::StaticClass() ? OwnTime(Said) : nullptr)
+		{
+			return Fail(Node, FString::Printf(TEXT("It's this machine's time. Use %s, which is the same on every machine."), Own));
+		}
 		return Fail(Node, Of == UPurrInputNodes::StaticClass() ? TEXT("This machine sets its player's input: put Set Input in Event Tick, or after an input event. A simulated graph reads it from the Simulated Tick node that has the struct's name.")
+			: Of == UPurrPacketNodes::StaticClass() ? TEXT("Every machine runs this graph, so each would send one. Use Match Send for what everyone should see or hear, which never gets lost. A packet is this machine's own: put Send Packet in Event Tick, or after an input event.")
 			: Said.Contains(TEXT("SpawnActor")) ? TEXT("Spawn with Match Spawn, so every machine has it.")
+			: Said == TEXT("PrintText") ? TEXT("The match has no Text. Use Print String.")
+			: Said == TEXT("LaunchCharacter") ? TEXT("The match moves a character by its Purr Character Movement. Use that component's Launch, which takes the same.")
+			: Said.Contains(TEXT("SuggestProjectileVelocity")) ? TEXT("Use Suggest Projectile Velocity Custom Arc, which the match works out by its own gravity.")
+			: bSystem && (Said.Contains(TEXT("TraceSingle")) || Said.Contains(TEXT("TraceMulti")) || Said.Contains(TEXT("Overlap")))
+				? TEXT("It asks this machine alone. The match has Match Line Trace By Channel and its like, and Match Sphere, Box and Capsule Overlap Actors.")
 			: Said.Contains(TEXT("TimeDilation")) || Said == TEXT("SetGamePaused") ? TEXT("That's this machine's alone. Use Match Set Time Scale, which slows the match down on every machine: 0 pauses it and 1 is its normal speed.")
 			: Said == TEXT("HasAuthority") || Said == TEXT("IsServer") || Said == TEXT("IsDedicatedServer") || Said == TEXT("IsStandalone")
 				? TEXT("Every machine runs this graph, and the server's is what counts. Draw what happens, with no branch for the server.")
 			: Said == TEXT("MatchMeshGetTriangles") ? TEXT("It's the order Unreal draws them in, for Event Tick and this machine's own events. In the match they're the mesh's Indices.")
 			: Said.StartsWith(TEXT("Random")) ? TEXT("Each machine would roll its own. Use Match Random Integer or Match Random Float.")
 			: Said == TEXT("LinearColor_SetRandomHue") ? TEXT("Each machine would roll its own. Use HSV to RGB, with Match Random Float from 0 to 360 for its Hue.")
-			: Said.StartsWith(TEXT("Array_Random")) || Said == TEXT("Array_ShuffleFromStream") ? TEXT("Each machine would roll its own. Use Match Random Integer from 0 to the array's Last Index, and Get with it. Shuffle works, and rolls the match's.")
+			: Purr::RollsArray(Name) ? Purr::RollsArray(Name)
 			: Of->IsChildOf(UCurveBase::StaticClass()) ? TEXT("In the match a curve gives its value at a time: Get Float Value or Get Vector Value, and Get Time Range.")
 			: bLibrary ? TEXT("The match has no such function yet. Work it out with the simpler math nodes.")
 			: TEXT("A simulated graph can't call it: only this machine would. Set a variable here, and do this in Event Tick by what the variable says."));
@@ -1086,7 +1193,7 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 			{
 				Sets.Add(TEXT("{") + It->GetName() + TEXT("}"), Keep(Pin));
 			}
-			else if (Pin && Pin->LinkedTo.Num() && Pin != Given(Node))
+			else if (Pin && Pin->LinkedTo.Num() && Pin != Given(Node) && Name != TEXT("Map_Find")) // (Out reads its Value by itself)
 			{
 				return Fail(Node, FString::Printf(TEXT("A simulated graph can't have its '%s'."), *Pin->GetDisplayName().ToString()));
 			}
@@ -1110,7 +1217,7 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 			return Fail(Node, FString::Printf(TEXT("Choose '%s' on the node, with no wire to it: the match's build reads it."), *Pin->GetDisplayName().ToString()));
 		}
 		const bool bThis = Pin && !Past(Pin) && Function->GetMetaData(FBlueprintMetadata::MD_DefaultToSelf) == It->GetName();
-		Takes.Add(bThis ? FString(Me) : Pin && bNamed ? In(Pin) : FString());
+		Takes.Add(bThis ? FString(Me) : !Pin || !bNamed ? FString() : bOwn && ByReference(Function, It->GetFName()) ? Place(Pin) : In(Pin));
 	}
 	if (Form)
 	{
@@ -1139,7 +1246,7 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 		Whole.InsertAt(Whole.Len() - !How.IsEmpty(), How);
 		return bActor || bPart ? On(Node) + Whole : Whole;
 	}
-	if (bShared || (bOwn && Function->HasAnyFunctionFlags(FUNC_Static)))
+	if ((bShared || bOwn) && Function->HasAnyFunctionFlags(FUNC_Static))
 	{
 		if (Of->ClassGeneratedBy) // A Blueprint library's
 		{
@@ -1154,6 +1261,9 @@ FString FPurrGraphWriter::Call(const UK2Node_CallFunction* Node)
 	if (!bBody)
 	{
 		NameOf(Of);
+	}
+	if (!bBody && !bShared) // (A .purr file's command, which its component has as a method, is all in its header)
+	{
 		Owner.Need(Of, Name, Node);
 	}
 	return On(Node) + Purr::CodeName(Name.ToString()) + TEXT("(") + FString::Join(Takes, TEXT(", ")) + TEXT(")");

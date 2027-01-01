@@ -9,8 +9,8 @@ refused before Play, at its line, with what to write. This page is for what you 
 
 - **Packages are for Windows and Linux, x64.** Mac is written for and hasn't been run: if something fails there,
   [report it](https://github.com/PurrNet/Cheetah/issues). There is nothing for Android, iOS, consoles or the web.
-- **Unreal Engine 5.8 or 5.9**, with Visual Studio's C++ compiler on Windows: the plugin comes as source and Unreal compiles it in
-  your project.
+- **Unreal Engine 5.6 to 5.9**, with Visual Studio's C++ compiler on Windows: the plugin comes as source and Unreal
+  compiles it in your project. 5.8 and 5.9 are tested on Windows and Linux, 5.6 and 5.7 on Linux only.
 
 ## Online play
 
@@ -25,9 +25,14 @@ refused before Play, at its line, with what to write. This page is for what you 
 - **Physics isn't your engine's own.** The match steps Box3D, which gives every machine the same result. Weights, friction
   and stacking feel close to your engine's and aren't equal to them: tune by playing. [Physics](physics.md) has the
   differences.
-- **Agents don't steer round each other.** They [walk where they're sent](navigation.md#an-agent), through one another. The
-  ground is as it was baked, and links between pieces of it aren't walked.
 - **The match can slow down and pause, and can't run faster** than real time.
+
+## Code that never ends
+
+In the editor and in development builds, a loop that goes on for 10 seconds, or a function that keeps calling itself, ends
+the match with an error that says where it is. So does an endless chain of events. Change what the loop waits for and
+play again: nothing has to be restarted. A release build doesn't look for this, so it stays stuck there. Work that really
+takes that long goes over several ticks.
 
 ## In Unreal
 
@@ -38,6 +43,8 @@ refused before Play, at its line, with what to write. This page is for what you 
   maps works with it.
 - **Purr Character Movement walks, jumps and falls.** It doesn't swim or fly, and `ACharacter` itself isn't simulated: put
   its Mesh and Animation Blueprint on a simulated Actor.
+- **Characters go around each other by Use RVOAvoidance.** Detour Crowd (`UCrowdFollowingComponent`) isn't simulated: tick
+  [Use RVOAvoidance](navigation.md#going-around-each-other) instead.
 - A World Partition level is in the match whole. The match doesn't stream it by distance.
 - One local player a machine: no split screen.
 - Simulated C++ takes no pointers to values, `TOptional`, `TFunction`, or templates of your own.

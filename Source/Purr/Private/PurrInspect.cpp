@@ -4,6 +4,9 @@
 #include "Algo/Find.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
+#include "NavLinkComponent.h"
+#include "NavLinkCustomComponent.h"
+#include "NavRelevantComponent.h"
 #include "PhysicsEngine/PhysicsConstraintComponent.h"
 #include "PurrBody.h"
 #include "PurrCharacterMovement.h"
@@ -14,6 +17,7 @@
 namespace
 {
 	const TCHAR* const NotLocked = TEXT("the match was built with nothing of this body locked. Tick a lock in its Details before you press Play");
+	const TCHAR* const NotLimited = TEXT("the match was built with no body that has a Max Angular Velocity of its own. Tick this one's before you press Play");
 	const TCHAR* const NotCentered = TEXT("the match was built with this body's weight where its shapes put it. Set its Center Of Mass Offset before you press Play");
 
 	struct FSetting // Of a Purr Body, and the match's that FPurrBodies makes of it
@@ -38,6 +42,7 @@ namespace
 		{ TEXT("bLockYRotation"), "Box3D.BodySettings", "lockRotationY", NotLocked },
 		{ TEXT("bLockZRotation"), "Box3D.BodySettings", "lockRotationZ", NotLocked },
 	};
+	const char* const OwnLimit = "maxAngularVelocity"; // Of a Box3D.Body, in radians a second: the project's where negative
 	enum : int32 { Static, Kinematic, Dynamic }; // Box3D.BodyType
 
 	template <typename T>
@@ -72,6 +77,16 @@ bool FPurrMirror::GiveBody(const UPurrBodyComponent& Body, const FPurrEntity& En
 			return false;
 		}
 		return Took(To(Type, Field.offset, Entity, BytesOf(Wanted)), Why);
+	}
+	if (Name == TEXT("MaxAngularVelocity") || Name == TEXT("bOverrideMaxAngularVelocity"))
+	{
+		const float Limit = Body.bOverrideMaxAngularVelocity ? FMath::DegreesToRadians(FMath::Abs(Body.MaxAngularVelocity)) : -1;
+		if (!Api->field(Match, Api->type(Match, "Box3D.Body"), OwnLimit, &Field))
+		{
+			Why = NotLimited;
+			return false;
+		}
+		return Took(To(Api->type(Match, "Box3D.Body"), Field.offset, Entity, BytesOf(Limit)), Why);
 	}
 	const FSetting* Setting = Algo::FindByPredicate(Settings, [&Name](const FSetting& One) { return Name == One.Name; });
 	const uint32 Type = Setting ? Api->type(Match, Setting->Component) : PURR_UNREAL_NONE;
@@ -193,6 +208,12 @@ void FPurrMirror::ShowSettings(const purr_unreal_api& InApi, purr_unreal_match* 
 			Property->ClearValue_InContainer(Body); // No lock, and no offset
 		}
 	}
+	float Limit = -1;
+	Body->bOverrideMaxAngularVelocity = Api->read(Match, Row, "Box3D.Body", OwnLimit, &Limit, sizeof Limit) && Limit >= 0;
+	if (Body->bOverrideMaxAngularVelocity)
+	{
+		Body->MaxAngularVelocity = FMath::RadiansToDegrees(Limit);
+	}
 	int32 Type = Static;
 	if (Api->read(Match, Row, "Box3D.Body", "type", &Type, sizeof Type) && Type != Static)
 	{
@@ -226,6 +247,15 @@ bool FPurrMirror::CanEdit(const UObject& Of, const FProperty& Property, bool bCh
 		return bChanges;
 	}
 	if (Owner == UPhysicsConstraintComponent::StaticClass())
+	{
+		return false;
+	}
+	static const FName Cuts[] = { TEXT("bDynamicObstacle"), TEXT("AreaClassOverride"), TEXT("bUseSystemDefaultObstacleAreaClass"), TEXT("bCanEverAffectNavigation") };
+	if (Part && bObstacles && (Owner->IsChildOf(UNavRelevantComponent::StaticClass()) || MakeArrayView(Cuts).Contains(Name)))
+	{
+		return false; // ...and these
+	}
+	if (Part && bLinks && (Owner->IsChildOf(UNavLinkCustomComponent::StaticClass()) || Owner == UNavLinkComponent::StaticClass()))
 	{
 		return false;
 	}

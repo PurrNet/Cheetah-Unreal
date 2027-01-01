@@ -163,6 +163,12 @@ public:
   place is worked out from the world's as the tick ends, which would undo a local position or rotation written after
   it.
 
+- **An object that isn't simulated counts as a parent too, as in your engine**: what is under it has its local place on it.
+  The match has it where your scene does. Code outside the simulation that moves it changes nothing in the match, only what is
+  seen of the objects on it.
+
+- `GetAttachParentActor()` gives the nearest simulated Actor above, past any that isn't, and null where there is none. An Actor
+  that isn't simulated is in the match, and is given, where a `UPROPERTY` that simulated code reads points at it.
 - `SetActorRelativeLocation` after an attach with `KeepWorldTransform`, and `SetActorLocation` after one of the others, is an
   error (PUE0010) at that line.
 - **Destroying a parent leaves what is on it where it is**, as in Unreal. Destroy those too for what should go with it.

@@ -5,6 +5,7 @@
 #include "Misc/Paths.h"
 
 DEFINE_LOG_CATEGORY(LogPurr);
+TFunction<void(const FString& Text, const FString& File, int32 Line)> FPurrModule::SayAt;
 IMPLEMENT_MODULE(FPurrModule, Purr)
 
 const purr_unreal_api* FPurrModule::Native(FString& OutWhy)

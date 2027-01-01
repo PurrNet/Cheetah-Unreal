@@ -5,6 +5,7 @@
 #include "Simulated.h"
 #include "PurrBody.generated.h"
 
+/** What moves a Purr Body. */
 UENUM(BlueprintType)
 enum class EPurrBodyType : uint8
 {
@@ -14,6 +15,7 @@ enum class EPurrBodyType : uint8
 	Kinematic,
 };
 
+/** The plane a Purr Body is held to, for a 2D game. */
 UENUM(BlueprintType)
 enum class EPurrPlane : uint8
 {
@@ -37,6 +39,7 @@ class PURR_API UPurrBodyComponent : public UActorComponent
 	GENERATED_BODY()
 
 public:
+	/** Whether physics moves it, or code does. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body")
 	EPurrBodyType Type = EPurrBodyType::Dynamic;
 
@@ -52,11 +55,24 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body", meta = (EditCondition = "Type == EPurrBodyType::Dynamic"))
 	float GravityScale = 1;
 
+	/** How quickly it slows down by itself. 0 is not at all. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body", meta = (ClampMin = 0))
 	float LinearDamping = 0.01f;
 
+	/** How quickly its turning slows down by itself. 0 is not at all. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body", meta = (ClampMin = 0))
 	float AngularDamping = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body", meta = (InlineEditConditionToggle))
+	bool bOverrideMaxAngularVelocity = false;
+
+	/** The fastest it spins. Unticked, it's Project Settings > Engine > Physics > Max Angular Velocity. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body", meta = (ClampMin = 0, Units = "deg/s", EditCondition = "bOverrideMaxAngularVelocity"))
+	float MaxAngularVelocity = 3600;
+
+	/** Unticked, it stays where it's put until something touches it or code pushes it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body", meta = (EditCondition = "Type == EPurrBodyType::Dynamic"))
+	bool bStartAwake = true;
 
 	/** For what is small and fast: it doesn't pass through another moving body between two ticks. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body")
@@ -72,16 +88,22 @@ public:
 	/** For a 2D game: it never leaves this plane, and turns only within it. The locks below hold it besides. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints", meta = (EditCondition = "Type == EPurrBodyType::Dynamic"))
 	EPurrPlane Plane = EPurrPlane::Project;
+	/** It never moves along the world's X. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
 	bool bLockXTranslation = false;
+	/** It never moves along the world's Y. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
 	bool bLockYTranslation = false;
+	/** It never moves along the world's Z. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
 	bool bLockZTranslation = false;
+	/** It never turns around X. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
 	bool bLockXRotation = false;
+	/** It never turns around Y. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
 	bool bLockYRotation = false;
+	/** It never turns around Z. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Constraints")
 	bool bLockZRotation = false;
 
@@ -103,50 +125,84 @@ public:
 
 	// What simulated code says of a body: Body->AddImpulse(...), by Unreal's own names of a primitive's physics
 
+	/** How fast it goes, in centimeters a second. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	FVector GetPhysicsLinearVelocity() const { return Purr::Outside<FVector>(TEXT("GetPhysicsLinearVelocity")); }
+	/** How fast it turns around each axis, in radians a second. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	FVector GetPhysicsAngularVelocityInRadians() const { return Purr::Outside<FVector>(TEXT("GetPhysicsAngularVelocityInRadians")); }
+	/** How fast it turns around each axis, in degrees a second. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	FVector GetPhysicsAngularVelocityInDegrees() const { return Purr::Outside<FVector>(TEXT("GetPhysicsAngularVelocityInDegrees")); }
+	/** What it weighs, in kilograms. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	float GetMass() const { return Purr::Outside<float>(TEXT("GetMass")); }
+	/** How quickly it slows down by itself. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	float GetLinearDamping() const { return Purr::Outside<float>(TEXT("GetLinearDamping")); }
+	/** How quickly its turning slows down by itself. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	float GetAngularDamping() const { return Purr::Outside<float>(TEXT("GetAngularDamping")); }
+	/** The fastest it spins, in radians a second: its own Max Angular Velocity, or else the project's. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
+	float GetMaxAngularVelocityInRadians() const { return Purr::Outside<float>(TEXT("GetMaxAngularVelocityInRadians")); }
+	/** Whether gravity pulls it. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	bool IsGravityEnabled() const { return Purr::Outside<bool>(TEXT("IsGravityEnabled")); }
+	/** Whether it keeps where it was, for Match::Rewind. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	bool IsRewindEnabled() const { return Purr::Outside<bool>(TEXT("IsRewindEnabled")); }
+	/** Whether physics moves it: it's Dynamic. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	bool IsSimulatingPhysics() const { return Purr::Outside<bool>(TEXT("IsSimulatingPhysics")); }
+	/** Whether it's awake. A body at rest falls asleep, until something wakes it. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Body")
 	bool IsAnyRigidBodyAwake() const { return Purr::Outside<bool>(TEXT("IsAnyRigidBodyAwake")); }
 
+	/** How fast it goes from now on, in centimeters a second. bAddToCurrent adds that to its speed. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetPhysicsLinearVelocity(FVector NewVelocity, bool bAddToCurrent = false) { Purr::OnlySimulated(TEXT("SetPhysicsLinearVelocity")); }
+	/** How fast it turns around each axis from now on, in radians a second. bAddToCurrent adds that to its turning. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetPhysicsAngularVelocityInRadians(FVector NewVelocity, bool bAddToCurrent = false) { Purr::OnlySimulated(TEXT("SetPhysicsAngularVelocityInRadians")); }
+	/** How fast it turns around each axis from now on, in degrees a second. bAddToCurrent adds that to its turning. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetPhysicsAngularVelocityInDegrees(FVector NewVelocity, bool bAddToCurrent = false) { Purr::OnlySimulated(TEXT("SetPhysicsAngularVelocityInDegrees")); }
 	/** In kilogram centimeters a second, or a change of its speed whatever it weighs. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void AddImpulse(FVector Impulse, bool bVelChange = false) { Purr::OnlySimulated(TEXT("AddImpulse")); }
+	/**
+	 * A push that turns it, once. bVelChange: a change of how fast it turns, in radians a second, whatever it weighs.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void AddAngularImpulseInRadians(FVector Impulse, bool bVelChange = false) { Purr::OnlySimulated(TEXT("AddAngularImpulseInRadians")); }
+	/**
+	 * A push that turns it, once. bVelChange: a change of how fast it turns, in degrees a second, whatever it weighs.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void AddAngularImpulseInDegrees(FVector Impulse, bool bVelChange = false) { Purr::OnlySimulated(TEXT("AddAngularImpulseInDegrees")); }
 	/** For this tick: call it each tick it pushes. bAccelChange: whatever it weighs. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void AddForce(FVector Force, bool bAccelChange = false) { Purr::OnlySimulated(TEXT("AddForce")); }
+	/**
+	 * Turns it for this tick: call it each tick it pushes. bAccelChange: in radians a second squared, whatever it
+	 * weighs.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void AddTorqueInRadians(FVector Torque, bool bAccelChange = false) { Purr::OnlySimulated(TEXT("AddTorqueInRadians")); }
+	/**
+	 * Turns it for this tick: call it each tick it pushes. bAccelChange: in degrees a second squared, whatever it
+	 * weighs.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void AddTorqueInDegrees(FVector Torque, bool bAccelChange = false) { Purr::OnlySimulated(TEXT("AddTorqueInDegrees")); }
 	/** At a point of the level, so it turns about its center of mass as it goes. For this tick. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void AddForceAtLocation(FVector Force, FVector Location) { Purr::OnlySimulated(TEXT("AddForceAtLocation")); }
+	/**
+	 * A push at a point of the level, once, so it turns about its center of mass as it goes. In kilogram centimeters a
+	 * second.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void AddImpulseAtLocation(FVector Impulse, FVector Location) { Purr::OnlySimulated(TEXT("AddImpulseAtLocation")); }
 	/** Away from Origin, where its center of mass is within Radius of it. RIF_Linear: the farther, the weaker. */
@@ -170,6 +226,7 @@ public:
 	/** Whether it stops at another moving body it would pass through between two ticks (Use CCD in its Details). */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetUseCCD(bool bInUseCCD) { Purr::OnlySimulated(TEXT("SetUseCCD")); }
+	/** Whether gravity pulls it from now on. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetEnableGravity(bool bGravityEnabled) { Purr::OnlySimulated(TEXT("SetEnableGravity")); }
 	/** Whether it keeps where it was from now on, for Match::Rewind (Rewind in its Details). */
@@ -178,22 +235,30 @@ public:
 	/** Dynamic, or else Kinematic. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetSimulatePhysics(bool bSimulate) { Purr::OnlySimulated(TEXT("SetSimulatePhysics")); }
+	/** How quickly it slows down by itself from now on. 0 is not at all. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetLinearDamping(float InDamping) { Purr::OnlySimulated(TEXT("SetLinearDamping")); }
+	/** How quickly its turning slows down by itself from now on. 0 is not at all. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetAngularDamping(float InDamping) { Purr::OnlySimulated(TEXT("SetAngularDamping")); }
+	/** The fastest it spins from now on, in degrees a second, whatever the project says (Max Angular Velocity in its Details). */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void SetPhysicsMaxAngularVelocityInDegrees(float NewMaxAngVel, bool bAddToCurrent = false) { Purr::OnlySimulated(TEXT("SetPhysicsMaxAngularVelocityInDegrees")); }
+	/** The fastest it spins from now on, in radians a second, whatever the project says. */
+	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
+	void SetPhysicsMaxAngularVelocityInRadians(float NewMaxAngVel, bool bAddToCurrent = false) { Purr::OnlySimulated(TEXT("SetPhysicsMaxAngularVelocityInRadians")); }
 	/**
 	 * What it meets from now on is the mesh's triangles, by their front: the ground of a level made in the match. A body of triangles stands still, so it's
 	 * Static from then on. Give it again after a change to the mesh.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetMesh(const FMatchMesh& Mesh) { Purr::OnlySimulated(TEXT("SetMesh")); }
-	/** ...by its own points and triangles, in the order FMatchMesh's Indices are. */
+	/** The same by the mesh's own points and triangles, in the order FMatchMesh's Indices are. */
 	void SetMesh(const TArray<FVector>& Vertices, const TArray<int32>& Indices) { Purr::OnlySimulated(TEXT("SetMesh")); }
 	/** What each collision component of the Actor does from now on with what is of that channel: ECR_Block, ECR_Overlap or ECR_Ignore. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetCollisionResponseToChannel(ECollisionChannel Channel, ECollisionResponse NewResponse) { Purr::OnlySimulated(TEXT("SetCollisionResponseToChannel")); }
-	/** ...with everything: ECR_Ignore, and it goes through the level. */
+	/** What each collision component of the Actor does from now on with everything: with ECR_Ignore it goes through the level. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void SetCollisionResponseToAllChannels(ECollisionResponse NewResponse) { Purr::OnlySimulated(TEXT("SetCollisionResponseToAllChannels")); }
 	/** The kind of object the Actor is from now on, to what it meets and to traces: ECC_Pawn, or one of the project's own. */
@@ -202,8 +267,10 @@ public:
 	/** Takes away what SetMesh gave it. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void ClearMesh() { Purr::OnlySimulated(TEXT("ClearMesh")); }
+	/** Wakes it, where it fell asleep at rest. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void WakeAllRigidBodies() { Purr::OnlySimulated(TEXT("WakeAllRigidBodies")); }
+	/** Puts it to sleep: it stays where it is until something touches or pushes it. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Body")
 	void PutAllRigidBodiesToSleep() { Purr::OnlySimulated(TEXT("PutAllRigidBodiesToSleep")); }
 };

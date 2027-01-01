@@ -15,8 +15,16 @@ alongside those objects.
 
 In Unity, the **Player Spawner** component does this without code: give it a player prefab and, if you like, spawn
 points. In Godot, add a **PurrPlayerSpawner3D** node (**PurrPlayerSpawner2D** in a 2D game) to the main scene and drag
-the player's `.tscn` into its **Player Scene**. Its **Spawn Points** can be `Marker3D` nodes. To do more than that,
-write your own.
+the player's `.tscn` into its **Player Scene**. Its **Spawn Points** can be `Marker3D` nodes. In Unreal, drag a **Purr
+Player Spawner** into the level from **Place Actors > PurrNet Cheetah**. To do more than that, write your own.
+
+In the Purr Player Spawner's Details:
+
+- **Player Class**: what each player gets, a simulated class or a Blueprint of one. They own it.
+- **Spawn Points**: where players appear, in turn. Drag each mark in the level; they move with the spawner. With none,
+  players appear at the level's Player Starts, and with none of those, at the spawner.
+- **Despawn On Leave** (on): a player's Actor is destroyed when they leave. Turn it off to keep it for them until they
+  come back.
 
 Hear each player join, make their object, and give it to them. A player who comes back, or who joins a match loaded
 from a checkpoint, may still have theirs ([A player who comes back](events.md#a-player-who-comes-back)), so look for it
@@ -50,12 +58,9 @@ public:
 how it's turned (`Match::Spawn<ABullet>(At, GetActorRotation())`), or an `FTransform`. A Blueprint graph spawns with
 **Match Spawn**. A Blueprint's Details, and what a class's constructor sets, are what the Actor starts with.
 
-For the rest of its run, the code that spawned an Actor can keep it in a field, and read and set its fields, its place, its
-owner and its body (`Puck->Body->SetPhysicsLinearVelocity(Aim * 1200)`). All of that is part of the spawn.
-
-Its own methods can't be called before its `ON(EarlySpawned)` has run, at the end of the tick, and its wheels, colliders and
-constraints can't be used before that either (PUE0010). `co_await Match::NextTick();`, or a Blueprint's **Delay Until Next
-Tick**, waits for it.
+For the rest of its run, the code that spawned an Actor can use it as any other: its fields, its methods, its place, its
+owner, its body (`Puck->Body->SetPhysicsLinearVelocity(Aim * 1200)`) and its wheels, colliders and constraints. All of that
+is part of the spawn. Its own `ON(EarlySpawned)` runs at the end of the tick, after those lines.
 
 ## Removing it when they leave
 
@@ -89,6 +94,18 @@ read (a light's color, say) is the class's again.
 
 `Other->Destroy()` destroys another Actor. What's [attached](#changing-the-parent) to one that's destroyed stays where it
 is, as in Unreal. `SetLifeSpan(3)` and a class's **Initial Life Span** end an Actor in the match's time.
+
+An Actor that physics or its character movement takes below the level's **Kill Z** (World Settings) is destroyed too. What
+nothing moves stays. Override `FellOutOfWorld` for something else, like putting it back up:
+
+```cpp
+virtual void FellOutOfWorld(const UDamageType& Type) override
+{
+	SetActorLocation(Start);
+}
+```
+
+A player whose pawn fell is still in the match, with no pawn until your code spawns one.
 
 ## Owners
 
@@ -288,7 +305,8 @@ Target->Hurt(1);
 
 ## Changing the parent
 
-An object can be put under another, and taken out again. The parent changes at the end of the tick.
+An object can be put under another, and taken out again. The parent changes at the end of the tick. Where the code has
+just made one of the two, that code finds the one under the other at once.
 
 ```cpp
 UCLASS()
@@ -349,4 +367,4 @@ public:
 Use it for a respawn, a portal, wrapping round the level's edge. `Other->TeleportTo(...)` moves another Actor, and the
 moves that take one accept Unreal's own `ETeleportType::TeleportPhysics`
 (`SetActorLocation(At, false, nullptr, ETeleportType::TeleportPhysics)`). An Actor with a Purr Body arrives without pushing
-what's between, and keeps its speed.
+what's between, and keeps its speed. What's attached to it and who stands on it arrive with it.

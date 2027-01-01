@@ -128,14 +128,150 @@ public:
   the one you name in `Agent`.
 - **In a Blueprint** its calls are nodes of the component, and Move Completed is an event of the Actor.
 
+- **It crosses [links](#jumps-and-ladders)**: a jump, a ladder or a drop between two pieces of ground.
 - **A HUD or an animation reads it** on any machine as simulated code does. To send it somewhere from there, send a
   [command](commands.md).
+- **A crowd sent to one spot doesn't settle there.** It pushes and circles, so send each agent to a place of its own.
 
-What agents don't do yet:
+### Doors and crates
 
-- **They pass through each other.** None steers round another.
-- **They don't cross links**: a jump, a ladder or a door between two pieces of ground.
-- **The ground is as it was baked.** An obstacle or a new wall doesn't cut into it while the match plays.
+A box, sphere or capsule component with **Dynamic Obstacle** on is in the way of the match's agents, as it is of Unreal's AI,
+wherever it moves. Paths lead around it, or up to it where it shuts the only way. Turned off, it lets them through:
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/BoxComponent.h"
+#include "NavAreas/NavArea_Null.h"
+#include "Simulated.h"
+#include "Door.generated.h"
+
+UCLASS()
+class ADoor : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UBoxComponent> Box;
+
+	ADoor()
+	{
+		RootComponent = Box = CreateDefaultSubobject<UBoxComponent>(TEXT("Box"));
+		Box->SetBoxExtent(FVector(100, 10, 100));
+		Box->bDynamicObstacle = true;
+		Box->SetAreaClassOverride(UNavArea_Null::StaticClass());
+	}
+
+	COMMAND(WithSender) void Push(FPlayerID Sender) { Box->bDynamicObstacle = !Box->bDynamicObstacle; }
+};
+```
+
+- **Let the ground change first.** Select the level's RecastNavMesh, set its **Runtime Generation** to **Dynamic Modifiers
+  Only**, and build paths again. With **Static**, as it is at first, nothing changes the ground. With **Dynamic**, all that
+  blocks and can move does, with no setting of its own.
+- **`NavArea_Null` is a hole.** Without it the area is `NavArea_Obstacle`: agents go around while there's another way, and
+  straight through where there's none.
+- **For a crate or any other mesh**, add a **Nav Modifier** component. Its area is `NavArea_Null` at first, and `SetAreaClass`
+  changes it.
+- **What code makes** can block too: `FMatchNavObstacle Wall; Wall.BoxExtent = FVector(200, 20, 100);` and
+  `FMatchNavigation::SetObstacle(this, Wall);`. `FMatchNavigation::RemoveObstacle(this);` takes it away. Both are nodes in a
+  Blueprint, and so are Set Area Class and Set Navigation Relevancy of a Nav Modifier.
+
+### Jumps and ladders
+
+Unreal's own **Nav Link Proxy** joins two pieces of ground, and the match's agents go over it. A **simple link** needs no code:
+who comes to it walks straight on, and falls where the ground ends. So it's a way down.
+
+For a gap or a way up, tick **Smart Link Is Relevant** and put both ends of its Smart Link on the ground. The Actor that comes
+to it hears so, and your code takes it across:
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/CapsuleComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "PurrPathFollowing.h"
+#include "Raider.generated.h"
+
+UCLASS()
+class ARaider : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UPurrCharacterMovement> Movement;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UPurrPathFollowing> Path;
+
+	ARaider()
+	{
+		RootComponent = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Capsule"));
+		Movement = CreateDefaultSubobject<UPurrCharacterMovement>(TEXT("Movement"));
+		Path = CreateDefaultSubobject<UPurrPathFollowing>(TEXT("Path"));
+	}
+
+	ON(SmartLinkReached) void Jump(const FSmartLinkReached& Link)
+	{
+		FVector Speed;
+		if (UGameplayStatics::SuggestProjectileVelocity_CustomArc(this, Speed, GetActorLocation(), Link.Destination))
+		{
+			Movement->Launch(Speed, true, true);
+		}
+	}
+};
+```
+
+- **It goes on by itself** once it's across. `Link.Link` is the Nav Link Proxy, and `Link.Destination` is where the Actor's own
+  location is at the other end.
+- **Code switches a smart link**: `Gate->SetSmartLinkEnabled(false);`, where `Gate` is a `TObjectPtr<ANavLinkProxy>` of yours.
+  Who's on the way there takes another way, or stops as near as it gets. Simple links stay as they were when paths were built.
+- **A one-way link goes the way its arrow points**, a Right To Left one too. (Unreal 5.8's own AI crosses that one the other way
+  round.)
+- **What code makes** can have links too, such as a plank:
+  `FMatchNavigation::SetLinks(this, { FNavigationLink(FVector(-200, 0, 0), FVector(200, 0, 0)) });`. They go where the Actor
+  goes, and an empty list takes them away.
+- **In a Blueprint** the event is On Smart Link Reached (Simulated), of the Actor that walks. The calls above are nodes.
+
+### Going around each other
+
+Tick **Use RVOAvoidance** on the Purr Character Movement of each, as on Unreal's own. It's off at first. Two that meet each
+make half the way, and one with an **Avoidance Weight** of 1 goes straight on while the others go around it: a player's.
+
+```cpp
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/CapsuleComponent.h"
+#include "PurrCharacterMovement.h"
+#include "Zombie.generated.h"
+
+UCLASS()
+class AZombie : public ASimulatedActor
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UPurrCharacterMovement> Movement;
+	UPROPERTY() bool bCharges = false;
+
+	AZombie()
+	{
+		RootComponent = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Capsule"));
+		Movement = CreateDefaultSubobject<UPurrCharacterMovement>(TEXT("Movement"));
+		Movement->bUseRVOAvoidance = true;
+		Movement->AvoidanceConsiderationRadius = 250;
+	}
+
+	SIMULATE() void Walk()
+	{
+		Movement->SetAvoidanceEnabled(!bCharges);
+		Movement->AddMovementInput(GetActorForwardVector());
+	}
+};
+```
+
+- **It needs no Purr Path Following.** With one, they stay on the walkable ground as they go around.
+- **It steers on the ground alone**, and never one that stands still: the others go around it.
+- **Groups say who goes around whom**: Avoidance Group, Groups To Avoid and Groups To Ignore, under Advanced.
+- **In a Blueprint** the settings are variables of the component, and Set Avoidance Enabled is a node.
 
 ## Ground your code gives
 
@@ -159,6 +295,9 @@ public:
 
 Its points are the object's own, so the mesh above lies round the raft wherever that is. Give it another mesh to change it, and
 an empty one to take it away. For what a mesh is made of, see [Procedural geometry](geometry.md).
+
+[Obstacles](#doors-and-crates) keep agents half a meter off, the radius of who walks. For wider ones say it as you give the
+ground: `FMatchNavigation::SetGround(this, Ground, 100);`.
 
 ## A navigation mesh of your own
 

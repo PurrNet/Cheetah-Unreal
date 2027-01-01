@@ -42,6 +42,8 @@ the scene that was loaded:
 - **Its objects are made again**, as the scene file has them, and hear `EarlySpawned` and `Spawned` as at the start.
 - **What the old scene had goes with it**, including the objects spawned in it, such as the players' bodies. Their
   `Destroyed` handlers run.
+- **The old scene's plain objects are gone before the new ones wake**, as when the engine loads a scene. A HUD or a
+  music player that allows only one of itself finds none from the old scene.
 - **Every player joins again.** The new scene's objects hear `PlayerJoined` once for each player in the match, in
   player order, at the start of the next tick, with `bRejoined`, the second parameter of an `ON(PlayerJoined)` method, false, since nobody left. So the spawner that gave
   each player a body when they joined gives them one in the new scene, and nothing else needs writing. An object that isn't in the new scene, such as one kept

@@ -34,6 +34,7 @@ EMoveRequestResult UPurrPathFollowing::Request(AActor* To, FVector At, float Rad
 	const FVector Own = Purr::CapsuleOf(GetOwner());
 	Way.WalksFor(Agent, Own.X, Movement->StandingOf(Own.Y) * 2);
 	Way.Sends(At);
+	Way.SetsOff(!bSame, Movement->IsMovingOnGround());
 	const FVector Feet = FeetOf(GetOwner());
 	if (!Head(Feet))
 	{
@@ -98,6 +99,12 @@ void UPurrPathFollowing::Follow()
 		Finish(EMoveResult::Invalid, true);
 		return;
 	}
+	if (Way.IsOnLink() && !bWalks && !Head(Feet)) // ...but over a link, whose other end may move or be left behind
+	{
+		Finish(EMoveResult::Invalid, true);
+		return;
+	}
+	if (Way.IsOnLink()) Way.TellsOfLink(GetOwner(), Purr::CapsuleOf(GetOwner()).Z);
 	if (HasReached(Feet))
 	{
 		Finish(EMoveResult::Success, true);
@@ -115,10 +122,32 @@ void UPurrPathFollowing::Follow()
 		Finish(EMoveResult::Blocked, true);
 		return;
 	}
+	if (Way.IsOnLink() && !bWalks)
+	{
+		FallTo(Next, Feet);
+		return;
+	}
 	const FVector To = FVector(Next.X - Feet.X, Next.Y - Feet.Y, 0);
 	const float Far = To.Size(), Step = StepOf();
 	const bool bLast = !bFindsPath || Way.LeftPastNext() <= 0;
 	if (Far > 0) Movement->AddMovementInput(To / Far, bLast && Far < Step ? Far / Step : 1.0f);
+}
+
+// As UCharacterMovementComponent::PerformAirControlForPathFollowing: on its way down it goes no further than over the end
+void UPurrPathFollowing::FallTo(FVector To, FVector Feet)
+{
+	const FVector Fall = FVector(0, 0, Movement->Velocity.Z), Flat = Movement->Velocity - Fall;
+	const FVector Goes = ((To - Feet) / Match::DeltaTime()).GetClampedToMaxSize(Movement->MaxWalkSpeed);
+	if (Fall.Z >= 0 || Goes.Z >= 0 || Flat.IsZero()) return;
+	const float Aside = Goes.Size2D(), Along = FVector::DotProduct(Movement->Velocity, Goes);
+	if (Aside < 1.5f * Purr::CapsuleOf(GetOwner()).X)
+	{
+		Movement->Velocity = Fall;
+		return;
+	}
+	if (Along < 0) Movement->Velocity = Flat * FMath::Max(0.2f - Match::DeltaTime(), 0.0f) + Fall;
+	const bool bBrakes = Aside < 0.5f * FMath::Abs(Goes.Z) && Along > 0.5f * Aside * Aside;
+	Movement->AddMovementInput(Goes.GetSafeNormal(), bBrakes ? -1.0f : 1.0f);
 }
 
 bool UPurrPathFollowing::Head(FVector Feet)
@@ -130,8 +159,9 @@ bool UPurrPathFollowing::Head(FVector Feet)
 	}
 	const FVector Own = Purr::CapsuleOf(GetOwner());
 	Way.WalksOver(AreaMask);
-	if (!Way.Heads(Feet, Own.Y * 2, Own.X)) return false;
+	if (!Way.Heads(Feet, Own.Y * 2, Own.X, Movement->IsMovingOnGround())) return false;
 	Next = Way.NextPoint();
+	if (Way.IsOnLink() && !Way.IsFound()) return true; // It's across before it knows where from there
 	bPartial = Way.Route.Status != EPathStatus::Complete || !IsWithin(Way.LastPoint(), Way.Goal(), Near, true); // The goal may be far off the ground
 	return !bPartial || bAllowPartialPath;
 }

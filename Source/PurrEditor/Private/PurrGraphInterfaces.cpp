@@ -66,7 +66,7 @@ FString FPurrGraphWriter::NameOfFace(const UClass* Face, const TCHAR* First)
 }
 
 // A Blueprint's one output is what its function returns, and with more each is a reference it sets. C++'s own says which
-bool FPurrGraphWriter::Signature(const UFunction* Of, FString& Gives, TArray<FString>& Takes, FString* Why)
+bool FPurrGraphWriter::Signature(const UFunction* Of, FString& Gives, TArray<FString>& Takes, FString* Why, FString* Empty)
 {
 	Gives = TEXT("void");
 	int32 Outs = 0;
@@ -90,8 +90,12 @@ bool FPurrGraphWriter::Signature(const UFunction* Of, FString& Gives, TArray<FSt
 		if (It->HasAnyPropertyFlags(CPF_ReturnParm) || (IsGiven(**It) && Outs == 1 && !Of->HasAnyFunctionFlags(FUNC_Native)))
 		{
 			Gives = Type;
+			if (Empty)
+			{
+				*Empty = Nothing(Is);
+			}
 		}
-		else if (IsGiven(**It))
+		else if (IsGiven(**It) || ByReference(Of, It->GetFName()))
 		{
 			Takes.Add(Type + TEXT("& ") + Name);
 		}
@@ -149,7 +153,7 @@ TArray<FString> FPurrGraphWriter::Handed(const UK2Node_CallFunction* Node, const
 		const UEdGraphPin* Pin = Node->FindPin(It->GetFName());
 		if (!It->HasAnyPropertyFlags(CPF_ReturnParm) && Pin && Pin != Given(Node))
 		{
-			All.Add(Pin->Direction == EGPD_Output ? Keep(Pin) : In(Pin));
+			All.Add(Pin->Direction == EGPD_Output ? Keep(Pin) : ByReference(Function, It->GetFName()) ? Place(Pin) : In(Pin));
 		}
 	}
 	return All;

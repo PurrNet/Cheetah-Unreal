@@ -46,6 +46,8 @@ public:
 
 	/** The place of a line of a file purr names. Not known for one the build or the plugin made. */
 	static FPurrPlace At(const FString& File, int32 Line, int32 Column);
+	/** Logs an error the game's code met there: by its node, in the Blueprint too, or by its file and line. */
+	static void Say(const FString& Text, const FString& File, int32 Line);
 
 	/** Each line of the text. */
 	TArray<TArray<FPurrSpan>> Lines;

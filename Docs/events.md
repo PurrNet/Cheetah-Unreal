@@ -55,7 +55,8 @@ public:
 ```
 
 - **An event** carries what a field holds: numbers, bools, enums, vectors, text, a reference to an entity.
-- **Sent to an entity**, it is heard by the handlers of that entity's scripts.
+- **Sent to an entity**, it is heard by the handlers of that entity's scripts. One that is destroyed no longer hears what is
+  sent to it after that: when an entity tells itself of its end, send the event first and destroy it on the next line.
 - **Heard at the end of the tick**, after every per-tick method ran, on every machine alike. What a handler changes is
   the match's, rolled back and checked as any field.
 
@@ -116,6 +117,7 @@ leaving, bodies touching.
 | `ON(PlayerJoined)`, `ON(PlayerLeft)` | A player (`FPlayerID Player`) joined or left. A join's method may take a second parameter, `bool bRejoined`: whether they [were here before](#a-player-who-comes-back) |
 | `ON(Touched)`, `ON(Parted)`, `ON(Hit)` | Bodies start touching, stop, meet fast (see [Physics](physics.md)) |
 | `ON(MoveCompleted)` | The Actor's [Purr Path Following](navigation.md#an-agent) ended a move: it arrived, was blocked or was stopped |
+| `ON(SmartLinkReached)` | The Actor's path goes over a smart link, and it's where that begins: [your code takes it across](navigation.md#jumps-and-ladders) |
 
 Unreal's own `BeginPlay`, `EndPlay` and `Tick` stay Unreal's, on this machine. So are `NotifyHit` and
 `OnComponentBeginOverlap`, which come of Unreal's own physics: the match's bodies are heard by `ON(Hit)` and `ON(Touched)`.

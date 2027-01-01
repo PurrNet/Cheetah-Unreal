@@ -50,7 +50,7 @@ const TCHAR* Purr::LibraryForm(FName Function)
 		{ "Vector_DistanceSquared", TEXT("FVector::DistSquared({0}, {1})") }, { "Distance2D", TEXT("FVector2D::Distance({0}, {1})") },
 		{ "VSize", TEXT("({0}).Size()") }, { "VSizeSquared", TEXT("({0}).SizeSquared()") }, { "VSizeXY", TEXT("({0}).Size2D()") },
 		{ "VSize2D", TEXT("({0}).Size()") }, { "VSize2DSquared", TEXT("({0}).SizeSquared()") },
-		{ "Normal", TEXT("({0}).GetSafeNormal()") }, { "NormalSafe2D", TEXT("({0}).GetSafeNormal()") }, { "Vector_Normal2D", TEXT("({0}).GetSafeNormal2D()") },
+		{ "Normal", TEXT("({0}).GetSafeNormal({1})") }, { "NormalSafe2D", TEXT("({0}).GetSafeNormal({1})") }, { "Vector_Normal2D", TEXT("({0}).GetSafeNormal2D({1})") },
 		{ "GetDirectionUnitVector", TEXT("({1} - {0}).GetSafeNormal()") }, { "Vector_IsZero", TEXT("({0}).IsZero()") },
 		{ "GreaterGreater_VectorRotator", TEXT("({1}).Quaternion().RotateVector({0})") }, { "LessLess_VectorRotator", TEXT("({1}).Quaternion().Inverse().RotateVector({0})") },
 		{ "GetForwardVector", TEXT("({0}).Vector()") }, { "Conv_RotatorToVector", TEXT("({0}).Vector()") },
@@ -92,11 +92,11 @@ const TCHAR* Purr::LibraryForm(FName Function)
 		{ "EqualEqual_Vector2DVector2D", TEXT("({0}).Equals({1}, {2})") }, { "NotEqual_Vector2DVector2D", TEXT("!({0}).Equals({1}, {2})") }, { "Set2D", TEXT("{0} = FVector2D({1}, {2})") },
 		{ "ClampAxes2D", TEXT("({0}).ClampAxes({1}, {2})") }, { "CrossProduct2D", TEXT("FVector2D::CrossProduct({0}, {1})") }, { "DistanceSquared2D", TEXT("FVector2D::DistSquared({0}, {1})") }, { "GetAbs2D", TEXT("({0}).GetAbs()") },
 		{ "GetAbsMax2D", TEXT("({0}).GetAbsMax()") }, { "GetMax2D", TEXT("({0}).GetMax()") }, { "GetMin2D", TEXT("({0}).GetMin()") }, { "GetRotated2D", TEXT("({0}).GetRotated({1})") },
-		{ "IsNearlyZero2D", TEXT("({0}).IsNearlyZero({1})") }, { "IsZero2D", TEXT("({0}).IsZero()") }, { "Normal2D", TEXT("({0}).GetSafeNormal()") }, { "Normalize2D", TEXT("{0} = ({0}).GetSafeNormal()") },
+		{ "IsNearlyZero2D", TEXT("({0}).IsNearlyZero({1})") }, { "IsZero2D", TEXT("({0}).IsZero()") }, { "Normal2D", TEXT("({0}).GetSafeNormal()") }, { "Normalize2D", TEXT("{0} = ({0}).GetSafeNormal({1})") },
 		{ "Spherical2DToUnitCartesian", TEXT("({0}).SphericalToUnitCartesian()") }, { "ToRounded2D", TEXT("({0}).RoundToVector()") }, { "ToSign2D", TEXT("({0}).GetSignVector()") }, { "Vector_Assign", TEXT("{0} = {1}") },
 		{ "Vector_Set", TEXT("{0} = FVector({1}, {2}, {3})") }, { "Vector_SlerpVectorToDirection", TEXT("FVector::SlerpVectorToDirection({0}, {1}, {2})") }, { "Vector_SlerpNormals", TEXT("FVector::SlerpNormals({0}, {1}, {2})") },
 		{ "Add_VectorInt", TEXT("({0} + FVector({1}))") }, { "Subtract_VectorInt", TEXT("({0} - FVector({1}))") }, { "Vector_IsUniform", TEXT("({0}).IsUniform({1})") }, { "Vector_IsUnit", TEXT("({0}).IsUnit({1})") },
-		{ "Vector_IsNormal", TEXT("({0}).IsNormalized()") }, { "Vector_NormalUnsafe", TEXT("({0}).GetUnsafeNormal()") }, { "Vector_Normalize", TEXT("{0} = ({0}).GetSafeNormal()") }, { "Vector_Reciprocal", TEXT("({0}).Reciprocal()") },
+		{ "Vector_IsNormal", TEXT("({0}).IsNormalized()") }, { "Vector_NormalUnsafe", TEXT("({0}).GetUnsafeNormal()") }, { "Vector_Normalize", TEXT("({0}).Normalize({1})") }, { "Vector_Reciprocal", TEXT("({0}).Reciprocal()") },
 		{ "GetReflectionVector", TEXT("FMath::GetReflectionVector({0}, {1})") }, { "MirrorVectorByNormal", TEXT("FMath::GetReflectionVector({0}, {1})") }, { "Vector_SnappedToGrid", TEXT("({0}).GridSnap({1})") },
 		{ "Vector_BoundedToCube", TEXT("({0}).BoundToCube({1})") }, { "Vector_AddBounded", TEXT("{0} = ({0} + {1}).BoundToCube({2})") }, { "Vector_BoundedToBox", TEXT("({0}).BoundToBox({1}, {2})") },
 		{ "Vector_ProjectOnToNormal", TEXT("({0}).ProjectOnToNormal({1})") }, { "FindClosestPointOnSegment", TEXT("FMath::ClosestPointOnSegment({0}, {1}, {2})") },
@@ -117,7 +117,7 @@ const TCHAR* Purr::LibraryForm(FName Function)
 		{ "Quat_AngularDistance", TEXT("({0}).AngularDistance({1})") }, { "Quat_EnforceShortestArcWith", TEXT("{0} = ({0}).GetShortestArcWith({1})") }, { "Quat_GetShortestArcWith", TEXT("({0}).GetShortestArcWith({1})") },
 		{ "Quat_Euler", TEXT("({0}).Euler()") }, { "Quat_Exp", TEXT("({0}).Exp()") }, { "Quat_Log", TEXT("({0}).Log()") }, { "Quat_GetAngle", TEXT("({0}).GetAngle()") }, { "Quat_GetAxisX", TEXT("({0}).GetAxisX()") },
 		{ "Quat_GetAxisY", TEXT("({0}).GetAxisY()") }, { "Quat_GetAxisZ", TEXT("({0}).GetAxisZ()") }, { "Quat_VectorForward", TEXT("({0}).GetAxisX()") }, { "Quat_VectorRight", TEXT("({0}).GetAxisY()") },
-		{ "Quat_VectorUp", TEXT("({0}).GetAxisZ()") }, { "Quat_Normalize", TEXT("{0} = ({0}).GetNormalized()") }, { "Quat_Normalized", TEXT("({0}).GetNormalized()") }, { "Quat_GetRotationAxis", TEXT("({0}).GetRotationAxis()") },
+		{ "Quat_VectorUp", TEXT("({0}).GetAxisZ()") }, { "Quat_Normalize", TEXT("({0}).Normalize({1})") }, { "Quat_Normalized", TEXT("({0}).GetNormalized({1})") }, { "Quat_GetRotationAxis", TEXT("({0}).GetRotationAxis()") },
 		{ "Quat_Inversed", TEXT("({0}).Inverse()") }, { "Quat_SetComponents", TEXT("{0} = FQuat({1}, {2}, {3}, {4})") }, { "Quat_SetFromEuler", TEXT("{0} = FQuat::MakeFromEuler({1})") },
 		{ "Quat_MakeFromEuler", TEXT("FQuat::MakeFromEuler({0})") }, { "Quat_Rotator", TEXT("({0}).Rotator()") }, { "Quat_ToRotationVector", TEXT("FVector::RadiansToDegrees(({0}).ToRotationVector())") },
 		{ "Quat_MakeFromRotationVector", TEXT("FQuat::MakeFromRotationVector(FVector::DegreesToRadians({0}))") }, { "Quat_Size", TEXT("({0}).Size()") }, { "Quat_SizeSquared", TEXT("({0}).SizeSquared()") },
@@ -242,7 +242,9 @@ const TCHAR* Purr::LibraryForm(FName Function)
 		{ "MatchMeshRecalculateTangents", TEXT("{0}.RecalculateTangents()") }, { "MatchMeshClear", TEXT("{0}.Clear()") }, { "MatchMeshTriangleCount", TEXT("{0}.TriangleCount()") },
 		{ "MatchMeshIsValid", TEXT("{0}.IsValid()") }, { "MatchMeshGetBounds", TEXT("{0}.GetBounds()") }, { "MatchNavMeshFromMesh", TEXT("FMatchNavMesh::FromMesh({0})") },
 		{ "MatchNavMeshTriangleCount", TEXT("{0}.TriangleCount()") }, { "MatchNavigationAreaMask", TEXT("FMatchNavigation::MaskOf({0})") },
-		{ "MatchNavigationSetGround", TEXT("FMatchNavigation::SetGround({0}, {1})") },
+		{ "MatchNavigationSetGround", TEXT("FMatchNavigation::SetGround({0}, {1}, {2})") },
+		{ "MatchNavigationSetObstacle", TEXT("FMatchNavigation::SetObstacle({0}, {1})") }, { "MatchNavigationRemoveObstacle", TEXT("FMatchNavigation::RemoveObstacle({0})") },
+		{ "MatchNavigationSetLinks", TEXT("FMatchNavigation::SetLinks({0}, {1})") },
 		{ "MatchSetChunkSize", TEXT("Chunks::SetSize({0})") }, { "MatchChunkSize", TEXT("Chunks::Size()") }, { "MatchSetChunkLinger", TEXT("Chunks::SetLinger({0})") },
 		{ "MatchChunkLinger", TEXT("Chunks::Linger()") }, { "MatchChunkAt", TEXT("Chunks::ChunkAt({0})") }, { "MatchAttachToChunk", TEXT("Chunks::Attach({0}, {1})") },
 		{ "MatchChunkCenter", TEXT("{0}.Center()") }, { "MatchChunkKey", TEXT("{0}.Key()") },
@@ -325,6 +327,13 @@ const TCHAR* Purr::OperatorOf(const FString& Function)
 	}
 	const TCHAR* const* Found = Signs.Find(Sign);
 	return Found ? *Found : nullptr;
+}
+
+const TCHAR* Purr::RollsArray(FName Function)
+{
+	const FString Name = Function.ToString();
+	return Name.StartsWith(TEXT("Array_Random")) || Name == TEXT("Array_ShuffleFromStream")
+		? TEXT("Each machine would roll its own. Use Match Random Integer from 0 to the array's Last Index, and Get with it. Shuffle works, and rolls the match's.") : nullptr;
 }
 
 FString Purr::Quoted(const FString& Said)

@@ -107,6 +107,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "0", UIMax = "20000", Units = "cm", EditCondition = "Prediction == EPurrPrediction::Rollback"))
 	float PredictionRange = 0;
 
+	/** Players hear each other's inputs a little before the tick they're for, as they reach the host or the relay. Clients then guess less and other players look more up to date. Turn it off in a game where a changed client that sees an input a moment early would be unfair. */
+	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (EditCondition = "Prediction == EPurrPrediction::Rollback"))
+	bool bEarlyInputs = true;
+
 	/** How softly Actors move to their right place after a wrong prediction. 1 adapts to the player's ping, 2 takes twice as long, 0 jumps at once. Changes only what this machine shows. UPurrMatch::SetCorrectionSmoothing changes it while playing. */
 	UPROPERTY(Config, EditAnywhere, Category = "Match", meta = (ClampMin = "0", UIMin = "0", UIMax = "4"))
 	float CorrectionSmoothing = 1;
@@ -147,6 +151,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Testing", meta = (EditCondition = "HostingMode == EPurrHostingMode::DedicatedServer"))
 	FString ServerAddress = TEXT("127.0.0.1");
 
+	/** The port that server listens on. */
 	UPROPERTY(Config, EditAnywhere, Category = "Testing", meta = (ClampMin = "1", ClampMax = "65535", EditCondition = "HostingMode == EPurrHostingMode::DedicatedServer"))
 	int32 ServerPort = 7777;
 
@@ -156,4 +161,8 @@ public:
 	 */
 	UPROPERTY(Config, EditAnywhere, Category = "Debug")
 	bool bDesyncCheck = false;
+
+	/** Sends PurrNet anonymous usage data, such as Cheetah's version and how many players a match has. Never names, room codes or anything a player types. Packaged games send it too. */
+	UPROPERTY(Config, EditAnywhere, Category = "Privacy")
+	bool bSendTelemetry = true;
 };

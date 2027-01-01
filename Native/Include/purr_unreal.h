@@ -13,9 +13,9 @@ extern "C" {
 
 // The table below as it's written by hand: one more whenever that changes. What tools/embed_api.mjs writes of it changes
 // with the embed's own number, so the whole's version has both
-#define PURR_UNREAL_TABLE 30u
+#define PURR_UNREAL_TABLE 33u
 // <embed_api version>
-#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 70u)
+#define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 73u)
 // </embed_api>
 
 typedef struct purr_unreal_match purr_unreal_match;
@@ -41,6 +41,7 @@ typedef struct purr_unreal_status {
     uint8_t start_held;
     uint16_t match; // The match this machine is in or last was, counted: another once one is started, joined or taken over
     char room[256];    // "" for none
+    char region[64];   // Where its Consensus room is, "" for none
     char message[256]; // Why the last match ended, where something was said
     uint32_t delay_ticks;                       // Ticks this machine's input waits before it's used
     uint32_t sent_rate, received_rate, again_rate; // Bytes, bytes and ticks run again a second, of this match
@@ -58,7 +59,9 @@ typedef struct purr_unreal_entity {
 
 // How the Output Log shows a line: purr/embed.h's purr_embed_weight. A quiet one isn't shown there
 typedef enum purr_unreal_weight { PURR_UNREAL_LINE, PURR_UNREAL_WARNING, PURR_UNREAL_ERROR, PURR_UNREAL_QUIET } purr_unreal_weight;
-typedef void (*purr_unreal_said)(void *user, purr_unreal_weight weight, const char *text, uint32_t size);
+// `file` and `line`: where in the game's code an error of its was met, the C++ or what a Blueprint's was written as. "" and 0 for
+// any other line, and in a game with its names stripped
+typedef void (*purr_unreal_said)(void *user, purr_unreal_weight weight, const char *text, uint32_t size, const char *file, uint32_t line);
 
 // What the player's devices said this frame, in the engine's terms. Positions are pixels of the screen `frame` is told
 // of, from its top left, y down
@@ -236,6 +239,10 @@ typedef enum purr_unreal_ready {
     PURR_UNREAL_UNREADABLE, // What the match shows can't be read (last_error says why)
 } purr_unreal_ready;
 
+// purr/session.h's PURR_PACKET_TYPES and PURR_PACKET_BYTES: the types a machine hears and the bytes of a packet at most
+#define PURR_UNREAL_PACKET_TYPES 32u
+#define PURR_UNREAL_PACKET_BYTES 512u
+
 typedef struct purr_unreal_api {
     uint32_t version; // PURR_UNREAL_VERSION
 
@@ -367,8 +374,10 @@ typedef struct purr_unreal_api {
     // those. NULL or false where it can't be. `out` has why, or what was saved or loaded and what of it was dropped
     const uint8_t *(*checkpoint_save)(purr_unreal_match *match, uint32_t *size, purr_unreal_checkpoint *out);
     bool (*checkpoint_load)(purr_unreal_match *match, const uint8_t *data, uint32_t size, purr_unreal_checkpoint *out);
-    // Changes a field of the match, on the machine that runs its server: its bytes, then its text or list
+    // Changes a field of the match, on the machine that runs its server or for everyone in its Consensus room: its bytes,
+    // then its text or list. `fixed` says why it can't now, "" where it can, until the next call
     bool (*change)(purr_unreal_match *match, uint32_t type, uint32_t offset, uint64_t birth, uint64_t lineage, const void *value, uint32_t size);
+    const char *(*fixed)(const purr_unreal_match *match);
 
     // Where the match's time went in the last `seconds`, or since profile_clear for 0: what the editor's Profiler window
     // shows. The bytes are laid out as purr_embed_profile_window says, hold until the next call, and are NULL while
@@ -390,6 +399,14 @@ typedef struct purr_unreal_api {
     // why it couldn't be, which the game hears
     bool (*consensus_unregistered)(purr_unreal_match *match, uint8_t simulation[32], uint32_t *players);
     void (*consensus_registered)(purr_unreal_match *match, const char *why);
+
+    // Packets between players' machines, outside the match, as purr/embed.h has each ("Packets"): a type's number by its name
+    // and its fields, 0 where it can't have one, and the types this machine hears. `players`: `count` of them, NULL for everyone
+    // else. What came holds until the next call, NULL for no more. `refused` says why one of these did nothing
+    uint32_t (*packet_type)(purr_unreal_match *match, const char *name, const char *shape);
+    bool (*hear_packets)(purr_unreal_match *match, const uint32_t *types, uint32_t count);
+    bool (*send_packet)(purr_unreal_match *match, uint32_t type, const uint32_t *players, uint32_t count, const void *data, uint32_t size);
+    const uint8_t *(*packet_next)(purr_unreal_match *match, uint32_t *sender, uint32_t *type, uint32_t *size);
 
     // Edits shared with everyone in a match an editor plays, between the match and `purr edits`:
     // the next line it has for it, NULL for none, until the next call, and one of the tool's answers, false for a line

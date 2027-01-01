@@ -1,6 +1,7 @@
 #include "PurrAssets.h"
 
 #include "Curves/CurveBase.h"
+#include "NavAreas/NavArea_Null.h"
 #include "PurrCurves.h"
 #include "PurrNames.h"
 #include "UObject/Class.h"
@@ -9,6 +10,7 @@ TArray<FPurrAssets::FRows> FPurrAssets::All;
 TMap<const UClass*, int32> FPurrAssets::Types;
 TMap<FSoftObjectPath, int32> FPurrAssets::Numbers;
 TMap<FString, int32> FPurrAssets::Drawings;
+TMap<FSoftObjectPath, int32> FPurrAssets::Areas;
 
 void FPurrAssets::Learn(TConstArrayView<FString> Lines)
 {
@@ -16,9 +18,15 @@ void FPurrAssets::Learn(TConstArrayView<FString> Lines)
 	Types.Reset();
 	Numbers.Reset();
 	Drawings.Reset();
+	Areas.Reset();
 	for (const FString& Line : Lines) // row <class> <path>, or =<a curve drawn>, in the match's order
 	{
 		TArray<FString> Words;
+		if (Line.StartsWith(TEXT("navnumber\t")) && Line.ParseIntoArray(Words, TEXT("\t")) == 3)
+		{
+			Areas.Add(FSoftObjectPath(Words[2]), FCString::Atoi(*Words[1]));
+			continue;
+		}
 		if (!Line.StartsWith(TEXT("row\t")) || Line.ParseIntoArray(Words, TEXT("\t")) != 3)
 		{
 			continue;
@@ -115,6 +123,14 @@ bool FPurrAssets::Number(const UObject* Asset, int32& Out)
 	}
 	Out = Its ? *Its : 0;
 	return !Asset || Its;
+}
+
+bool FPurrAssets::Area(const UClass* Class, int32& Out)
+{
+	const bool bNull = Class == UNavArea_Null::StaticClass(); // Which nobody walks, and has no number of its own
+	const int32* Its = Class && !bNull ? Areas.Find(FSoftObjectPath(Class)) : nullptr;
+	Out = bNull ? -1 : Its ? *Its : 0;
+	return !Class || bNull || Its;
 }
 
 bool FPurrAssets::Number(const UScriptStruct& Struct, const void* Value, int32& Out)

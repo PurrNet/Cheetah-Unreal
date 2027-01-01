@@ -38,13 +38,81 @@ In Blueprint the library's structs and enums are types like any other, and each 
 fields and functions keep the names the library gives them.
 
 Call these helpers from simulation code. Views can read the results. For a library that travels between
-engines, use named namespaces, structs with plain fields, enums and free functions taking values.
+engines, use named namespaces, structs with plain fields, enums, components, events, commands and free functions
+taking values.
 Fields and parameters can be numbers, booleans, text, vectors, quaternions, players, your own structs and enums, and
 lists and maps of those. A parameter can have a default, which a call may leave out. A namespace can be in another,
 as `Combat.Rules`. Give functions unique names even after casing changes. Keep the library independent of the host
 game so its declarations can be generated before the game compiles.
 
-If a library has something your language can't use, the error names it and says what to change.
+Only what's in a namespace is shared, apart from components, which all are.
+If your language can't use something in a library, the rest still works.
+The line that uses it gets an error that says why and what to change.
+
+## Give an Actor a component
+
+A library's component can go on any simulated Actor, in its Blueprint or in the level. Press **Add** and pick the component.
+`Player` in the namespace `Duel` is listed as **Duel Player**. Its fields are in Details, starting at the library's defaults.
+
+In C++, use it like a simulated component of your own:
+
+```cpp
+#include "Duel.purr.h"
+
+UCLASS()
+class ADuelist : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	ADuelist() { Player = CreateDefaultSubobject<UDuelPlayer>(TEXT("Player")); }
+
+	UPROPERTY(VisibleAnywhere) UDuelPlayer* Player;
+
+	SIMULATE() void Rest()
+	{
+		if (Player->health < 100) Duel::Heal(Player, 1);
+	}
+};
+```
+
+Simulated code can also look for every one with `Match::FindAll<UDuelPlayer>()`. A function that takes a `mut` component changes
+the Actor's values in place.
+
+Your class can derive from `UDuelPlayer` to add to it.
+
+A component in no namespace, such as `Spin`, is `USpin` in a header of its own, `Spin.purr.h`. If Unreal already has a class with
+the same name, yours gets `Purr` in front: `Player` is `UPurrPlayer`.
+
+## Hear events and send commands
+
+A library's events and commands work like your own. Suppose `Duel` has the component `Player`, a `Hit` event that's sent to
+a player, a `RoundOver` event for the whole match, and a `Heal` command for the player's owner:
+
+```cpp
+#include "Duel.purr.h"
+
+UCLASS()
+class ADuelist : public ASimulatedActor
+{
+	GENERATED_BODY()
+
+public:
+	ADuelist() { Player = CreateDefaultSubobject<UDuelPlayer>(TEXT("Player")); }
+
+	UPROPERTY(VisibleAnywhere) UDuelPlayer* Player;
+
+	ON(DuelHit, Local) UFUNCTION() void Flash(const FDuelHit& Hit) {}                          // what is sent to this Actor
+	ON(DuelRoundOver, Local, Verified) UFUNCTION() void ShowBanner(const FDuelRoundOver& Round) {} // the whole match's
+
+	UFUNCTION() void OnHealClicked() { Player->SendCommand<&UDuelPlayer::Heal>(20); }           // asks the match
+};
+```
+
+In a Blueprint, the events are **On Duel Hit** and **On Duel Round Over**, and **Heal** is a node of the component.
+
+A command that runs on a component is a method of it, and any other is a function of its namespace. Simulated code can send
+the events too. See [Commands and ownership](commands.md) and [Events](events.md).
 
 ## Get completions and errors
 

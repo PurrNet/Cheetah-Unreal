@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Navigation/NavLinkProxy.h"
 #include "PurrCharacterMovement.h"
 #include "PurrPathFollowing.generated.h"
 
@@ -28,6 +29,7 @@ enum class EMoveRequestResult : uint8
 	RequestSuccessful
 };
 
+/** What a Purr Path Following is doing. */
 UENUM(BlueprintType)
 enum class EMoveStatus : uint8 { Idle, Paused, Moving };
 
@@ -37,14 +39,42 @@ struct FMoveCompleted : public FMatchEvent
 {
 	GENERATED_BODY()
 
+	/** How the move ended. */
 	UPROPERTY(BlueprintReadOnly, Category = "Move Completed")
 	EMoveResult Result = EMoveResult::Success;
 };
 
 /**
+ * ON(SmartLinkReached): this Actor's path goes over a smart link, and it's where that begins. What it does there is this
+ * method's to say, as to be launched at the other end:
+ *
+ *     FVector Speed;
+ *     if (UGameplayStatics::SuggestProjectileVelocity_CustomArc(this, Speed, GetActorLocation(), Link.Destination))
+ *         Movement->Launch(Speed, true, true);
+ *
+ * It goes on along its path by itself once it's across. Where no method hears it, the Actor walks straight to the other end.
+ */
+USTRUCT(BlueprintType)
+struct FSmartLinkReached : public FMatchEvent
+{
+	GENERATED_BODY()
+
+	/** The level's Nav Link Proxy, or none where the smart link is a component of another Actor's. */
+	UPROPERTY(BlueprintReadOnly, Category = "Smart Link Reached")
+	TObjectPtr<ANavLinkProxy> Link;
+	/** Whose link it is: the Nav Link Proxy, or the Actor that has the component. */
+	UPROPERTY(BlueprintReadOnly, Category = "Smart Link Reached")
+	TObjectPtr<AActor> Actor;
+	/** Where this Actor's own location is once it stands at the other end. */
+	UPROPERTY(BlueprintReadOnly, Category = "Smart Link Reached")
+	FVector Destination = FVector(0, 0, 0);
+};
+
+/**
  * Finds the way for a simulated Actor and walks its Purr Character Movement along it, as an AI Controller does and by its
  * names, the same on every machine: Path->MoveToActor(Target, 150). It walks the ground that the level's Nav Mesh Bounds
- * Volumes have made in the editor, and what code gives an Actor with FMatchNavigation::SetGround.
+ * Volumes have made in the editor, and what code gives an Actor with FMatchNavigation::SetGround. From one part of that to
+ * another it goes over the level's Nav Link Proxies, its Nav Link components and the links that were made with the ground.
  *
  * The path is found as it's asked for, so the next line can read it. It can be asked each tick: to the goal it already goes
  * to it goes on, and ON(MoveCompleted) hears of it once.
@@ -104,9 +134,11 @@ public:
 	/** Stands still until ResumeMove, or a move to another goal. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Path Following")
 	void PauseMove();
+	/** Goes on with the move PauseMove held. */
 	UFUNCTION(BlueprintCallable, Category = "Cheetah|Path Following")
 	void ResumeMove();
 
+	/** Whether it's on its way, holds, or has nowhere to go. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Path Following")
 	EMoveStatus GetMoveStatus() const { return Status; }
 	/** Whether its path goes only part of the way to the goal. */
@@ -118,6 +150,9 @@ public:
 	/** The corner of its path it walks to now, on the ground, or (0, 0, 0) where it isn't moving. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Path Following")
 	FVector GetImmediateMoveDestination() const { return Status == EMoveStatus::Moving ? Next : FVector(0, 0, 0); }
+	/** Whether it's on a link now, on its way from where that begins to the other end. */
+	UFUNCTION(BlueprintPure, Category = "Cheetah|Path Following")
+	bool IsCurrentSegmentNavigationLink() const { return Status == EMoveStatus::Moving && Way.IsOnLink(); }
 	/** Its path, on the ground: what's left of it is from the one GetImmediateMoveDestination gives. Empty with nowhere to go. */
 	UFUNCTION(BlueprintPure, Category = "Cheetah|Path Following")
 	TArray<FVector> GetPathPoints() const { return Way.Points(Status != EMoveStatus::Idle && bFindsPath); }
@@ -129,6 +164,8 @@ protected:
 	EMoveRequestResult Request(AActor* To, FVector At, float Radius, bool bStopOnOverlap, bool bUsePathfinding);
 	/** Takes the path on from where it stands now: false where there's no way. */
 	bool Head(FVector Feet);
+	/** Steers it to where a link ends as it falls. */
+	void FallTo(FVector To, FVector Feet);
 	bool HasReached(FVector Feet) const;
 	/** Whether someone whose feet are there would be within the radius of a place. */
 	bool IsWithin(FVector Feet, FVector Of, float Radius, bool bGoal) const;

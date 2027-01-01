@@ -19,7 +19,8 @@ namespace
 	FPurrGround Field(const TArray<const FPurrGroundPart*>& Its, FIntPoint Min, FIntPoint Max)
 	{
 		const FPurrGroundPart& First = *Its[0];
-		const int32 Quads = First.Quads, Side = Quads + 1, Span = Quads * First.Step;
+		const int32 Quads = First.Quads, Side = Quads + 1;
+		const double Step = double(First.Span) / Quads; // No whole number of them where the collision is coarser
 		const int32 Columns = (Max.X - Min.X + 1) * Quads + 1, Rows = (Max.Y - Min.Y + 1) * Quads + 1;
 		const FVector Scale = First.Place.GetScale3D();
 		FPurrGround Out;
@@ -58,13 +59,13 @@ namespace
 		Put(Out.Data, uint32(Columns));
 		Put(Out.Data, uint32(Rows));
 		Put(Out.Data, uint32(Holes.Num()));
-		Put(Out.Data, float(First.Step * Scale.X));
+		Put(Out.Data, float(Step * Scale.X));
 		Put(Out.Data, 1.0f);
-		Put(Out.Data, float(First.Step * Scale.Y));
+		Put(Out.Data, float(Step * Scale.Y));
 		Out.Data.Append(reinterpret_cast<const uint8*>(Heights.GetData()), Heights.Num() * sizeof(float));
 		Out.Data.Append(Holes);
 		Out.Place = FTransform(First.Place.GetRotation() * FQuat(FVector(1, 0, 0), UE_HALF_PI),
-			First.Place.TransformPosition(FVector((Min.X - First.Cell.X) * Span, (Max.Y + 1 - First.Cell.Y) * Span, 0)));
+			First.Place.TransformPosition(FVector((Min.X - First.Cell.X) * First.Span, (Max.Y + 1 - First.Cell.Y) * First.Span, 0)));
 		return Out;
 	}
 }
@@ -84,13 +85,12 @@ bool FPurrGroundPart::Read(const ULandscapeHeightfieldCollisionComponent* Land, 
 	Out.Has = InHas;
 	Out.Place = Land->GetComponentTransform();
 	Out.Quads = Quads;
-	Out.Step = FMath::Max(1, FMath::RoundToInt(Land->CollisionScale));
-	const int32 Span = Quads * Out.Step;
+	const int32 Span = Out.Span = FMath::Max(1, FMath::RoundToInt(Land->CollisionScale * Quads));
 	const FIntPoint Base(Land->SectionBaseX, Land->SectionBaseY);
 	Out.Cell = FIntPoint(FMath::FloorToInt(double(Base.X) / Span), FMath::FloorToInt(double(Base.Y) / Span));
 	// Those of one Landscape, a streamed level's part of it too, that lie on one grid make one field
 	const FVector Start = Out.Place.TransformPosition(-FVector(Base.X, Base.Y, 0));
-	Out.Of = FString::Printf(TEXT("%s|%d|%d|%s|%s|%s|%s|%s"), *Proxy->GetLandscapeGuid().ToString(), Quads, Out.Step, *(Base - Out.Cell * Span).ToString(),
+	Out.Of = FString::Printf(TEXT("%s|%d|%d|%s|%s|%s|%s|%s"), *Proxy->GetLandscapeGuid().ToString(), Quads, Span, *(Base - Out.Cell * Span).ToString(),
 		*FIntVector(FMath::RoundToInt(Start.X), FMath::RoundToInt(Start.Y), FMath::RoundToInt(Start.Z)).ToString(),
 		*Out.Place.GetRotation().Rotator().ToCompactString(), *Out.Place.GetScale3D().ToCompactString(), *Out.Has);
 	Out.Heights.Append(static_cast<const uint16*>(Locked->CollisionHeightData.LockReadOnly()), Side * Side);

@@ -24,6 +24,7 @@ struct FPurrHint
 		FString Why;
 	};
 	bool bSimulated = false; // It's an Actor of the match, and not scenery
+	bool bLinks = false;     // ...or a Nav Link Proxy, or another with links
 	TArray<FRow> Rows;
 
 	bool Misses() const { return Rows.ContainsByPredicate([](const FRow& Row) { return Row.Is == EPurrHint::NotTaken; }); }

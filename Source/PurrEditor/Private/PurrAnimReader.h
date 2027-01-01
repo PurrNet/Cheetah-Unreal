@@ -46,12 +46,19 @@ private:
 		int32 Group = INDEX_NONE; // Its sync group
 		FPurrAnimGraph::ELeads Leads = FPurrAnimGraph::ELeads::ByWeight;
 		bool bJoinsLate = false;
+		FPurrAnimGraph::EWay Way = FPurrAnimGraph::EWay::Straight; // ...to an evaluator's time
+		double StartsFrom = -1;
+		bool bWaits = false; // ...and where that time was as it was left, once it was
 	};
-	struct FRound // The sync markers sequences are matched by, in a loop's order, and where they are in the one that keeps time
+	// The sync markers sequences are matched by, in a loop's order, and how far through the round each is. A round is as many
+	// Turns of the loop with the most markers as it takes until all of them are at their first again together
+	struct FRound
 	{
 		TArray<FName> Names;
 		TArray<double> At;
+		int32 Turns = 1;
 		bool bLoop = true;
+		bool operator==(const FRound& Other) const { return Names == Other.Names && At == Other.At && bLoop == Other.bLoop; }
 	};
 	struct FGroup
 	{
@@ -88,6 +95,7 @@ private:
 	FClauses Holds(FValue A, FValue B, FPurrAnimGraph::EMode Mode, const UEdGraphNode* At);
 	FClauses RuleIn(const UEdGraph* Graph);
 	FClauses And(const FClauses& A, const FClauses& B, const UEdGraphNode* At);
+	bool Unasked(const UAnimStateNodeBase* State) const;
 	FValue Measured(const UEdGraphNode* Getter);
 	int32 Ease(EAlphaBlendOption By, const UCurveFloat* Custom);
 
@@ -141,6 +149,7 @@ private:
 	void Hear(const FPurrAnimGraph::FPlace& Place, const FAnimNotifyEvent& Event, bool bEntered, const UEdGraphNode* Node);
 	void Unsent(const FAnimNotifyEvent& Event, const UEdGraphNode* Node);
 	void SayPassed();
+	void SayIgnored();
 
 	const UAnimBlueprint* Blueprint; // Whose variables they are
 	const UAnimBlueprint* Drawn = nullptr; // ...and whose graphs, it or a parent of it
@@ -157,7 +166,9 @@ private:
 	const UAnimStateNodeBase* Asking = nullptr; // Whose way out is read
 	const UAnimStateTransitionNode* Way = nullptr;
 	TArray<FGroup> Groups;
+	TArray<FRound> Rounds; // Those the match has sequences of
 	TArray<const UAnimGraphNode_Base*> Passed; // What the match plays the pose past
+	TArray<const UEdGraphNode*> Met; // All it read: nodes, the results of states and ways between them
 	TSet<const UObject*> Said;
 	TArray<const UObject*> Reading; // Against a pose that's cached in itself
 };

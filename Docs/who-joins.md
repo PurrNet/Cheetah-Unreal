@@ -92,6 +92,9 @@ the eligible slot whose player has been away longest. There is no minimum hold t
 room, if player 3 leaves and a fourth account joins, that account can become player 3 immediately.
 The old cookie no longer identifies that slot.
 
+A [Consensus room](consensus.md) does the same, but keeps the slot of a player whose connection was lost for two minutes.
+Whoever comes back after somebody else got their slot joins as someone new, with another number.
+
 - On leave, release the player's reservations and remove private inventory and permissions attached to
   the player number. The fourth account's join has `bRejoined`, the second parameter of an `ON(PlayerJoined)` method, false, so create a fresh player record
   there ([A player who comes back](events.md#a-player-who-comes-back)). Keep shared progress, like the ferry's

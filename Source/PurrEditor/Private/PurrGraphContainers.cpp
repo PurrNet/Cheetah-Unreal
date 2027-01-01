@@ -11,6 +11,7 @@
 #include "Kismet/BlueprintMapLibrary.h"
 #include "Kismet/BlueprintSetLibrary.h"
 #include "Kismet/KismetMathLibrary.h"
+#include "PurrGraphForms.h"
 #include "PurrNames.h"
 #include "Simulated.h"
 
@@ -56,12 +57,10 @@ const UEdGraphPin* FPurrGraphWriter::RunEach(const UEdGraphNode* Node)
 		return nullptr;
 	}
 	const FString One = FString::Printf(TEXT("Item%d"), ++Made), Key = FString::Printf(TEXT("Key%d"), Made), Is = Looped(Over);
-	Kept.Add(Map ? Map->GetValuePin() : Set->GetValuePin(), One);
-	Methods[Current].Own.Add(One);
+	KeepRound(Map ? Map->GetValuePin() : Set->GetValuePin(), One, false); // After the last there's none, in Unreal either
 	if (Map)
 	{
-		Kept.Add(Map->GetKeyPin(), Key);
-		Methods[Current].Own.Add(Key);
+		KeepRound(Map->GetKeyPin(), Key, false);
 	}
 	Put(Node, TEXT("for (const auto& ") + (Map ? TEXT("[") + Key + TEXT(", ") + One + TEXT("]") : One) + TEXT(" : ") + Is + TEXT(")"));
 	if (Break && Break->LinkedTo.Num())
@@ -69,7 +68,7 @@ const UEdGraphPin* FPurrGraphWriter::RunEach(const UEdGraphNode* Node)
 		Breaks.Add(Node, TEXT("Stop") + One.Mid(4));
 	}
 	RunBody(Node, Map ? Map->GetForEachPin() : Set->GetForEachPin(), FString());
-	return Next(Map ? Map->GetCompletedPin() : Set->GetCompletedPin());
+	return Follow(Map ? Map->GetCompletedPin() : Set->GetCompletedPin());
 }
 
 // ForEach of an enum's entries, in their order, but the one after the last that Unreal adds
@@ -107,7 +106,10 @@ const UEdGraphPin* FPurrGraphWriter::RunEntries(const UK2Node_ForEachElementInEn
 		Item = All.Last();
 		for (int32 i = All.Num() - 1; i-- > 0;) Item = FString::Printf(TEXT("%s == %d ? %s : %s"), *Count, i, *All[i], *Item);
 	}
-	FString First = FString::Printf(TEXT("const %s %s = %s;"), *Type, *One, *Item);
+	const UEdGraphPin* Body = Node->FindPin(UK2Node_ForEachElementInEnum::InsideLoopPinName);
+	const bool bAfter = ReadAfter(Body, { Is });
+	KeepRound(Is, One, bAfter);
+	FString First = FString::Printf(TEXT("%s%s = %s;"), bAfter ? TEXT("") : *FString::Printf(TEXT("const %s "), *Type), *One, *Item);
 	if (bAsks && Hidden.Num())
 	{
 		const int32 Ahead = Lines.Num();
@@ -117,12 +119,23 @@ const UEdGraphPin* FPurrGraphWriter::RunEntries(const UK2Node_ForEachElementInEn
 			Fail(Node, EachTime);
 		}
 	}
-	Kept.Add(Is, One);
-	Methods[Current].Own.Append({ One, Count });
+	Methods[Current].Own.Add(Count);
 	Put(Node, FString::Printf(TEXT("for (int32 %s = 0; %s < %d; %s++)"), *Count, *Count, All.Num(), *Count));
-	RunBody(Node, Node->FindPin(UK2Node_ForEachElementInEnum::InsideLoopPinName), First);
-	return Next(Node->FindPin(S::PN_Then));
+	RunBody(Node, Body, First);
+	if (bAfter && bSkips && Enum->NumEnums() > 1) // The last one it came to, though it skipped it
+	{
+		Put(Node, One + TEXT(" = ") + FPurrGraphWriter::Entry(Type, Enum->GetNameStringByIndex(Enum->NumEnums() - 2)) + TEXT(";"));
+	}
+	return Follow(Node->FindPin(S::PN_Then));
 }
+
+// Length, Contains and the others that change nothing have no Exec pins here, though a graph can show them. Not each one that
+// does is in the match: Random Array Item isn't
+static bool OnlyReads(const UK2Node_CallFunction* Node)
+{
+	return Purr::LibraryForm(Node->GetTargetFunction()->GetFName()) != nullptr;
+}
+static const TCHAR* const HidePins = TEXT("It only reads, and a simulated graph has it with no Exec pins. Right-click it and choose Hide Exec pins.");
 
 // The nodes that run. Those that only say something are forms (PurrGraphForms.cpp)
 void FPurrGraphWriter::RunArray(const UK2Node_CallFunction* Node)
@@ -242,7 +255,7 @@ void FPurrGraphWriter::RunArray(const UK2Node_CallFunction* Node)
 	}
 	else
 	{
-		Fail(Node, TEXT("A simulated graph can't do this to an array yet. It has Add, Add Unique, Insert, Append Array, Remove Index, Remove Item, Clear, Resize, Swap, Reverse, Shuffle, Sort, Filter Array, Set Array Elem, Length, Contains, Find Item, Get, Is Valid Index, Is Empty and Last Index."));
+		Fail(Node, OnlyReads(Node) ? HidePins : Purr::RollsArray(Name) ? Purr::RollsArray(Name) : TEXT("A simulated graph can't do this to an array yet. It has Add, Add Unique, Insert, Append Array, Remove Index, Remove Item, Clear, Resize, Swap, Reverse, Shuffle, Sort, Filter Array, Set Array Elem, Length, Contains, Find Item, Get, Is Valid Index, Is Empty and Last Index."));
 	}
 }
 
@@ -328,6 +341,6 @@ void FPurrGraphWriter::RunMapOrSet(const UK2Node_CallFunction* Node)
 	}
 	else
 	{
-		Fail(Node, TEXT("A simulated graph can't do this to a map or a set yet. Maps have Add, Remove, Clear, Find, Contains, Keys, Values, Length and Is Empty; sets have Add, Remove, Clear, Contains Item, To Array, Length, Is Empty, Union, Intersection and Difference; both have For Each Loop."));
+		Fail(Node, OnlyReads(Node) ? HidePins : TEXT("A simulated graph can't do this to a map or a set yet. Maps have Add, Remove, Clear, Find, Contains, Keys, Values, Length and Is Empty; sets have Add, Remove, Clear, Contains Item, To Array, Length, Is Empty, Union, Intersection and Difference; both have For Each Loop."));
 	}
 }

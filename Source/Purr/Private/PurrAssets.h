@@ -22,6 +22,8 @@ public:
 	static bool Number(const UObject* Asset, int32& Out);
 	/** ...and a struct that is a curve (FPurrCurve::IsOne), by its External Curve or by its keys. */
 	static bool Number(const UScriptStruct& Struct, const void* Value, int32& Out);
+	/** ...and a NavMesh area's class, which the match has a number of where some ground or link of it is. */
+	static bool Area(const UClass* Class, int32& Out);
 	/** Sets such a struct to the curve of that number. */
 	static void Draw(const UScriptStruct& Struct, void* Value, int32 Number);
 
@@ -44,4 +46,5 @@ private:
 	static TMap<const UClass*, int32> Types; // Which of those a field's class is of, INDEX_NONE for none
 	static TMap<FSoftObjectPath, int32> Numbers;
 	static TMap<FString, int32> Drawings; // ...of what has no path
+	static TMap<FSoftObjectPath, int32> Areas;
 };

@@ -16,6 +16,7 @@
 #include "K2Node_MatchCommand.h"
 #include "K2Node_MatchEvent.h"
 #include "K2Node_MatchViewCall.h"
+#include "K2Node_PacketEvent.h"
 #include "K2Node_StateMachine.h"
 #include "K2Node_Timeline.h"
 #include "Kismet2/BlueprintEditorUtils.h"
@@ -25,6 +26,8 @@
 #include "Engine/SCS_Node.h"
 #include "Engine/TimelineTemplate.h"
 #include "Engine/SimpleConstructionScript.h"
+#include "NavLinkCustomComponent.h"
+#include "NavModifierComponent.h"
 #include "PhysicsEngine/PhysicsConstraintComponent.h"
 #include "PurrAnimator.h"
 #include "PurrAssetRows.h"
@@ -352,9 +355,12 @@ bool FPurrBlueprints::Say(const FPurrSaid& Said) const
 		Why.Text = Own;
 		Why.Notes.Reset();
 	}
-	else if (Said.Code == TEXT("PUE0000") && !Said.Source.IsEmpty())
+	else if (Said.Code == TEXT("PUR0001") || Said.Code == TEXT("PUR0002")) // One to report (compiler/src/common.c)
 	{
-		Why.Text += LINE_TERMINATOR + Said.Source.TrimStartAndEnd(); // The line to report
+		if (const FString Is = Said.Source.TrimStartAndEnd(); !Is.IsEmpty() && Is != FPurrGraphWriter::LeftOut)
+		{
+			Why.Text += LINE_TERMINATOR + Is; // The line to report
+		}
 	}
 	SayOf(Node, Why.ToString(), Said.bError);
 	return true;
@@ -528,6 +534,10 @@ FPurrBlueprints::ERuns FPurrBlueprints::WhoRuns(const UClass* Class, const UEdGr
 	if (const UK2Node_MatchEvent* Heard = Cast<UK2Node_MatchEvent>(Event))
 	{
 		return Heard->bLocal ? ERuns::Machine : ERuns::Match;
+	}
+	if (Event->IsA<UK2Node_PacketEvent>())
+	{
+		return ERuns::Machine;
 	}
 	const FName Name = CastChecked<UK2Node_Event>(Event)->GetFunctionName();
 	const bool bMatch = Known.Contains({ Class, Name }) || Algo::AnyOf(SimulatedEvents, [Name](const FSimulatedEvent& Is) { return Name == Is.Name; });
@@ -850,6 +860,14 @@ FString FPurrBlueprints::Text(const FWritten& Class, FNodes& Nodes) const
 			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(USceneComponent::StaticClass())) // In the match where a graph asks where it is, moves it, or turns its collision off or on
 			{
 				Put(FString::Printf(TEXT("	UPROPERTY() %s* %s;"), FPurrBodies::TypeOf(Node->ComponentClass), *Purr::CodeName(Node->GetVariableName().ToString())));
+			}
+			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(UNavModifierComponent::StaticClass()))
+			{
+				Put(FString::Printf(TEXT("	UPROPERTY() UNavModifierComponent* %s;"), *Purr::CodeName(Node->GetVariableName().ToString())));
+			}
+			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(UNavLinkCustomComponent::StaticClass()))
+			{
+				Put(FString::Printf(TEXT("	UPROPERTY() UNavLinkCustomComponent* %s;"), *Purr::CodeName(Node->GetVariableName().ToString())));
 			}
 			else if (Node->ComponentClass && Node->ComponentClass->IsChildOf(USimulatedComponent::StaticClass()))
 			{

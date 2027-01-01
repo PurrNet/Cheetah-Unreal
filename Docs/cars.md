@@ -49,7 +49,7 @@ public:
 		Box->SetBoxExtent(FVector(200, 90, 25));
 		Box->SetCollisionProfileName(TEXT("BlockAllDynamic"));
 		RootComponent = Box;
-		Body = CreateDefaultSubobject<UPurrBodyComponent>(TEXT("Body"));
+		Body = CreateDefaultSubobject<UPurrBodyComponent>(TEXT("Body"));   // #include "PurrBody.h"
 		Body->Mass = 1500;
 		FrontLeft = Wheel(TEXT("FrontLeft"), FVector(130, -80, -25));
 		FrontRight = Wheel(TEXT("FrontRight"), FVector(130, 80, -25));
@@ -77,7 +77,7 @@ public:
 private:
 	UPurrWheelComponent* Wheel(const TCHAR* Name, const FVector& At)
 	{
-		UPurrWheelComponent* One = CreateDefaultSubobject<UPurrWheelComponent>(Name);   // #include "PurrWheelComponent.h"
+		UPurrWheelComponent* One = CreateDefaultSubobject<UPurrWheelComponent>(Name);   // #include "PurrWheel.h"
 		One->SetupAttachment(RootComponent);
 		One->SetRelativeLocation(At);
 		One->WheelRadius = 35;

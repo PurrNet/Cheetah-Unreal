@@ -51,7 +51,7 @@ USkeletalMeshComponent* UPurrAnimatorComponent::FindMesh(FString* Why) const
 		return Known;
 	}
 	const AActor* Actor = GetOwner();
-	const auto Plays = [](const USkeletalMeshComponent* One) { return One->AnimClass && Cast<UAnimBlueprintGeneratedClass>(One->AnimClass); };
+	const auto Plays = [](const USkeletalMeshComponent* One) { return One->GetAnimationMode() == EAnimationMode::AnimationBlueprint && Cast<UAnimBlueprintGeneratedClass>(One->AnimClass); };
 	const auto Say = [Why](const FString& What) { if (Why) { *Why = What; } };
 	const auto Keep = [this](USkeletalMeshComponent* One) // While it plays: in the editor another may be picked
 	{
@@ -68,7 +68,7 @@ USkeletalMeshComponent* UPurrAnimatorComponent::FindMesh(FString* Why) const
 		if (!Is || !Plays(Is))
 		{
 			Say(FString::Printf(TEXT("%s's Purr Animator plays %s, which %s. Pick a Skeletal Mesh Component with one in the Purr Animator's Details, under Mesh."), *Actor->GetActorNameOrLabel(),
-				Is ? *Is->GetName() : *Mesh.ComponentProperty.ToString(), Is ? TEXT("has no Animation Blueprint as its Anim Class") : TEXT("isn't a Skeletal Mesh Component of the Actor's")));
+				Is ? *Is->GetName() : *Mesh.ComponentProperty.ToString(), Is ? TEXT("doesn't use an Animation Blueprint") : TEXT("isn't a Skeletal Mesh Component of the Actor's")));
 			return nullptr;
 		}
 		return Keep(Is);

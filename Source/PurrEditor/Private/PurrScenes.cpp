@@ -62,6 +62,7 @@ void FPurrBodies::AskNone()
 	Met.Reset();
 	Named.Reset();
 	Carried.Reset();
+	Cutting.Reset();
 }
 
 // What of it is of the Actor and stays where it is on it: a pose moves a Skeletal Mesh's bones, its suspension a wheel, and a
@@ -204,6 +205,10 @@ void FPurrBodies::Placed(const AActor* Actor, bool bPhysics, TArray<FChild>& Out
 		}
 	};
 	for (const USceneComponent* One : Called)
+	{
+		if (bPlaces) Add(One);
+	}
+	for (const USceneComponent* One : Cutting)
 	{
 		if (bPlaces) Add(One);
 	}

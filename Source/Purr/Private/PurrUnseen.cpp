@@ -13,9 +13,12 @@ void FPurrMirror::LearnHides(TConstArrayView<FString> Lines)
 	bHides = Lines.Contains(TEXT("hides"));
 	bUnclaimed = true; // Another build may hide where the last didn't
 	DestroyedEvent = bHides ? Api->type(Match, "Destroyed") : 0;
-	for (FClass& Class : Classes)
+	for (TArray<FClass>* Its : { &Classes, &Locals })
 	{
-		Class.bHides = bHides && Lines.Contains(TEXT("hides\t") + Purr::CodeName(*Class.Class));
+		for (FClass& Class : *Its)
+		{
+			Class.bHides = bHides && Lines.Contains(TEXT("hides\t") + Purr::CodeName(*Class.Class));
+		}
 	}
 }
 

@@ -1,12 +1,15 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "PhysicsEngine/ShapeElem.h"
 #include "PurrGround.h"
+#include "PurrIgnored.h"
 
 class FPreviewScene;
 class FPurrAnimBake;
 class FPurrWhole;
 class UBodySetup;
+class UActorComponent;
 class UPrimitiveComponent;
 class UPurrWheelComponent;
 class USceneComponent;
@@ -22,7 +25,7 @@ public:
 	/** A wheel, a constraint or a component simulated code names, of an Actor's: a child of its Actor's entity in the match, as a prefab has one. */
 	struct FChild
 	{
-		const USceneComponent* Is = nullptr;
+		const UActorComponent* Is = nullptr;
 		FString Name; // The child's
 		FString Text; // `entity PurrWheel0 { ... }`
 		bool bPlace = false; // It's where the component is, and its collision: a wheel and a constraint are another child too
@@ -66,6 +69,11 @@ public:
 	/** Of the Actor asked for next, a component that a UPROPERTY simulated code names holds, and that UPROPERTY's class. None before the first. */
 	void Ask(const USceneComponent* One, const UClass* As);
 	void AskNone();
+	/** Whether one is held as a collision component there, which code may change so. */
+	bool Names(const UPrimitiveComponent* One) const { return Met.Contains(One); }
+
+	/** One whose place an obstacle goes by (PurrObstacles.h), which so is a child too. After those code names. */
+	void Goes(const USceneComponent* One) { Cutting.Add(One); }
 
 	/** Where code moves components, what meets something on one it may move, whose shapes go where it does. Once all are asked for, and before Of. */
 	void NameUnder();
@@ -89,6 +97,21 @@ public:
 
 	/** The classes whose code centers a body's weight, by UPurrBodyComponent::SetCenterOfMass. */
 	TSet<FString> Centers;
+
+	/** The classes whose code turns a body's gravity off and on, by UPurrBodyComponent::SetEnableGravity. */
+	TSet<FString> Floats;
+
+	/** The classes whose code hears Touched or Parted. */
+	TSet<FString> Hears;
+
+	/** What those asked for so far, and the scenery, have set that the match doesn't go by. After everything else is asked for. */
+	void SayIgnored(TArray<FPurrSaid>& Out) const;
+	TArray<FPurrIgnored::FOne> Ignored;
+
+	/** Whether an Actor's class is one of those, or a component's of it. */
+	static bool IsOf(const AActor* Actor, const TSet<FString>& Classes);
+	/** The wheel a component goes up and down with. */
+	static const UPurrWheelComponent* WheelOver(const USceneComponent* Of);
 
 	/** Whether one of those asked for so far has its weight centered elsewhere than its shapes put it, by code or in its Details. */
 	bool bCentered = false;
@@ -130,8 +153,7 @@ private:
 	TSet<const UPrimitiveComponent*> Met;     // ...and of them, those held as a collision component
 	TSet<const UPrimitiveComponent*> Named;   // Those turned off and on, sized or moved by themselves, whose shapes each say whose they are
 	TSet<const UPrimitiveComponent*> Carried; // ...only as what they're on may be moved (NameUnder), so one with no shape is nothing to warn of
-	/** The wheel a component goes up and down with. */
-	static const UPurrWheelComponent* WheelOver(const USceneComponent* Of);
+	TSet<const USceneComponent*> Cutting;     // ...and those an obstacle goes by
 	bool Stays(const USceneComponent* One, bool bPhysics) const;
 	static FVector ScaleOnActor(const USceneComponent* One);
 	FString Asset(const TCHAR* Kind, const TCHAR* Ending, TArray<uint8>&& Bytes) const;
@@ -147,6 +169,10 @@ private:
 		FString Rides;  // ...that says which bone it goes with
 		bool bNamed = false; // Its component is turned off and on by itself
 		int64 Asks = 0; // The kinds of object it blocks where it's Query Only, said where bKinds
+		bool bUnheard = false; // Its component's Generate Overlap Events is off
+		bool IsSensor() const { return (Category >> 32) != 0; }
+		/** Its Box3D.CollisionFilter. */
+		FString Filter() const;
 	};
 	/** What an Actor of the level that isn't simulated is to the match, and those a Level Instance holds. */
 	struct FScenery
@@ -161,6 +187,7 @@ private:
 		TArray<FBody> Bodies;
 		TArray<FPurrGroundPart> Grounds;
 		TArray<FString> Said;  // What's left out of it, and why
+		TArray<FPurrIgnored::FOne> Ignored; // ...and what it has set that does nothing
 		TSet<FString> Uses;    // Of Files
 		TSet<FName> From;      // The packages it was read from: its meshes', its Blueprint's
 		bool bWhole = true;    // Nothing else is asked of it, so it needn't be loaded for it to be known
@@ -174,9 +201,18 @@ private:
 	void Shapes(const UPrimitiveComponent* From, const FTransform& At, const FTransform& In, TArray<FShape>& Out, bool bStatic) const;
 	/** Of a body of it. Bone: the match's number of the one it goes with, where an animator plays that. */
 	void Shapes(const UPrimitiveComponent* From, UBodySetup* Setup, const FTransform& At, const FTransform& In, int32 Bone, TArray<FShape>& Out, bool bStatic) const;
+	/** What a mesh has of one shape by itself: its Collision Enabled and its Contribute To Mass. */
+	struct FAlike
+	{
+		ECollisionEnabled::Type Enabled = ECollisionEnabled::QueryAndPhysics;
+		bool bWeighs = true;
+		FAlike() = default;
+		explicit FAlike(const FKShapeElem& Of) : Enabled(Of.GetCollisionEnabled()), bWeighs(Of.GetContributeToMass()) {}
+		bool operator==(const FAlike&) const = default;
+	};
+	/** Those of it that are alike. */
+	void Shapes(const UPrimitiveComponent* From, UBodySetup* Setup, const FTransform& At, const FTransform& In, int32 Bone, TArray<FShape>& Out, bool bStatic, const FAlike& Alike) const;
 	void Put(const TArray<FShape>& Shapes, TArray<FString>& Out);
-	/** Whether its class is one of those, or a component's of it. */
-	static bool IsOf(const AActor* Actor, const TSet<FString>& Classes);
 	/** Of its components that the match has, each a child, in the order of their names. */
 	void Placed(const AActor* Actor, bool bPhysics, TArray<FChild>& Out) const;
 	static void Roll(const AActor* Actor, bool bBody, int64 Category, TArray<FChild>& Out);
@@ -184,6 +220,27 @@ private:
 	/** What each Actor of a World Partition was, by its package, while the editor has it unloaded, and the files of those. */
 	static TMap<FName, FScenery> Known;
 	static TMap<FString, TArray<uint8>> KnownFiles;
+
+	/** A component's settings that do nothing in the match, where that has `Found` of it. */
+	void LookAt(const UPrimitiveComponent* One, const UPurrBodyComponent* Body, TConstArrayView<FShape> Found);
+	/** ...and what of it no trigger hears, or that hears nothing, by its Generate Overlap Events. */
+	void Listen(const UPrimitiveComponent* One, TConstArrayView<FShape> Found, TConstArrayView<FShape> All, bool bListens);
+	bool bWalked = false; // One of those asked for so far walks
+	/** What comes into a sensor of an Actor's that hears what comes into it. */
+	struct FEar
+	{
+		int64 Kind = 0, Sees = 0;
+		bool bListens = false; // Its own code does
+		bool operator==(const FEar&) const = default;
+	};
+	/** The bodies on a mesh's bones that are all of an Actor and have Generate Overlap Events off. */
+	struct FDeaf
+	{
+		FEar Is;
+		FPurrIgnored::FOne Says;
+	};
+	TArray<FEar> Ears;
+	TArray<FDeaf> Deaf;
 
 	FScenery* Reading = nullptr;
 	TArray<FString> More;

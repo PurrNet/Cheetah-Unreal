@@ -12,12 +12,12 @@ struct FPurrGroundPart
 	FString Has;  // The last of those: friction, bounce and what meets it
 	FTransform Place;
 	FIntPoint Cell; // Which of its Landscape's components it is, along x and y
-	int32 Quads = 0, Step = 1; // The collision's quads along a side, and how many of the Landscape's own each goes over
+	int32 Quads = 0, Span = 0; // The collision's quads along a side, and how many of the Landscape's own they go over
 	TArray<uint16> Heights; // (Quads + 1) squared
 	TArray<uint8> Holes;    // Quads squared, 1 at a hole. None where it has none
 
 	/** False where the component has no heights, which Said says. */
-	static bool Read(const ULandscapeHeightfieldCollisionComponent* Land, const FString& Has, FPurrGroundPart& Out, FString& Said);
+	PURREDITOR_API static bool Read(const ULandscapeHeightfieldCollisionComponent* Land, const FString& Has, FPurrGroundPart& Out, FString& Said);
 };
 
 /**
@@ -32,5 +32,5 @@ struct FPurrGround
 	FString Has;
 
 	/** The fields that Parts make, in their order. */
-	static TArray<FPurrGround> Of(TConstArrayView<const FPurrGroundPart*> Parts);
+	PURREDITOR_API static TArray<FPurrGround> Of(TConstArrayView<const FPurrGroundPart*> Parts);
 };

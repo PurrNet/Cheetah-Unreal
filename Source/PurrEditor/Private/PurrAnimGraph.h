@@ -19,6 +19,10 @@ struct FPurrAnimGraph
 	enum class EMotion : uint8 { Clip, Blend1D, Triangles2D, Direct };
 	enum class ELeads : uint8 { ByWeight, Always, Never, Alone };
 	enum class ETakes : uint8 { Part, Whole, Cubic }; // Of a transition's Duration, by what's left of where it goes to show
+	enum class ETells : uint8 { Each, All, Most, None }; // Which of a blend's sequences send their notifies
+	// How an evaluator gets to its time, for its notifies and root motion: straight, with none of either, the shorter way
+	// round its loop, or always forwards round it
+	enum class EWay : uint8 { Straight, None, Nearest, Forwards };
 
 	struct FParameter
 	{
@@ -48,6 +52,7 @@ struct FPurrAnimGraph
 		ETakes Takes = ETakes::Part;
 		bool bEarly = false; // It's done when its first condition's time is, however late it was taken
 		bool bStops = false; // It stays as far as it was once it's interrupted
+		bool bAgain = false; // It's taken to the state it's from too
 	};
 	struct FState
 	{
@@ -65,6 +70,8 @@ struct FPurrAnimGraph
 		bool bJoinsLate = false; // ...once it's wholly blended in
 		bool bStartsOver = false; // Entered from its start even where it shows still
 		bool bWaits = false; // ...and one that was left is entered where it was
+		EWay Way = EWay::Straight;
+		double StartsFrom = -1; // Where that time goes from as it's entered: none is where it's put
 		TArray<FTransition> Out;
 	};
 	struct FMachine
@@ -107,7 +114,10 @@ struct FPurrAnimGraph
 		FVector2D Low = FVector2D::ZeroVector, High = FVector2D::ZeroVector;
 		TArray<int32> Triangles;
 		TArray<FVector2D> Marks; // A clip's sync markers: how far through is what it's in step with (X), and it (Y), and the first again a round later
+		int32 Round = 0; // Which round they're matched by: sequences of two aren't in step by their markers
 		bool bLed = false; // A blend that goes at the pace of its sequence with markers it shows most
+		bool bPaces = false; // One whose length is what its sequences' paces blend to, and not their lengths
+		ETells Tells = ETells::Each;
 	};
 	struct FClip
 	{

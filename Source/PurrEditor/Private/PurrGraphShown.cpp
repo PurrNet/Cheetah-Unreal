@@ -32,6 +32,7 @@
 #include "K2Node_MatchCommand.h"
 #include "K2Node_MatchEvent.h"
 #include "K2Node_MatchViewCall.h"
+#include "K2Node_PacketEvent.h"
 #include "K2Node_Self.h"
 #include "K2Node_Timeline.h"
 #include "K2Node_Variable.h"
@@ -40,8 +41,11 @@
 #include "Kismet/BlueprintMapLibrary.h"
 #include "Kismet/BlueprintSetLibrary.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetArrayLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "NavRelevantComponent.h"
+#include "Navigation/NavLinkProxy.h"
 #include "PhysicsEngine/PhysicsConstraintComponent.h"
 #include "PurrAnimator.h"
 #include "PurrBody.h"
@@ -63,7 +67,7 @@ namespace
 	bool IsEngines(const UClass* Class) // One of the match's that has no variables of the project's
 	{
 		return Class->IsChildOf(UPurrBodyComponent::StaticClass()) || Class->IsChildOf(UPurrWheelComponent::StaticClass()) || Class->IsChildOf(UPurrAnimatorComponent::StaticClass())
-			|| Class->IsChildOf(UPhysicsConstraintComponent::StaticClass());
+			|| Class->IsChildOf(UPhysicsConstraintComponent::StaticClass()) || Class->IsChildOf(UNavRelevantComponent::StaticClass()) || Class->IsChildOf(ANavLinkProxy::StaticClass());
 	}
 
 	// Whether this machine's code is in it, and no simulated code: not the engine's own, and not a tool of the editor's
@@ -179,7 +183,7 @@ void FPurrShownGraphs::Write()
 			{
 				const UK2Node_Event* Event = Cast<UK2Node_Event>(Node);
 				const bool bCalled = Node->IsA<UK2Node_CustomEvent>() && !UK2Node_MatchCommand::Of(Event) && !UK2Node_MatchViewCall::Of(Event); // It runs where it's called
-				if ((Event || Node->IsA<UK2Node_MatchEvent>()) && !bCalled && Node->IsNodeEnabled() && Owner.WhoRuns(Class, Node) == FPurrBlueprints::ERuns::Machine)
+				if ((Event || Node->IsA<UK2Node_MatchEvent>() || Node->IsA<UK2Node_PacketEvent>()) && !bCalled && Node->IsNodeEnabled() && Owner.WhoRuns(Class, Node) == FPurrBlueprints::ERuns::Machine)
 				{
 					Left.Add({ Class, Node, TitleOf(Node), Event && Event->GetFunctionName() == TEXT("ReceiveBeginPlay") });
 				}
@@ -303,7 +307,7 @@ FString FPurrShownGraphs::Ends(const TCHAR* Do) const
 // What an event's nodes, or a Timeline's own, read of others'
 void FPurrShownGraphs::Asks(const UEdGraphNode* From)
 {
-	for (const UEdGraphPin* Pin : From->IsA<UK2Node_Event>() || From->IsA<UK2Node_MatchEvent>() || From->IsA<UK2Node_Timeline>() ? From->Pins : TArray<UEdGraphPin*>())
+	for (const UEdGraphPin* Pin : From->IsA<UK2Node_Event>() || From->IsA<UK2Node_MatchEvent>() || From->IsA<UK2Node_PacketEvent>() || From->IsA<UK2Node_Timeline>() ? From->Pins : TArray<UEdGraphPin*>())
 	{
 		if (Pin->Direction == EGPD_Output && FPurrGraphWriter::IsExec(Pin))
 		{
@@ -475,13 +479,26 @@ void FPurrShownGraphs::Look(const UEdGraphNode* Node)
 	const UK2Node_CallFunction* Call = Cast<UK2Node_CallFunction>(Node);
 	const UFunction* Function = Call ? Call->GetTargetFunction() : nullptr;
 	const UClass* Of = Function ? Function->GetOwnerClass()->GetAuthoritativeClass() : nullptr;
-	if (!Of || !Of->ClassGeneratedBy) // A Blueprint's own function is looked into
+	if (Of && Of->ClassGeneratedBy) // A Blueprint's own function is looked into, where what it's handed has no name of the match's
 	{
-		const bool bCollection = Of == UBlueprintMapLibrary::StaticClass() || Of == UBlueprintSetLibrary::StaticClass(); // Whose pins don't say that they change it
+		for (const UEdGraphPin* Pin : Node->Pins)
+		{
+			const UK2Node_VariableGet* Get = Pin->Direction == EGPD_Input && Pin->LinkedTo.Num() ? Given(Pin) : nullptr;
+			if (Get && FPurrGraphWriter::DoesChange(Function, Pin->PinName))
+			{
+				Sets(Node, Get);
+			}
+		}
+	}
+	else
+	{
+		// Whose pins don't say that they change it: a map's and a set's, and before Unreal 5.7 an array's
+		const bool bCollection = Of == UBlueprintMapLibrary::StaticClass() || Of == UBlueprintSetLibrary::StaticClass() || Of == UKismetArrayLibrary::StaticClass();
 		const bool bReads = Function && (Function->HasAnyFunctionFlags(FUNC_BlueprintPure) || Function->GetName().EndsWith(TEXT("_Keys")) || Function->GetName().EndsWith(TEXT("_Values")));
 		for (const UEdGraphPin* Pin : Node->Pins)
 		{
-			const bool bChanges = bCollection ? !bReads && (Pin->PinName == TEXT("TargetMap") || Pin->PinName == TEXT("TargetSet")) : Pin->PinType.bIsReference && !Pin->PinType.bIsConst;
+			const bool bTarget = Pin->PinName == TEXT("TargetMap") || Pin->PinName == TEXT("TargetSet") || Pin->PinName == TEXT("TargetArray");
+			const bool bChanges = (bCollection && bTarget) ? !bReads : Pin->PinType.bIsReference && !Pin->PinType.bIsConst;
 			const UK2Node_VariableGet* Get = bChanges && Pin->Direction == EGPD_Input ? Given(Pin) : nullptr;
 			if (Get)
 			{

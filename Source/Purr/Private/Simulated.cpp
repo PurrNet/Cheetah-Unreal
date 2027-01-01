@@ -10,6 +10,8 @@
 #include "InputAction.h"
 #include "PurrAssets.h"
 #include "PurrCurves.h"
+#include "PurrCuts.h"
+#include "PurrGiven.h"
 #include "PurrMatch.h"
 #include "PurrModule.h"
 #include "PurrNames.h"
@@ -60,6 +62,15 @@ TArray<FVector> FPurrWay::Points(bool bGoes) const
 		if (!bGoes) break;
 		const FVector At = GroundRotation.RotateVector(Corner) + GroundPosition;
 		Out.Emplace(At.X * 100, At.Z * 100, At.Y * 100);
+	}
+	for (const FPurrLeg& Leg : Route.Ahead)
+	{
+		for (const FVector& Corner : Leg.Corners)
+		{
+			if (!bGoes) break;
+			const FVector At = Leg.Rotation.RotateVector(Corner) + Leg.Position;
+			Out.Emplace(At.X * 100, At.Z * 100, At.Y * 100);
+		}
 	}
 	return Out;
 }
@@ -159,6 +170,22 @@ void Purr::PackInterface(FArgument& To, const UObject* Is)
 	PackActor(To, ActorOf(Is));
 }
 
+void Purr::PackArea(FArgument& To, const UClass* Area)
+{
+	int32 Number;
+	if (!FPurrAssets::Area(Area, Number))
+	{
+		UE_LOG(LogPurr, Error, TEXT("The match has no ground or link of the area %s, so it's sent as none."), *Area->GetName());
+	}
+	To.Add(Number);
+}
+
+static bool IsArea(const FProperty& Type)
+{
+	const FClassProperty* Class = CastField<FClassProperty>(&Type);
+	return Class && Class->MetaClass && Class->MetaClass->IsChildOf(UNavAreaBase::StaticClass());
+}
+
 bool Purr::IsSimulated(const UClass* Class)
 {
 	return Class && (Class->IsChildOf(ASimulatedActor::StaticClass()) || Class->IsChildOf(USimulatedComponent::StaticClass()));
@@ -223,9 +250,13 @@ bool Purr::IsMath(const UScriptStruct* Struct)
 	return Struct == FPlayerID::StaticStruct() || FPurrCurve::IsOne(Struct) || (Struct && Known.Contains(Struct->GetFName()));
 }
 
+// Those of Unreal's own link that the match has, in its order (compiler/unreal/links.inc)
+static const FName LinkFields[] = { "Left", "Right", "LeftProjectHeight", "MaxFallDownLength", "SnapRadius", "SnapHeight", "bUseSnapHeight", "Direction", "SupportedAgents", "AreaClass" };
+
 // Whether a list in a command can have such items: text and lists in one have no bound its count could set
 static bool IsItem(const FProperty& Type)
 {
+	if (const FStructProperty* Link = CastField<FStructProperty>(&Type); Link && Link->Struct == FNavigationLink::StaticStruct()) return true;
 	if (const FStructProperty* Struct = CastField<FStructProperty>(&Type); Struct && !Purr::IsMath(Struct->Struct))
 	{
 		for (TFieldIterator<FProperty> It(Struct->Struct); It; ++It)
@@ -239,12 +270,12 @@ static bool IsItem(const FProperty& Type)
 bool Purr::IsSent(const FProperty& Type)
 {
 	if (Type.ArrayDim != 1) return false;
-	if (Type.IsA<FInterfaceProperty>()) return true;
+	if (Type.IsA<FInterfaceProperty>() || IsArea(Type)) return true;
 	if (const FObjectProperty* Object = CastField<FObjectProperty>(&Type)) return IsPointedAt(Object->PropertyClass);
 	if (const FArrayProperty* Array = CastField<FArrayProperty>(&Type)) return IsItem(*Array->Inner) && IsSent(*Array->Inner);
 	if (const FStructProperty* Struct = CastField<FStructProperty>(&Type))
 	{
-		if (IsMath(Struct->Struct) || IsLoose(*Struct->Struct)) return true; // What of one the match has is purr's to say, as it lowers the command
+		if (IsMath(Struct->Struct) || Struct->Struct == FNavigationLink::StaticStruct() || IsLoose(*Struct->Struct)) return true; // What of one the match has is purr's to say, as it lowers the command
 		for (TFieldIterator<FProperty> It(Struct->Struct); It; ++It)
 		{
 			if (!IsSent(**It)) return false;
@@ -257,9 +288,24 @@ bool Purr::IsSent(const FProperty& Type)
 
 bool Purr::PackStruct(FArgument& To, const UScriptStruct& Struct, const void* Value, bool bSay)
 {
+	if (Struct.GetFName() == NAME_LinearColor) // Purr's own Color there, no struct
+	{
+		To.Add(*static_cast<const FLinearColor*>(Value));
+		return true;
+	}
 	To.Kind = FArgument::Struct;
 	To.Bytes.Reset();
 	To.Parts.Reset(); // Keeping its memory: an input is set each frame
+	if (&Struct == FNavigationLink::StaticStruct())
+	{
+		for (const FName& Name : LinkFields)
+		{
+			const FProperty* Field = Struct.FindPropertyByName(Name);
+			PackValue(To.Parts.AddDefaulted_GetRef(), *Field, Field->ContainerPtrToValuePtr<void>(Value), bSay);
+		}
+		To.Count = uint32(To.Parts.Num());
+		return true;
+	}
 	TArray<const UStruct*, TInlineAllocator<4>> Of; // The one it derives from first, as the match has their fields
 	for (const UStruct* Each = &Struct; Each; Each = Each->GetSuperStruct()) Of.Insert(Each, 0);
 	for (const UStruct* Each : Of)
@@ -282,6 +328,12 @@ bool Purr::PackStructs(FArgument& To, const UScriptStruct& Struct, const void* I
 {
 	To = FArgument();
 	To.Kind = FArgument::List;
+	if (Struct.GetFName() == NAME_LinearColor)
+	{
+		for (int32 i = 0; i < Count; i++) To.Add(static_cast<const FLinearColor*>(Items)[i]);
+		To.Count = uint32(Count);
+		return true;
+	}
 	To.Parts.Reserve(Count);
 	for (int32 i = 0; i < Count; i++)
 	{
@@ -327,6 +379,7 @@ bool Purr::PackValue(FArgument& To, const FProperty& Type, const void* Value, bo
 	{
 		PackObject(To, Object->PropertyClass, Object->GetObjectPropertyValue(Value));
 	}
+	else if (IsArea(Type)) PackArea(To, Cast<UClass>(CastFieldChecked<FClassProperty>(&Type)->GetObjectPropertyValue(Value)));
 	else if (const FInterfaceProperty* Interface = CastField<FInterfaceProperty>(&Type)) PackInterface(To, Interface->GetPropertyValue(Value).GetObject());
 	else if (const FStructProperty* Struct = CastField<FStructProperty>(&Type))
 	{
@@ -339,13 +392,15 @@ bool Purr::PackValue(FArgument& To, const FProperty& Type, const void* Value, bo
 		else if (Name == NAME_Rotator) Pack(To, *static_cast<const FRotator*>(Value));
 		else if (Name == NAME_Quat) Pack(To, *static_cast<const FQuat*>(Value));
 		else if (Struct->Struct == FPlayerID::StaticStruct()) Pack(To, *static_cast<const FPlayerID*>(Value));
+		else if (Struct->Struct == FNavAvoidanceMask::StaticStruct()) Pack(To, *static_cast<const FNavAvoidanceMask*>(Value));
+		else if (Struct->Struct == FNavAgentSelector::StaticStruct()) Pack(To, *static_cast<const FNavAgentSelector*>(Value));
 		else if (FPurrCurve::IsOne(Struct->Struct)) PackCurve(To, *Struct->Struct, Value, bSay);
 		else return PackStruct(To, *Struct->Struct, Value, bSay);
 	}
 	else if (const FArrayProperty* Array = CastField<FArrayProperty>(&Type); Array && IsItem(*Array->Inner))
 	{
 		// A list of the project's structs: each item laid out by the match
-		if (const FStructProperty* Inner = CastField<FStructProperty>(Array->Inner); Inner && !IsMath(Inner->Struct))
+		if (const FStructProperty* Inner = CastField<FStructProperty>(Array->Inner); Inner && !IsMath(Inner->Struct) && Inner->Struct != FNavAvoidanceMask::StaticStruct() && Inner->Struct != FNavAgentSelector::StaticStruct())
 		{
 			FScriptArrayHelper Items(Array, Value);
 			return PackStructs(To, *Inner->Struct, Items.Num() ? Items.GetRawPtr(0) : nullptr, Items.Num(), Inner->GetElementSize());
@@ -387,12 +442,39 @@ void Purr::SendNamed(const ASimulatedActor& To, const FString& Name, TConstArray
 	UE_LOG(LogPurr, Error, TEXT("Can't send %s to %s: %s"), *Name, *To.GetActorNameOrLabel(), *Why);
 }
 
+void Purr::SendNamed(const USimulatedComponent* Of, const TCHAR* Name, TConstArrayView<FArgument> Arguments)
+{
+	if (const ASimulatedActor* To = Of ? Of->GetOwner() : nullptr)
+	{
+		SendNamed(*To, Name, Arguments);
+		return;
+	}
+	if (Of)
+	{
+		UE_LOG(LogPurr, Error, TEXT("Can't send %s: %s is on no simulated Actor. Call it on the one an ASimulatedActor of the running match has."), Name, *Of->GetName());
+		return;
+	}
+	UPurrMatch* Match = RunningMatch(nullptr);
+	FString Why = TEXT("no match is running.");
+	if (!Match || !Match->IsRunning() || !Match->Command(FPurrEntity(), Name, Arguments, Why))
+	{
+		UE_LOG(LogPurr, Error, TEXT("Can't send %s: %s"), Name, *Why);
+	}
+}
+
 // Unreal's own way to tell the Actors of two instances of a level apart: a guid of the Actor and of the instances it's in
 static FGuid InstanceGuid(const AActor& Actor)
 {
 	const FActorInstanceGuid Its = FActorInstanceGuid::GetActorGuids(Actor);
 	return Its.ActorGuid.IsValid() && Its.ActorInstanceGuid != Its.ActorGuid ? Its.ActorInstanceGuid : FGuid();
 }
+
+#if WITH_EDITOR
+bool ASimulatedActor::IsComponentRelevantForNavigation(UActorComponent* Component) const
+{
+	return Super::IsComponentRelevantForNavigation(Component) && !(Component && Purr::IsLeftOut(*this, *Component));
+}
+#endif
 
 // A packaged game has it no longer than until the Actor is registered (AActor::PostRegisterAllComponents)
 void ASimulatedActor::PostRegisterAllComponents()
@@ -403,9 +485,10 @@ void ASimulatedActor::PostRegisterAllComponents()
 	Super::PostRegisterAllComponents();
 }
 
-bool Purr::IsInInstance(const ASimulatedActor& Actor)
+bool Purr::IsInInstance(const AActor& Actor)
 {
-	return (WITH_EDITOR ? InstanceGuid(Actor) : Actor.Instance).IsValid();
+	const ASimulatedActor* One = WITH_EDITOR ? nullptr : Cast<ASimulatedActor>(&Actor);
+	return (One ? One->Instance : InstanceGuid(Actor)).IsValid();
 }
 
 uint64 Purr::LevelActorKey(const ASimulatedActor& Actor)
@@ -417,8 +500,14 @@ uint64 Purr::LevelActorKey(const ASimulatedActor& Actor)
 
 uint64 Purr::PlainActorKey(uint64 By, const AActor& Actor)
 {
-	const FTCHARToUTF8 Name(*FString::Printf(TEXT("%llu/%s"), By, *Actor.GetName()));
+	const FVector At = PlainPlace(Actor);
+	const FTCHARToUTF8 Name(*(FString::Printf(TEXT("%llu/%s"), By, *Actor.GetName()) + (By ? FString() : FString::Printf(TEXT("/%.3f,%.3f,%.3f"), At.X, At.Y, At.Z))));
 	return CityHash64(Name.Get(), uint32(Name.Length())) >> 1;
+}
+
+FVector Purr::PlainPlace(const AActor& Actor)
+{
+	return Actor.GetRootComponent() ? Actor.GetRootComponent()->GetRelativeLocation() : FVector::ZeroVector;
 }
 
 ASimulatedActor::ASimulatedActor()

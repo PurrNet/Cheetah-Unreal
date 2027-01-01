@@ -8,8 +8,8 @@ public class Purr : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		bUseUnity = false; // Files here share names of their own, which Unreal joins where the plugin is committed to Git
-		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "DeveloperSettings", "Engine", "InputCore", "PhysicsCore" });
-		PrivateDependencyModuleNames.AddRange(new[] { "ApplicationCore", "EngineSettings", "EnhancedInput", "Projects", "Slate", "SlateCore", "Sockets" });
+		PublicDependencyModuleNames.AddRange(new[] { "AIModule", "Core", "CoreUObject", "DeveloperSettings", "Engine", "InputCore", "NavigationSystem", "PhysicsCore" });
+		PrivateDependencyModuleNames.AddRange(new[] { "ApplicationCore", "EngineSettings", "EnhancedInput", "HTTP", "Json", "Projects", "Slate", "SlateCore", "Sockets" });
 
 		// What is simulated C++ itself, which purr reads as a project's own (PurrBuild.cpp, --library)
 		PublicIncludePaths.Add(Path.Combine(ModuleDirectory, "Simulated"));
