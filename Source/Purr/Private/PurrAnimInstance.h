@@ -56,12 +56,14 @@ class UPurrAnimInstance : public UAnimInstance
 	GENERATED_BODY()
 
 public:
-	/** Who shows it, and the Animation Blueprint whose place it's in. */
+	UPurrAnimInstance() { RootMotionMode = ERootMotionMode::IgnoreRootMotion; } // The match moved the Actor
+
+	/** Who shows it. */
 	UPROPERTY(Transient)
 	TObjectPtr<class UPurrAnimatorComponent> Animator;
-	FString Blueprint;
 
 protected:
+	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FPurrAnimInstanceProxy(this); }
 	virtual void DestroyAnimInstanceProxy(FAnimInstanceProxy* Proxy) override { delete static_cast<FPurrAnimInstanceProxy*>(Proxy); }

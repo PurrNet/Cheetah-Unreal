@@ -344,7 +344,7 @@ void FPurrInput::ReadScreen(const purr_unreal_api& Api, purr_unreal_match* Match
 	{
 		if (Place != PURR_UNREAL_NONE)
 		{
-			Api.local(Match, ScreenType, Place, &Value, sizeof Value);
+			Api.local(Match, ScreenType, Place, 0, 0, &Value, sizeof Value);
 		}
 	};
 	float X = 0, Y = 0;
@@ -541,17 +541,17 @@ void FPurrInput::ReadActions(const purr_unreal_api& Api, purr_unreal_match* Matc
 		Action.Missed = FVector3f::ZeroVector;
 		if (!Moved.IsZero())
 		{
-			Api.local(Match, Type, Action.Moved, &Moved, sizeof Moved); // The match adds up the frames' for its next tick
+			Api.local(Match, Type, Action.Moved, 0, 0, &Moved, sizeof Moved); // The match adds up the frames' for its next tick
 		}
 		Action.bHeld |= Is && Is->GetTriggerEvent() == ETriggerEvent::Triggered;
 		const uint8 Held = Action.bHeld;
 		if (Action.Value != PURR_UNREAL_NONE)
 		{
-			Api.local(Match, Type, Action.Value, &Value, sizeof Value);
+			Api.local(Match, Type, Action.Value, 0, 0, &Value, sizeof Value);
 		}
 		if (Action.Held != PURR_UNREAL_NONE)
 		{
-			Api.local(Match, Type, Action.Held, &Held, sizeof Held);
+			Api.local(Match, Type, Action.Held, 0, 0, &Held, sizeof Held);
 		}
 	}
 	Search = Search ? Search - 1 : 15;

@@ -241,10 +241,12 @@ private:
 	friend class FPurrAnimators;
 	friend class UPurrAnimInstance;
 	friend struct FPurrAnimInstanceProxy;
+	bool IsDrawn() const;                           // Else its mesh leaves its bones as they are, and no pose is made for them
 	void Show(TSharedPtr<Purr::FAnimatorShown> Is); // The match's, this frame
 	void Hear(FAnimNotifyQueue& Queue);             // The notifies its animations went past since the last frame
 
 	TSharedPtr<Purr::FAnimatorShown> Shown; // Null until the match shows it
+	FString Blueprint;                      // The Animation Blueprint in whose place the match's pose is
 	mutable TWeakObjectPtr<USkeletalMeshComponent> Playing;
 	UPROPERTY(Transient)
 	TMap<int32, TObjectPtr<UAnimSequenceBase>> Sequences; // Those shown so far, by their hash

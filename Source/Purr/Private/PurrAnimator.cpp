@@ -95,6 +95,19 @@ void UPurrAnimatorComponent::BeginPlay()
 	}
 }
 
+// By what USkeletalMeshComponent::ShouldUpdateTransform asks once the mesh ticks, as that isn't known yet
+bool UPurrAnimatorComponent::IsDrawn() const
+{
+	const USkeletalMeshComponent* Its = Playing.Get();
+	if (!Its || Its->bRecentlyRendered || Its->GetLastRenderTime() > Its->GetWorld()->TimeSeconds - 1.0f)
+	{
+		return true;
+	}
+	const EVisibilityBasedAnimTickOption When = Its->VisibilityBasedAnimTickOption;
+	return When == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones
+		|| (When == EVisibilityBasedAnimTickOption::OnlyTickMontagesAndRefreshBonesWhenPlayingMontages && Its->GetAnimInstance() && Its->GetAnimInstance()->IsAnyMontagePlaying());
+}
+
 void UPurrAnimatorComponent::Show(TSharedPtr<Purr::FAnimatorShown> Is)
 {
 	Shown = Is;
@@ -109,22 +122,17 @@ void UPurrAnimatorComponent::Show(TSharedPtr<Purr::FAnimatorShown> Is)
 		bSaid = true;
 		return;
 	}
-	UPurrAnimInstance* Runs = Cast<UPurrAnimInstance>(Plays->GetAnimInstance());
-	if (!Runs)
+	if (!Cast<UPurrAnimInstance>(Plays->GetAnimInstance()))
 	{
 		const TSubclassOf<UAnimInstance> Its = Plays->AnimClass;
-		const FString Blueprint = GetPathNameSafe(Its);
-		Plays->SetAnimInstanceClass(UPurrAnimInstance::StaticClass());
+		Blueprint = GetPathNameSafe(Its);
+		Plays->SetAnimInstanceClass(UPurrAnimInstance::StaticClass()); // (none is made with no Skeletal Mesh yet)
 		Plays->AnimClass = Its; // Still what it plays, to a build and to its Actor made again as its Blueprint is compiled
-		Runs = Cast<UPurrAnimInstance>(Plays->GetAnimInstance());
-		if (!Runs)
-		{
-			return; // With no Skeletal Mesh yet
-		}
-		Runs->Blueprint = Blueprint;
-		Runs->RootMotionMode = ERootMotionMode::IgnoreRootMotion; // The match moved the Actor
 	}
-	Runs->Animator = this;
+	if (UPurrAnimInstance* Runs = Cast<UPurrAnimInstance>(Plays->GetAnimInstance()))
+	{
+		Runs->Animator = this; // (also where the mesh is another Actor's)
+	}
 }
 
 // ...each once, also where the match took some ticks back and made them again: then what plays is a little before where

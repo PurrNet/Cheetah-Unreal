@@ -62,6 +62,7 @@ namespace Purr
 		TArray<FState> States;       // A layer each, then a layer each of those they go to
 		TArray<FTransition> Transitions;
 		TArray<FTransform> Pose;     // Each bone on its parent. The first is the mesh on its Actor
+		bool bDrawn = true;          // Else its mesh stays as it is, and the pose is an older one's
 		TArray<FClip> Clips;
 	};
 }
@@ -77,8 +78,8 @@ public:
 	};
 	/** What a build of the match has, by game.fields' lines of it. */
 	void Learn(const purr_unreal_api& Api, purr_unreal_match* Match, TConstArrayView<FString> Lines);
-	/** This frame's, before the match's memory goes. */
-	void Read(const purr_unreal_api& Api, purr_unreal_match* Match, TFunctionRef<ASimulatedActor*(uint32)> ActorAt, TArray<FShows>& Out) const;
+	/** This frame's, before the match's memory goes. The match hears of those whose mesh isn't drawn, which need no pose between ticks. */
+	void Read(const purr_unreal_api& Api, purr_unreal_match* Match, TFunctionRef<ASimulatedActor*(uint64, uint64)> ActorOf, TArray<FShows>& Out) const;
 	/** ...and shown, once every Actor has its components. */
 	static void Show(TConstArrayView<FShows> All);
 
@@ -88,7 +89,7 @@ private:
 		uint32 At = 0, Size = 0; // Where a list is, and what an item of it takes
 	};
 	uint32 Type = PURR_UNREAL_NONE, Local = PURR_UNREAL_NONE; // Animator.Animated, and what this machine has of it
-	uint32 SpeedAt = 0, RootMotionAt = 0, MovedAt = 0, TurnedAt = 0, ControllerAt = 0, ControllerSize = 0;
+	uint32 SpeedAt = 0, RootMotionAt = 0, MovedAt = 0, TurnedAt = 0, ControllerAt = 0, ControllerSize = 0, UnseenAt = 0;
 	FList Values, Weights, Pose, States, Transitions, Parameters, Layers, Bones, Keys, Clips;
 	uint32 PoseAt[3] = {}, StateAt[8] = {}, TransitionAt[3] = {}, KeyAt[3] = {}, ClipAt[4] = {};
 	TSharedPtr<Purr::FAnimatorNames> Names;

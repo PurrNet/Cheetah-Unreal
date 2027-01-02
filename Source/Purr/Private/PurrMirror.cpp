@@ -2368,11 +2368,7 @@ void FPurrMirror::Update(const purr_unreal_api& InApi, purr_unreal_match* InMatc
 	};
 	Links.Show(InApi, InMatch, StandsFor, [this](int32 Number) { const TStrongObjectPtr<UClass>* Is = Areas.Find(Number); return Is ? Is->Get() : nullptr; });
 	TArray<FPurrAnimators::FShows> Plays;
-	Animators.Read(InApi, InMatch, [&](uint32 Row) -> ASimulatedActor*
-	{
-		purr_unreal_entity Its;
-		return Api->entity(InMatch, Row, &Its) ? Find({ Its.birth, Its.lineage }) : nullptr;
-	}, Plays);
+	Animators.Read(InApi, InMatch, [this](uint64 Birth, uint64 Lineage) { return Find({ Birth, Lineage }); }, Plays);
 	struct FOn // What an Actor is on, by its slot, and its place there. None: it's in the level
 	{
 		uint32 Slot = PURR_UNREAL_NONE;

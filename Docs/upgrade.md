@@ -51,6 +51,10 @@ version or clear it so the plugin uses its own.)
 Where you installed the plugin from **Tools > PurrNet > PurrNet Packages**, press **Update** there instead, and restart
 Unreal when it asks.
 
+## From 0.59 and older
+
+**Animations look smoother, and show up to a tick later**: a character's bones now move between ticks, in step with its body.
+
 ## From 0.58 and older
 
 Players now hear each other's inputs a little before the tick they're for. A changed client could see an input early and

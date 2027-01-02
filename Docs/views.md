@@ -125,6 +125,11 @@ is still drawn a little above the floor, up to a tick behind. A landing effect p
 reads both, sees them disagree. Compare the two in simulated code, where they are of the same tick, and keep the answer
 in a field.
 
+**What another player spawns is drawn from where it began.** Their input reaches your machine a moment late, so a ball they
+kicked has already flown some way when you first hear of it. It still appears where they kicked it, then catches up with
+where the match has it, 180 ms at most. It takes the straight way there, so a ball that bounced meanwhile cuts that corner.
+To show one where it already is instead, [snap it](spawning.md#teleporting) as it spawns, in the match's early spawned event.
+
 A collection isn't blended because its items come and go: item 3 may be another thing than item 3 of the tick before.
 Something that moves and is kept in one is therefore drawn in steps, 30 times a second at 30 ticks.
 
@@ -199,6 +204,9 @@ your machine runs ahead of the server, so some 25 ms at a ping of 10, and never 
 it after about 2.4 times that, 180 ms at most, unless another one adds to it. New motion still shows up as usual.
 Read the marked fields directly each frame. Adding another smoothing step would make the hook lag.
 Unmarked floating-point fields still blend between ticks but can jump on a correction.
+
+An object that another player's late input spawned eases the same way, from the values the marked fields had in the tick
+that made it.
 
 If you use sharding or a prediction range, a marked 2D or 3D position can also determine where the entity is.
 The first eligible position takes priority over the transform. Mark the entity's world position first if you

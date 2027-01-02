@@ -47,6 +47,7 @@ void FPurrAnimators::Learn(const purr_unreal_api& Api, purr_unreal_match* Match,
 	bAll &= Api.field(Match, Local, "shownController", &Shows) && Shows.size <= 4;
 	ControllerAt = Shows.offset;
 	ControllerSize = Shows.size;
+	UnseenAt = Field(Local, "unseen", 1);
 	Pose = List(Local, "pose");
 	States = List(Local, "shownStates");
 	Transitions = List(Local, "shownTransitions");
@@ -105,7 +106,7 @@ void FPurrAnimators::Learn(const purr_unreal_api& Api, purr_unreal_match* Match,
 	}
 }
 
-void FPurrAnimators::Read(const purr_unreal_api& Api, purr_unreal_match* Match, TFunctionRef<ASimulatedActor*(uint32)> ActorAt, TArray<FShows>& Out) const
+void FPurrAnimators::Read(const purr_unreal_api& Api, purr_unreal_match* Match, TFunctionRef<ASimulatedActor*(uint64, uint64)> ActorOf, TArray<FShows>& Out) const
 {
 	purr_unreal_rows Plays, Shows;
 	if (Type == PURR_UNREAL_NONE || !Api.rows(Match, Type, &Plays) || !Plays.values || !Api.rows(Match, Local, &Shows) || !Shows.values)
@@ -132,6 +133,12 @@ void FPurrAnimators::Read(const purr_unreal_api& Api, purr_unreal_match* Match, 
 		const FUTF8ToTCHAR Read(reinterpret_cast<const ANSICHAR*>(Bytes), int32(Size));
 		return FName(FStringView(Read.Get(), Read.Length()));
 	};
+	struct FTold
+	{
+		uint64 Birth, Lineage;
+		uint8 Unseen;
+	};
+	TArray<FTold> Told; // Once all are read: what's read is the match's own
 	uint32 Next = 0; // Both are in the entities' order
 	for (uint32 k = 0; k < Plays.count; k++)
 	{
@@ -140,7 +147,8 @@ void FPurrAnimators::Read(const purr_unreal_api& Api, purr_unreal_match* Match, 
 		{
 			Next++;
 		}
-		ASimulatedActor* Actor = ActorAt(Row);
+		purr_unreal_entity Entity;
+		ASimulatedActor* Actor = Api.entity(Match, Row, &Entity) ? ActorOf(Entity.birth, Entity.lineage) : nullptr;
 		if (!Actor || Next == Shows.count || Take<uint32>(Shows.rows + SIZE_T(Next) * 4) != Row)
 		{
 			continue;
@@ -148,6 +156,11 @@ void FPurrAnimators::Read(const purr_unreal_api& Api, purr_unreal_match* Match, 
 		const UPurrAnimatorComponent* By = Actor->FindComponentByClass<UPurrAnimatorComponent>();
 		TSharedPtr<Purr::FAnimatorShown> Is = By && By->Shown ? By->Shown : MakeShared<Purr::FAnimatorShown>();
 		const uint8* Value = Plays.values + SIZE_T(k) * Plays.stride, *Here = Shows.values + SIZE_T(Next) * Shows.stride;
+		Is->bDrawn = !By || By->IsDrawn();
+		if (const uint8 Unseen = Is->bDrawn ? 0 : 1; Here[UnseenAt] != Unseen)
+		{
+			Told.Add({ Entity.birth, Entity.lineage, Unseen });
+		}
 		uint32 Controller = 0;
 		FMemory::Memcpy(&Controller, Here + ControllerAt, ControllerSize);
 		if (Is->Controller != Controller || Is->Names != Names || Is->Bones.IsEmpty())
@@ -177,18 +190,25 @@ void FPurrAnimators::Read(const purr_unreal_api& Api, purr_unreal_match* Match, 
 		{
 			Is->Transitions[i] = { Take<int32>(Item + TransitionAt[0]), Take<float>(Item + TransitionAt[1]), Take<float>(Item + TransitionAt[2]) };
 		});
-		Each(Here, Pose, [&](int32 Count) { Is->Pose.SetNumUninitialized(Count); }, [&](int32 i, const uint8* Item)
+		if (Is->bDrawn || Is->Pose.IsEmpty())
 		{
-			const FVector3f Place = Take<FVector3f>(Item + PoseAt[0]), Scale = Take<FVector3f>(Item + PoseAt[2]);
-			FQuat4f Turn;
-			FMemory::Memcpy(&Turn, Item + PoseAt[1], 4 * sizeof(float));
-			Is->Pose[i] = FTransform(FQuat(Turn).GetNormalized(), FVector(Place), FVector(Scale));
-		});
+			Each(Here, Pose, [&](int32 Count) { Is->Pose.SetNumUninitialized(Count); }, [&](int32 i, const uint8* Item)
+			{
+				const FVector3f Place = Take<FVector3f>(Item + PoseAt[0]), Scale = Take<FVector3f>(Item + PoseAt[2]);
+				FQuat4f Turn;
+				FMemory::Memcpy(&Turn, Item + PoseAt[1], 4 * sizeof(float));
+				Is->Pose[i] = FTransform(FQuat(Turn).GetNormalized(), FVector(Place), FVector(Scale));
+			});
+		}
 		Each(Here, Clips, [&](int32 Count) { Is->Clips.SetNum(Count); }, [&](int32 i, const uint8* Item)
 		{
 			Is->Clips[i] = { Take<int32>(Item + ClipAt[0]), Take<int32>(Item + ClipAt[1]), Take<float>(Item + ClipAt[2]), Take<float>(Item + ClipAt[3]) };
 		});
 		Out.Add({ Actor, Is });
+	}
+	for (const FTold& One : Told)
+	{
+		Api.local(Match, Local, UnseenAt, One.Birth, One.Lineage, &One.Unseen, sizeof One.Unseen);
 	}
 }
 

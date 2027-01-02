@@ -13,7 +13,7 @@ extern "C" {
 
 // The table below as it's written by hand: one more whenever that changes. What tools/embed_api.mjs writes of it changes
 // with the embed's own number, so the whole's version has both
-#define PURR_UNREAL_TABLE 33u
+#define PURR_UNREAL_TABLE 34u
 // <embed_api version>
 #define PURR_UNREAL_VERSION (PURR_UNREAL_TABLE * 1000u + 73u)
 // </embed_api>
@@ -339,8 +339,9 @@ typedef struct purr_unreal_api {
     purr_unreal_input_set (*set_input)(purr_unreal_match *match, const char *name, const purr_unreal_named *fields, uint32_t count,
                                        bool waited, char *why, uint32_t capacity);
 
-    // Writes a field of one of the game's local singletons, which its next ticks read. False where it has no such field
-    bool (*local)(purr_unreal_match *match, uint32_t type, uint32_t offset, const void *value, uint32_t size);
+    // Writes a field of one of the game's local singletons, which its next ticks read, with zeros for the entity, or of what
+    // this machine alone has of an entity's component, which its next frame reads. False where there's no such field
+    bool (*local)(purr_unreal_match *match, uint32_t type, uint32_t offset, uint64_t birth, uint64_t lineage, const void *value, uint32_t size);
 
     // purr/embed.h's calls that take and give plain values, passed on as they are: what each does is said there
     // <embed_api fields>

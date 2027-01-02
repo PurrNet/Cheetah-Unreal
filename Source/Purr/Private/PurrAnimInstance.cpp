@@ -6,6 +6,13 @@
 #include "Engine/SkeletalMesh.h"
 #include "PurrAnimator.h"
 
+// Known before the mesh is posed for the first time, which Unreal does as it makes this
+void UPurrAnimInstance::NativeInitializeAnimation()
+{
+	Super::NativeInitializeAnimation();
+	Animator = GetOwningActor() ? GetOwningActor()->FindComponentByClass<UPurrAnimatorComponent>() : nullptr;
+}
+
 void UPurrAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
@@ -44,7 +51,7 @@ void FPurrAnimInstanceProxy::Learn(const UAnimInstance* Instance, const Purr::FA
 	{
 		BoneOf.Add(Is.Bones.IndexOfByKey(Bones.GetBoneName(i)));
 	}
-	const TArray<Purr::FAnimatorNames::FSlot>* Its = Is.Names ? Is.Names->Slots.Find(CastChecked<UPurrAnimInstance>(Instance)->Blueprint) : nullptr;
+	const TArray<Purr::FAnimatorNames::FSlot>* Its = Is.Names ? Is.Names->Slots.Find(CastChecked<UPurrAnimInstance>(Instance)->Animator->Blueprint) : nullptr;
 	for (const Purr::FAnimatorNames::FSlot& One : Its ? *Its : TArray<Purr::FAnimatorNames::FSlot>())
 	{
 		FSlot& Slot = Slots.AddDefaulted_GetRef();
@@ -67,7 +74,10 @@ void FPurrAnimInstanceProxy::PreUpdate(UAnimInstance* Instance, float DeltaSecon
 		return;
 	}
 	Learn(Instance, *Is);
-	Pose = Is->Pose;
+	if (Is->bDrawn)
+	{
+		Pose = Is->Pose;
+	}
 	Curves.Reset();
 	for (const Purr::FAnimatorShown::FClip& Clip : Is->Clips)
 	{
